@@ -36,7 +36,7 @@ export function privacyContent({ controller, esc, updated }) {
       <li><strong>GitHub</strong> (GitHub, Inc., USA): Versionen, Downloads und Release-Notes der Projekte.</li>
       <li><strong>Last.fm</strong> (Last.fm Ltd., Großbritannien): welche Musik der Betreiber dieser Website hört.</li>
       <li><strong>Twitch</strong> (Twitch Interactive, Inc., USA): ob der Betreiber gerade streamt.</li>
-      <li><strong>Discord</strong> (Discord Inc., USA): welche Spiele der Betreiber gerade spielt, samt Spiele-Icons. Diese Angaben übermittelt ein Programm auf dem PC des Betreibers an den Server.</li>
+      <li><strong>Discord</strong> (Discord Inc., USA): welche Spiele der Betreiber gerade spielt und wie lange welches Spiel in der letzten Woche lief, samt Spiele-Icons. Diese Angaben übermittelt ein Programm auf dem PC des Betreibers an den Server.</li>
       <li><strong>Apple iTunes, Deezer und YouTube</strong>: Album-Cover zu den angezeigten Songs.</li>
     </ul>
     <p>Diese Abrufe erfolgen durch den Server, nicht durch Ihren Browser. Ihre IP-Adresse oder andere Daten über Sie werden dabei nicht an diese Dienste übermittelt.</p>

@@ -16,15 +16,41 @@ const SETUP = "CREATE TABLE IF NOT EXISTS presence (id INTEGER PRIMARY KEY CHECK
 const WRITE = "INSERT INTO presence (id, data, updated) VALUES (1, ?1, ?2) ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated = excluded.updated";
 const READ = "SELECT data, updated FROM presence WHERE id = 1";
 
-async function run(db, sql, ...args) {
+// Play time per game and day (UTC), for "Top games this week". Kept for 30 days.
+const PLAYTIME_SETUP = "CREATE TABLE IF NOT EXISTS playtime (day TEXT NOT NULL, game TEXT NOT NULL, icon TEXT, ms INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, game))";
+const ADD_PLAYTIME = "INSERT INTO playtime (day, game, icon, ms) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(day, game) DO UPDATE SET ms = ms + excluded.ms, icon = COALESCE(excluded.icon, icon)";
+const PRUNE_PLAYTIME = "DELETE FROM playtime WHERE day < ?1";
+const TOP_GAMES = "SELECT game, MAX(icon) AS icon, SUM(ms) AS ms FROM playtime WHERE day >= ?1 GROUP BY game HAVING SUM(ms) >= 60000 ORDER BY SUM(ms) DESC LIMIT ?2";
+const KEEP_DAYS = 30;
+
+const day = (ms) => new Date(ms).toISOString().slice(0, 10);
+
+// Runs a query; on first use of a fresh database the tables are created and it is tried once more.
+async function withTables(db, query) {
   try {
-    return await db.prepare(sql).bind(...args).first();
+    return await query();
   } catch (err) {
-    // First use of a fresh database: create the table, then try once more.
     if (!/no such table/i.test(err.message)) throw err;
     await db.exec(SETUP);
-    return db.prepare(sql).bind(...args).first();
+    await db.exec(PLAYTIME_SETUP);
+    return query();
   }
+}
+
+const run = (db, sql, ...args) => withTables(db, () => db.prepare(sql).bind(...args).first());
+
+// The time since the previous update goes to the games played then. Updates come every minute;
+// after a longer gap (PC off) the time in between isn't counted.
+async function addPlaytime(db, prev, now) {
+  if (!prev || isStale(prev.updated, now)) return;
+  const games = JSON.parse(prev.data).games ?? [];
+  const ms = now - prev.updated;
+  if (!games.length || ms <= 0) return;
+  const today = day(now);
+  const statements = games.map((g) => db.prepare(ADD_PLAYTIME).bind(today, g.name, g.icon, ms));
+  // Once a day (the first update of a new day) old days are removed.
+  if (day(prev.updated) !== today) statements.push(db.prepare(PRUNE_PLAYTIME).bind(day(now - KEEP_DAYS * 86_400_000)));
+  await withTables(db, () => db.batch(statements));
 }
 
 // Constant-time comparison of the bearer token (hashing first hides the length as well).
@@ -95,8 +121,19 @@ export async function savePresence(request, env) {
   data.last = prev ? lastPlayed(JSON.parse(prev.data), prev.updated, now) : null;
   const ended = prev ? endedGame(JSON.parse(prev.data), prev.updated, data.games, now) : null;
   if (ended) data.last = ended;
-  await run(env.DB, WRITE, JSON.stringify(data), now);
+  await Promise.all([
+    run(env.DB, WRITE, JSON.stringify(data), now),
+    addPlaytime(env.DB, prev, now).catch((err) => console.warn(`Play time: ${err.message}`)),
+  ]);
   return new Response(null, { status: 204 });
+}
+
+// The most played games of the last 7 days (today and the 6 days before): [{ name, icon, ms }].
+export async function getTopGames(env, limit) {
+  if (!env.PRESENCE_TOKEN || !env.DB || !limit) return null;
+  const since = day(Date.now() - 6 * 86_400_000);
+  const { results } = await withTables(env.DB, () => env.DB.prepare(TOP_GAMES).bind(since, limit).all());
+  return results.map((r) => ({ name: r.game, icon: r.icon, ms: r.ms }));
 }
 
 const isStale = (updated, now) => now - updated > STALE_MS;

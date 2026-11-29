@@ -6,13 +6,13 @@ import assets from "./generated/assets.json";
 const AVATAR = assets.avatar || config.avatar;
 import { getAllStats, linkRepo } from "./github.js";
 import { countVisit } from "./counter.js";
-import { getNow, getTopSongs, lookupCover, serveCover } from "./now.js";
+import { getNow, getTopGames, getTopSongs, lookupCover, serveCover } from "./now.js";
 import { renderMarkdown } from "./markdown.js";
 import { privacyContent } from "./privacy.js";
 import { fromDesktopProgram, savePresence } from "./presence.js";
 
 // Date shown under the privacy policy; update it whenever src/privacy.js changes.
-const PRIVACY_UPDATED = "21. November 2026";
+const PRIVACY_UPDATED = "29. November 2026";
 
 export default {
   async fetch(request, env, ctx) {
@@ -34,14 +34,15 @@ export default {
     if (page) {
       // Only the start page counts visitors and shows the "right now" box; all lookups run at once.
       const isHome = page === homePage;
-      const [stats, visitors, now, topSongs] = await Promise.all([
+      const [stats, visitors, now, topSongs, topGames] = await Promise.all([
         // Only /mods needs the release notes; leaving them out keeps the other pages light.
         getAllStats(config.links ?? [], env, ctx, { notes: page === modsPage }),
         isHome && config.counter ? countVisit(request, env, ctx) : null,
         isHome && config.now ? getNow(config, env, ctx) : null,
         isHome && config.now ? getTopSongs(config, env, ctx) : null,
+        isHome && config.now ? getTopGames(config, env) : null,
       ]);
-      return new Response(renderPage(config, origin, page(config, stats, { visitors, now, topSongs })), {
+      return new Response(renderPage(config, origin, page(config, stats, { visitors, now, topSongs, topGames })), {
         headers: {
           "content-type": "text/html; charset=utf-8",
           "cache-control": "public, max-age=300",
@@ -454,7 +455,29 @@ function renderTopSongs(songs, anim) {
     </ol>`;
 }
 
-function homePage(c, stats, { visitors, now, topSongs } = {}) {
+// "3 h 20 min", "45 min"
+function playTime(ms) {
+  const minutes = Math.max(1, Math.round(ms / 60000));
+  const hours = Math.floor(minutes / 60);
+  if (!hours) return `${minutes} min`;
+  return minutes % 60 ? `${hours} h ${minutes % 60} min` : `${hours} h`;
+}
+
+// "Top games this week": rank, icon, name and play time from the Discord status.
+function renderTopGames(games, anim) {
+  if (!games?.length) return "";
+  return `<h2 class="section"${anim()}>Top games this week</h2>
+    <ol class="top-songs top-games"${anim()}>
+      ${games.map((g, i) => `<li><div class="top-row">
+        <span class="rank">${i + 1}</span>
+        ${g.icon ? `<img class="cover" src="${esc(g.icon)}" alt="" width="40" height="40" loading="lazy">` : `<span class="cover cover-empty">🎮</span>`}
+        <span class="now-text"><span class="now-title">${esc(g.name)}</span></span>
+        <span class="plays" title="Play time in the last 7 days">${playTime(g.ms)}</span>
+      </div></li>`).join("\n      ")}
+    </ol>`;
+}
+
+function homePage(c, stats, { visitors, now, topSongs, topGames } = {}) {
   const bio = esc(c.bio).replace(/\n/g, "<br>");
   return {
     path: "/",
@@ -468,7 +491,7 @@ function homePage(c, stats, { visitors, now, topSongs } = {}) {
       ${c.socials.map((s) => renderSocial(s, anim)).join("\n      ")}
     </nav>` : ""}
     ${c.now ? `<div class="now" aria-live="polite"${anim()}>${renderNow(now)}</div>` : ""}
-    ${topSongs?.length ? `<div class="top-wrap">${renderTopSongs(topSongs, anim)}</div>` : ""}
+    ${topSongs?.length || topGames?.length ? `<div class="top-wrap">${renderTopSongs(topSongs, anim)}${renderTopGames(topGames, anim)}</div>` : ""}
     <div class="links">
       ${(c.links ?? []).map((l) => renderLink(l, anim, stats)).join("\n      ")}
     </div>
@@ -1060,7 +1083,7 @@ function renderPage(c, origin, page) {
       -webkit-backdrop-filter: blur(12px);
       backdrop-filter: blur(12px);
     }
-    .top-songs a {
+    .top-songs a, .top-songs .top-row {
       display: flex;
       align-items: center;
       gap: 12px;

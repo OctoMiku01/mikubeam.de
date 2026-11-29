@@ -2,7 +2,7 @@
 // owner's Discord status (see presence.js). Twitch and Last.fm are cached briefly in the Cloudflare
 // cache; a source without credentials is simply skipped.
 
-import { getGames } from "./presence.js";
+import { getGames, getTopGames as topGamesFromDb } from "./presence.js";
 
 const CACHE = "https://cache.mikubeam.internal/now/";
 const TWITCH_TTL_S = 60;
@@ -246,6 +246,14 @@ const safe = (promise, label) =>
     console.warn(`${label}: ${err.message}`);
     return null;
   });
+
+// "Top games this week": play time per game from the Discord status (counted in presence.js).
+export async function getTopGames(config, env) {
+  const limit = Math.min(10, Math.max(0, Number(config.now?.topGames ?? 0)));
+  if (!config.now?.discord || !limit) return null;
+  const load = async () => (await topGamesFromDb(env, limit))?.map((g) => ({ ...g, icon: coverPath(g.icon) })) ?? null;
+  return safe(load(), "Top games");
+}
 
 // { games: [...], last: {...} | null } with icons served through /cover.
 async function discordGames(env) {

@@ -28,6 +28,7 @@
     "twitch": "octomiku01",
     "lastfm": "OctoMiku01",
     "discord": true,
+    "topGames": 5,
     "topSongs": 5
   },
   "counter": true,
