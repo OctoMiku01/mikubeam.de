@@ -3,7 +3,7 @@
 // briefly in the Cloudflare cache; a source without credentials is simply skipped.
 
 import { getGames, getTopGames as topGamesFromDb } from "./presence.js";
-import { getMusic, getTopListens } from "./music.js";
+import { getMusic, getTopListens, videoId } from "./music.js";
 import { blockYoutube, storedCover, storeCover, youtubeBlocked } from "./covers.js";
 
 const CACHE = "https://cache.mikubeam.internal/now/";
@@ -73,47 +73,59 @@ const isCoverUrl = (url) => {
 const COVER_TTL_S = 7 * 24 * 60 * 60;
 const COVER_TIMEOUT_MS = 1000;
 
-// Artwork for a song (the scrobbler apps send none): iTunes and Deezer, and only if neither knows
-// the song, YouTube. Every result is kept in D1 (see covers.js), so a song is searched only once;
-// the Cloudflare cache in front of it saves the database lookup on repeated visits.
+// Artwork for a song (the scrobbler apps send none): iTunes and Deezer; if neither knows the song,
+// the thumbnail of the YouTube video it was played from (Web Scrobbler sends that link, so no
+// search is needed); and only without one, a YouTube search. Every result is kept in D1 (see
+// covers.js), so a song is searched only once; the Cloudflare cache in front of it saves the
+// database lookup on repeated visits. video = YouTube video ID or null.
 // Returns { url, wide } – wide marks a 16:9 YouTube thumbnail – and throws if the search failed
 // for now (a service unreachable, YouTube quota used up); that is retried after 10 minutes.
 const RETRY_CACHE_S = 10 * 60;
 
-async function findCover(artist, name, env) {
+async function findCover(artist, name, env, video = null) {
   const song = `${artist}|${name}`.toLowerCase();
   const request = new Request(`${CACHE}cover4-${encodeURIComponent(song).slice(0, 400)}`);
   const hit = await caches.default.match(request);
-  const result = hit ? await hit.json() : await loadCover(song.slice(0, 400), artist, name, env);
-  if (!hit) {
+  let result = hit ? await hit.json() : null;
+  // A song that had no cover so far gets its video's thumbnail once it comes with a video.
+  if (result && !result.url && video) result = null;
+  const fresh = !result;
+  if (fresh) result = await loadCover(song.slice(0, 400), artist, name, env, video);
+  if (fresh) {
     await caches.default.put(request, new Response(JSON.stringify(result), {
       headers: { "content-type": "application/json", "cache-control": `max-age=${result.retry ? RETRY_CACHE_S : COVER_TTL_S}` },
     }));
   }
-  if (result.retry) throw new Error("cover search failed");
+  // After an error the thumbnail still shows (it just isn't kept); without one, it's a failure.
+  if (result.retry && !result.url) throw new Error("cover search failed");
   return { url: result.url ?? null, wide: Boolean(result.wide) };
 }
 
-async function loadCover(song, artist, name, env) {
+async function loadCover(song, artist, name, env, video) {
   const stored = await storedCover(env, song).catch((err) => {
     console.warn(`Stored cover: ${err.message}`);
     return null;
   });
-  if (stored) return stored;
-  const result = await searchCover(artist, name, env);
+  if (stored && (stored.url || !video)) return stored;
+  const result = await searchCover(artist, name, env, video);
   if (!result.retry) await storeCover(env, song, result).catch((err) => console.warn(`Store cover: ${err.message}`));
   return result;
 }
 
-// { url, wide } (url null = no service knows the song) or { retry: true }.
-async function searchCover(artist, name, env) {
+// { url, wide } (url null = no service knows the song) or { retry: true } (with the video's
+// thumbnail as url if there is one).
+async function searchCover(artist, name, env, video) {
   // iTunes and Deezer are asked at the same time; iTunes wins if both know the song.
   // null = "service answered, no cover", undefined = "request failed".
   const [itunes, deezer] = await Promise.all([itunesCover(artist, name), deezerCover(artist, name)]);
   if (itunes || deezer) return { url: itunes || deezer, wide: false };
-  // YouTube only when both really answered and don't know the song: its daily quota is small
-  // (100 searches). After an error, everything is tried again later.
-  if (itunes === undefined || deezer === undefined) return { retry: true };
+  // The video's own thumbnail ("medium", 320×180, like the search below) needs no request.
+  const thumbnail = video ? `https://i.ytimg.com/vi/${video}/mqdefault.jpg` : null;
+  // After an error, iTunes and Deezer are asked again later.
+  if (itunes === undefined || deezer === undefined) return { retry: true, url: thumbnail, wide: Boolean(thumbnail) };
+  if (thumbnail) return { url: thumbnail, wide: true };
+  // A YouTube search only when both really answered and don't know the song: its daily quota is
+  // small (100 searches).
   const youtube = await youtubeCover(artist, name, env);
   if (youtube === undefined) return { retry: true };
   return { url: youtube, wide: Boolean(youtube) };
@@ -179,14 +191,14 @@ async function deezerCover(artist, name) {
 // Cover for the desktop program's Discord status (GET /api/cover): the same search and cache as
 // the "right now" box, so Discord and the site show the same picture. Returns the image server's
 // own URL, since Discord loads it itself. { url: null } = nothing found.
-export const lookupCover = (artist, name, env) => findCover(artist, name, env);
+export const lookupCover = (artist, name, env, video = null) => findCover(artist, name, env, video);
 
 const coverPath = (url) => (url ? `/cover?src=${encodeURIComponent(url)}` : null);
 
 // A slow artwork search must not hold up the song itself. It still finishes in the background
 // (waitUntil) and lands in the cache, so the next refresh shows the cover.
-async function coverFor(artist, name, env, ctx) {
-  const search = findCover(artist, name, env).catch(() => null);
+async function coverFor(artist, name, url, env, ctx) {
+  const search = findCover(artist, name, env, videoId(url)).catch(() => null);
   ctx?.waitUntil(search);
   return (await Promise.race([search, timeout(COVER_TIMEOUT_MS)]))?.url ?? null;
 }
@@ -200,7 +212,7 @@ async function musicTrack(env, ctx) {
     name: track.name,
     artist: track.artist,
     url: track.url,
-    cover: coverPath(await coverFor(track.artist, track.name, env, ctx)),
+    cover: coverPath(await coverFor(track.artist, track.name, track.url, env, ctx)),
   };
 }
 
@@ -214,7 +226,7 @@ export async function getTopSongs(config, env, ctx) {
     if (!list) return null;
     return Promise.all(list.map(async (track) => ({
       ...track,
-      cover: coverPath(await coverFor(track.artist, track.name, env, ctx)),
+      cover: coverPath(await coverFor(track.artist, track.name, track.url, env, ctx)),
     })));
   } catch (err) {
     console.warn(`Top songs: ${err.message}`);

@@ -61,6 +61,9 @@ function youtubeUrl(value) {
   }
 }
 
+// The video ID of a stored YouTube (Music) link, for its thumbnail; null for search links.
+export const videoId = (url) => /^https:\/\/(?:music|www)\.youtube\.com\/watch\?v=([\w-]{11})$/.exec(url ?? "")?.[1] ?? null;
+
 export const songUrl = (artist, track, url) =>
   url || `https://www.youtube.com/results?search_query=${encodeURIComponent(`${artist} ${track}`)}`;
 
@@ -117,7 +120,7 @@ const asNow = (row, now) => row && {
   playing: now < row.started + (row.duration || UNKNOWN_LENGTH_MS) + GRACE_MS,
 };
 
-// /1/... requests from the scrobbler apps. onNowPlaying(artist, track) is told about a new song,
+// /1/... requests from the scrobbler apps. onNowPlaying(artist, track, url) is told about a new song,
 // so its cover can be looked up before the first visitor asks.
 export async function listenBrainz(request, env, { onNowPlaying } = {}) {
   const { pathname } = new URL(request.url);
@@ -158,7 +161,7 @@ export async function listenBrainz(request, env, { onNowPlaying } = {}) {
     const started = same ? prev.started : now;
     await withTables(db, () => db.prepare(WRITE_NOW)
       .bind(current.artist, current.track, current.album, current.duration, current.url, started).run());
-    if (!same) onNowPlaying?.(current.artist, current.track);
+    if (!same) onNowPlaying?.(current.artist, current.track, songUrl(current.artist, current.track, current.url));
     return reply(200, { status: "ok" });
   }
 

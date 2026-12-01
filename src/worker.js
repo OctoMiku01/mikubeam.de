@@ -10,7 +10,7 @@ import { getNow, getTopGames, getTopSongs, lookupCover, serveCover } from "./now
 import { renderMarkdown } from "./markdown.js";
 import { privacyContent } from "./privacy.js";
 import { fromDesktopProgram, savePresence } from "./presence.js";
-import { getMusic, listenBrainz } from "./music.js";
+import { getMusic, listenBrainz, videoId } from "./music.js";
 
 // Date shown under the privacy policy; update it whenever src/privacy.js changes.
 const PRIVACY_UPDATED = "1. Dezember 2026";
@@ -26,7 +26,7 @@ export default {
     // right away, so the page and the desktop program find it in the cache.
     if (pathname.startsWith("/1/")) {
       return listenBrainz(request, env, {
-        onNowPlaying: (artist, track) => ctx.waitUntil(lookupCover(artist, track, env).catch(() => {})),
+        onNowPlaying: (artist, track, url) => ctx.waitUntil(lookupCover(artist, track, env, videoId(url)).catch(() => {})),
       });
     }
     if (request.method !== "GET" && request.method !== "HEAD") {
@@ -89,7 +89,10 @@ export default {
       const track = (params.get("track") || "").slice(0, 200);
       if (!artist || !track) return new Response("Bad Request", { status: 400 });
       try {
-        return Response.json(await lookupCover(artist, track, env), { headers: { "cache-control": "no-store" } });
+        // The program asks for the song playing right now; its video (if any) gives the thumbnail.
+        const current = await getMusic(env).catch(() => null);
+        const video = current?.artist === artist && current?.name === track ? videoId(current.url) : null;
+        return Response.json(await lookupCover(artist, track, env, video), { headers: { "cache-control": "no-store" } });
       } catch (err) {
         // Search failed for now (not "no cover"): the program falls back to its own search.
         return new Response(`Cover search failed: ${err.message}`, { status: 502 });
