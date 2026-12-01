@@ -1,0 +1,76 @@
+// Album art search results, kept for good in D1 (table covers) so every song is searched only once
+// – not again per Cloudflare location or whenever the Cloudflare cache drops an entry. "No cover
+// found" is searched again after 30 days; every entry is removed after a year (a song played
+// again then gets one new search). When the YouTube quota runs out, YouTube is left alone until
+// it resets (table flags). Both tables are created on first use.
+
+const RECHECK_MS = 30 * 86_400_000;
+const KEEP_MS = 365 * 86_400_000;
+
+const SETUP = [
+  "CREATE TABLE IF NOT EXISTS covers (song TEXT PRIMARY KEY, url TEXT, wide INTEGER NOT NULL DEFAULT 0, checked INTEGER NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS flags (name TEXT PRIMARY KEY, until INTEGER NOT NULL)",
+];
+const READ = "SELECT url, wide, checked FROM covers WHERE song = ?1";
+const WRITE = "INSERT INTO covers (song, url, wide, checked) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(song) DO UPDATE SET url = excluded.url, wide = excluded.wide, checked = excluded.checked";
+const PRUNE = "DELETE FROM covers WHERE checked < ?1";
+const READ_FLAG = "SELECT until FROM flags WHERE name = ?1";
+const WRITE_FLAG = "INSERT INTO flags (name, until) VALUES (?1, ?2) ON CONFLICT(name) DO UPDATE SET until = excluded.until";
+const YOUTUBE_QUOTA = "youtube-quota";
+
+async function withTables(db, query) {
+  try {
+    return await query();
+  } catch (err) {
+    if (!/no such table/i.test(err.message)) throw err;
+    await db.batch(SETUP.map((sql) => db.prepare(sql)));
+    return query();
+  }
+}
+
+// The stored result for a song ("artist|title" in lower case): { url, wide } – url null for
+// "no cover" – or null when the song still has to be searched.
+export async function storedCover(env, song) {
+  if (!env.DB) return null;
+  const row = await withTables(env.DB, () => env.DB.prepare(READ).bind(song).first());
+  if (!row || (!row.url && row.checked < Date.now() - RECHECK_MS)) return null;
+  return { url: row.url, wide: Boolean(row.wide) };
+}
+
+// Saves a search result. New entries are rare (a song heard for the first time), so year-old
+// entries are cleared out at the same time.
+export async function storeCover(env, song, { url, wide }) {
+  if (!env.DB) return;
+  const db = env.DB;
+  const now = Date.now();
+  await withTables(db, () => db.batch([
+    db.prepare(WRITE).bind(song, url ?? null, wide ? 1 : 0, now),
+    db.prepare(PRUNE).bind(now - KEEP_MS),
+  ]));
+}
+
+// Whether the YouTube quota ran out and hasn't reset yet.
+export async function youtubeBlocked(env) {
+  if (!env.DB) return false;
+  try {
+    const row = await withTables(env.DB, () => env.DB.prepare(READ_FLAG).bind(YOUTUBE_QUOTA).first());
+    return Boolean(row && row.until > Date.now());
+  } catch {
+    return false;
+  }
+}
+
+// The YouTube quota resets at midnight Pacific time; one minute later YouTube is asked again.
+export function nextQuotaReset(now = Date.now()) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Los_Angeles", hourCycle: "h23", hour: "numeric", minute: "numeric", second: "numeric",
+  }).formatToParts(new Date(now));
+  const get = (type) => Number(parts.find((p) => p.type === type)?.value ?? 0);
+  const sinceMidnight = ((get("hour") * 60 + get("minute")) * 60 + get("second")) * 1000;
+  return now - sinceMidnight - (now % 1000) + 86_400_000 + 60_000;
+}
+
+export async function blockYoutube(env) {
+  if (!env.DB) return;
+  await withTables(env.DB, () => env.DB.prepare(WRITE_FLAG).bind(YOUTUBE_QUOTA, nextQuotaReset()).run());
+}
