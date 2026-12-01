@@ -24,8 +24,11 @@ const SETUP = [
 ];
 const READ_NOW = "SELECT artist, track, album, duration, url, started FROM nowplaying WHERE id = 1";
 const WRITE_NOW = "INSERT INTO nowplaying (id, artist, track, album, duration, url, started) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(id) DO UPDATE SET artist = excluded.artist, track = excluded.track, album = excluded.album, duration = excluded.duration, url = excluded.url, started = excluded.started";
-// The same listen sent twice (retry, both apps) is stored once.
-const ADD_LISTEN = "INSERT OR IGNORE INTO listens (played, artist, track, album, duration, url) VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
+// The same listen sent twice is stored once: a retry, both apps scrobbling the same song, or an
+// imported Last.fm history overlapping with songs already here (same song within ±2 minutes).
+const ADD_LISTEN = `INSERT OR IGNORE INTO listens (played, artist, track, album, duration, url)
+  SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE NOT EXISTS (
+    SELECT 1 FROM listens WHERE played BETWEEN ?1 - 120000 AND ?1 + 120000 AND lower(artist) = lower(?2) AND lower(track) = lower(?3))`;
 const LAST_LISTEN = "SELECT artist, track, album, duration, url, played FROM listens ORDER BY played DESC LIMIT 1";
 // Spellings of a song are counted together; artist, track and link then come from its latest
 // listen (SQLite takes bare columns from the row that MAX() picked).
@@ -206,4 +209,85 @@ export async function getTopListens(env, limit) {
   const db = env.DB;
   const { results } = await withTables(db, () => db.prepare(TOP).bind(Date.now() - WEEK_MS, limit).all());
   return results.map((r) => ({ name: r.track, artist: r.artist, url: songUrl(r.artist, r.track, r.url), plays: r.plays }));
+}
+
+// ---------- Statistics for /music ----------
+
+export const RANGES = {
+  week: { label: "7 days", ms: 7 * 86_400_000, chart: "day" },
+  month: { label: "30 days", ms: 30 * 86_400_000, chart: "day" },
+  year: { label: "12 months", ms: 365 * 86_400_000, chart: "month" },
+  all: { label: "All time", ms: 0, chart: "month" },
+};
+// A song without a known length (imported history) counts with the average length.
+const DEFAULT_LENGTH_MS = 210_000;
+
+// Local time (Europe/Berlin) in SQL: UTC +1 h, +2 h from April to September. Summer time really
+// starts and ends in the last week of March and October; an hour off there doesn't matter here.
+const LOCAL = "(played + 3600000 + CASE WHEN CAST(strftime('%m', played / 1000, 'unixepoch') AS INTEGER) BETWEEN 4 AND 9 THEN 3600000 ELSE 0 END)";
+export const localOffset = (ms) => {
+  const month = new Date(ms).getUTCMonth() + 1;
+  return (month >= 4 && month <= 9 ? 2 : 1) * 3_600_000;
+};
+
+const STATS_TOTALS = "SELECT COUNT(*) AS plays, COALESCE(SUM(duration), 0) AS ms, COUNT(duration) AS timed, COUNT(DISTINCT lower(artist) || char(31) || lower(track)) AS songs, COUNT(DISTINCT lower(artist)) AS artists, MIN(played) AS first FROM listens WHERE played >= ?1";
+// Artists with their total plays and their most played song (for its cover).
+const STATS_ARTISTS = `WITH songs AS (
+    SELECT artist, track, url, COUNT(*) AS plays, MAX(played) AS last FROM listens WHERE played >= ?1 GROUP BY lower(artist), lower(track)
+  ), ranked AS (
+    SELECT artist, track, url, SUM(plays) OVER w AS total, COUNT(*) OVER w AS songs, MAX(last) OVER w AS last,
+      ROW_NUMBER() OVER (PARTITION BY lower(artist) ORDER BY plays DESC, last DESC) AS rn
+    FROM songs WINDOW w AS (PARTITION BY lower(artist))
+  )
+  SELECT artist, track, url, total, songs FROM ranked WHERE rn = 1 ORDER BY total DESC, last DESC LIMIT ?2`;
+const STATS_DAYS = `SELECT CAST(${LOCAL} / 86400000 AS INTEGER) AS bucket, COUNT(*) AS plays FROM listens WHERE played >= ?1 GROUP BY bucket`;
+const STATS_MONTHS = `SELECT strftime('%Y-%m', ${LOCAL} / 1000, 'unixepoch') AS bucket, COUNT(*) AS plays FROM listens WHERE played >= ?1 GROUP BY bucket`;
+const STATS_HOURS = `SELECT CAST((${LOCAL} % 86400000) / 3600000 AS INTEGER) AS hour, COUNT(*) AS plays FROM listens WHERE played >= ?1 GROUP BY hour`;
+const RECENT = "SELECT artist, track, url, played FROM listens ORDER BY played DESC LIMIT ?1";
+
+// Everything /music shows for a range, in one round trip to D1 (no covers yet, see now.js):
+// { totals, topSongs, topArtists, chart: { unit, buckets: [{ key, plays }] }, hours: [24 numbers] }
+export async function getMusicStats(env, rangeName, limit = 10) {
+  if (!env.DB) return null;
+  const range = RANGES[rangeName] ?? RANGES.week;
+  const since = range.ms ? Date.now() - range.ms : 0;
+  const db = env.DB;
+  const [totals, songs, artists, chart, hours] = await withTables(db, () => db.batch([
+    db.prepare(STATS_TOTALS).bind(since),
+    db.prepare(TOP).bind(since, limit),
+    db.prepare(STATS_ARTISTS).bind(since, limit),
+    db.prepare(range.chart === "day" ? STATS_DAYS : STATS_MONTHS).bind(since),
+    db.prepare(STATS_HOURS).bind(since),
+  ]));
+  const t = totals.results[0] ?? {};
+  const untimed = (t.plays ?? 0) - (t.timed ?? 0);
+  const average = t.timed ? t.ms / t.timed : DEFAULT_LENGTH_MS;
+  const byHour = new Array(24).fill(0);
+  for (const r of hours.results) if (r.hour >= 0 && r.hour < 24) byHour[r.hour] = r.plays;
+  return {
+    totals: {
+      plays: t.plays ?? 0,
+      ms: Math.round((t.ms ?? 0) + untimed * average),
+      estimated: untimed > 0,
+      songs: t.songs ?? 0,
+      artists: t.artists ?? 0,
+      first: t.first ?? null,
+    },
+    topSongs: songs.results.map((r) => ({ name: r.track, artist: r.artist, url: songUrl(r.artist, r.track, r.url), plays: r.plays })),
+    topArtists: artists.results.map((r) => ({
+      name: r.artist, plays: r.total, songs: r.songs,
+      url: `https://www.youtube.com/results?search_query=${encodeURIComponent(r.artist)}`,
+      // Their most played song gives the picture.
+      coverSong: { artist: r.artist, name: r.track, url: songUrl(r.artist, r.track, r.url) },
+    })),
+    chart: { unit: range.chart, buckets: chart.results.map((r) => ({ key: r.bucket, plays: r.plays })) },
+    hours: byHour,
+  };
+}
+
+// The latest listens: [{ name, artist, url, played }].
+export async function getRecentListens(env, limit = 50) {
+  if (!env.DB) return [];
+  const { results } = await withTables(env.DB, () => env.DB.prepare(RECENT).bind(limit).all());
+  return results.map((r) => ({ name: r.track, artist: r.artist, url: songUrl(r.artist, r.track, r.url), played: r.played }));
 }

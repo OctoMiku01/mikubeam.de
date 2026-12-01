@@ -74,3 +74,21 @@ export async function blockYoutube(env) {
   if (!env.DB) return;
   await withTables(env.DB, () => env.DB.prepare(WRITE_FLAG).bind(YOUTUBE_QUOTA, nextQuotaReset()).run());
 }
+
+// The key a song's cover is stored under.
+export const songKey = (artist, name) => `${artist}|${name}`.toLowerCase().slice(0, 400);
+
+// Stored results for many songs in one query (pages with long lists): Map key → { url, wide }.
+// Songs not in the map still have to be searched ("no cover" older than 30 days counts as missing).
+export async function storedCovers(env, keys) {
+  const found = new Map();
+  const unique = [...new Set(keys)].slice(0, 90);
+  if (!env.DB || !unique.length) return found;
+  const sql = `SELECT song, url, wide, checked FROM covers WHERE song IN (${unique.map((_, i) => `?${i + 1}`).join(", ")})`;
+  const { results } = await withTables(env.DB, () => env.DB.prepare(sql).bind(...unique).all());
+  const recheck = Date.now() - RECHECK_MS;
+  for (const row of results) {
+    if (row.url || row.checked >= recheck) found.set(row.song, { url: row.url, wide: Boolean(row.wide) });
+  }
+  return found;
+}

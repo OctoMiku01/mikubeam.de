@@ -3,8 +3,8 @@
 // briefly in the Cloudflare cache; a source without credentials is simply skipped.
 
 import { getGames, getTopGames as topGamesFromDb } from "./presence.js";
-import { getMusic, getTopListens, videoId } from "./music.js";
-import { blockYoutube, storedCover, storeCover, youtubeBlocked } from "./covers.js";
+import { getMusic, getMusicStats, getRecentListens, getTopListens, RANGES, videoId } from "./music.js";
+import { blockYoutube, songKey, storedCover, storedCovers, storeCover, youtubeBlocked } from "./covers.js";
 
 const CACHE = "https://cache.mikubeam.internal/now/";
 const TWITCH_TTL_S = 60;
@@ -90,7 +90,7 @@ async function findCover(artist, name, env, video = null) {
   // A song that had no cover so far gets its video's thumbnail once it comes with a video.
   if (result && !result.url && video) result = null;
   const fresh = !result;
-  if (fresh) result = await loadCover(song.slice(0, 400), artist, name, env, video);
+  if (fresh) result = await loadCover(songKey(artist, name), artist, name, env, video);
   if (fresh) {
     await caches.default.put(request, new Response(JSON.stringify(result), {
       headers: { "content-type": "application/json", "cache-control": `max-age=${result.retry ? RETRY_CACHE_S : COVER_TTL_S}` },
@@ -230,6 +230,62 @@ export async function getTopSongs(config, env, ctx) {
     })));
   } catch (err) {
     console.warn(`Top songs: ${err.message}`);
+    return null;
+  }
+}
+
+// ---------- /music ----------
+
+// The numbers of a range are cached briefly (longer for the big ranges, which read the most rows).
+const STATS_TTL_S = { week: 300, month: 600, year: 1800, all: 3600 };
+// Cover searches started by one view of /music; the rest follow on later views. Keeps the page
+// well inside the 50 subrequests a free Worker may make per request.
+const MAX_SEARCHES_PER_VIEW = 6;
+const RECENT_COUNT = 30;
+
+// { range, stats, recent, nowPlaying } for the /music page, with covers; null if not set up.
+export async function getMusicPage(config, env, ctx, rangeName) {
+  if (!config.now?.music || !env.DB) return null;
+  const range = RANGES[rangeName] ? rangeName : "week";
+  try {
+    const [stats, recent, current] = await Promise.all([
+      cached(`music-stats-${range}`, STATS_TTL_S[range], () => getMusicStats(env, range)),
+      getRecentListens(env, RECENT_COUNT),
+      getMusic(env).catch(() => null),
+    ]);
+    if (!stats) return null;
+    const nowPlaying = current?.playing ? current : null;
+    const songs = [
+      ...stats.topSongs, ...stats.topArtists.map((a) => a.coverSong), ...recent,
+      ...(nowPlaying ? [{ artist: nowPlaying.artist, name: nowPlaying.name, url: nowPlaying.url }] : []),
+    ];
+    // All stored covers in one query; only the missing ones of the top lists are searched.
+    const stored = await storedCovers(env, songs.map((s) => songKey(s.artist, s.name))).catch(() => new Map());
+    let searches = 0;
+    const cover = async (song, search) => {
+      const known = stored.get(songKey(song.artist, song.name));
+      const video = videoId(song.url);
+      if (known?.url) return coverPath(known.url);
+      const thumbnail = video ? `https://i.ytimg.com/vi/${video}/mqdefault.jpg` : null;
+      if (known || !search || searches >= MAX_SEARCHES_PER_VIEW) return coverPath(thumbnail);
+      searches++;
+      return coverPath(await coverFor(song.artist, song.name, song.url, env, ctx));
+    };
+    const withCover = (list, search, pick = (x) => x) => Promise.all(list.map(async (x) => ({ ...x, cover: await cover(pick(x), search) })));
+    const [topSongs, topArtists, recentList, nowCover] = await Promise.all([
+      withCover(stats.topSongs, true),
+      withCover(stats.topArtists, true, (a) => a.coverSong),
+      withCover(recent, false),
+      nowPlaying ? cover({ artist: nowPlaying.artist, name: nowPlaying.name, url: nowPlaying.url }, true) : null,
+    ]);
+    return {
+      range,
+      stats: { ...stats, topSongs, topArtists },
+      recent: recentList,
+      nowPlaying: nowPlaying && { ...nowPlaying, cover: nowCover },
+    };
+  } catch (err) {
+    console.warn(`Music page: ${err.message}`);
     return null;
   }
 }

@@ -6,18 +6,18 @@ import assets from "./generated/assets.json";
 const AVATAR = assets.avatar || config.avatar;
 import { getAllStats, linkRepo } from "./github.js";
 import { countVisit } from "./counter.js";
-import { getNow, getTopGames, getTopSongs, lookupCover, serveCover } from "./now.js";
+import { getMusicPage, getNow, getTopGames, getTopSongs, lookupCover, serveCover } from "./now.js";
 import { renderMarkdown } from "./markdown.js";
 import { privacyContent } from "./privacy.js";
 import { fromDesktopProgram, savePresence } from "./presence.js";
-import { getMusic, listenBrainz, videoId } from "./music.js";
+import { getMusic, listenBrainz, localOffset, RANGES, videoId } from "./music.js";
 
 // Date shown under the privacy policy; update it whenever src/privacy.js changes.
 const PRIVACY_UPDATED = "1. Dezember 2026";
 
 export default {
   async fetch(request, env, ctx) {
-    const { pathname, origin } = new URL(request.url);
+    const { pathname, origin, searchParams } = new URL(request.url);
     // Games from the owner's Discord status, sent by the desktop program discord-presence.
     if (pathname === "/api/presence" && request.method === "POST") {
       return savePresence(request, env);
@@ -38,19 +38,23 @@ export default {
         ? modsPage
         : pathname === "/datenschutz" || pathname === "/privacy"
           ? privacyPage
-          : null;
+          : pathname === "/music" || pathname === "/music/"
+            ? musicPage
+            : null;
     if (page) {
       // Only the start page counts visitors and shows the "right now" box; all lookups run at once.
       const isHome = page === homePage;
-      const [stats, visitors, now, topSongs, topGames] = await Promise.all([
+      const [stats, visitors, now, topSongs, topGames, music] = await Promise.all([
         // Only /mods needs the release notes; leaving them out keeps the other pages light.
-        getAllStats(config.links ?? [], env, ctx, { notes: page === modsPage }),
+        // /music shows no links, so it needs no GitHub data at all.
+        page === musicPage ? {} : getAllStats(config.links ?? [], env, ctx, { notes: page === modsPage }),
         isHome && config.counter ? countVisit(request, env, ctx) : null,
         isHome && config.now ? getNow(config, env, ctx) : null,
         isHome && config.now ? getTopSongs(config, env, ctx) : null,
         isHome && config.now ? getTopGames(config, env) : null,
+        page === musicPage ? getMusicPage(config, env, ctx, searchParams.get("range")) : null,
       ]);
-      return new Response(renderPage(config, origin, page(config, stats, { visitors, now, topSongs, topGames })), {
+      return new Response(renderPage(config, origin, page(config, stats, { visitors, now, topSongs, topGames, music })), {
         headers: {
           "content-type": "text/html; charset=utf-8",
           "cache-control": "public, max-age=300",
@@ -468,7 +472,8 @@ function renderTopSongs(songs, anim) {
         <span class="now-text"><span class="now-title">${esc(s.name)}</span><span class="now-sub">${esc(s.artist)}</span></span>
         <span class="plays" title="Plays in the last 7 days">${s.plays}×</span>
       </a></li>`).join("\n      ")}
-    </ol>`;
+    </ol>
+    <a class="top-more" href="/music"${anim()}>All music stats →</a>`;
 }
 
 // "3 h 20 min", "45 min"
@@ -576,6 +581,150 @@ function renderModCard(link, stats, anim) {
 function renderFooter(c, anim) {
   const parts = [c.footer ? esc(c.footer) : "", '<a href="/datenschutz">Datenschutz</a>'].filter(Boolean);
   return `<footer${anim()}>${parts.join('<span aria-hidden="true"> · </span>')}</footer>`;
+}
+
+// ---------- /music: listening statistics from the scrobbles in D1 ----------
+
+const RANGE_ORDER = ["week", "month", "year", "all"];
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const WEEKDAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+// "45 min", "3 h 20 min", "37 h"
+function listenTime(ms) {
+  const minutes = Math.round(ms / 60000);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 10 && minutes % 60 ? `${hours} h ${minutes % 60} min` : `${compactNumber(Math.round(minutes / 60))} h`;
+}
+
+// A local (Berlin) date as "1 Dec, 18:45".
+function localDateTime(ms) {
+  const d = new Date(ms + localOffset(ms));
+  const time = `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
+  return `${d.getUTCDate()} ${MONTH_NAMES[d.getUTCMonth()]}, ${time}`;
+}
+
+// The bars of the activity chart: every day or month of the range, empty ones included.
+function chartBars(chart, range) {
+  const now = Date.now();
+  const plays = new Map(chart.buckets.map((b) => [b.key, b.plays]));
+  if (chart.unit === "day") {
+    const days = range === "week" ? 7 : 30;
+    const today = Math.floor((now + localOffset(now)) / 86_400_000);
+    return Array.from({ length: days }, (_, i) => {
+      const day = today - days + 1 + i;
+      const d = new Date(day * 86_400_000);
+      return {
+        plays: plays.get(day) ?? 0,
+        label: days === 7 ? WEEKDAY_NAMES[d.getUTCDay()] : String(d.getUTCDate()),
+        title: `${WEEKDAY_NAMES[d.getUTCDay()]} ${d.getUTCDate()} ${MONTH_NAMES[d.getUTCMonth()]}`,
+      };
+    });
+  }
+  const local = new Date(now + localOffset(now));
+  const current = local.getUTCFullYear() * 12 + local.getUTCMonth();
+  const keys = [...plays.keys()].sort();
+  const first = range === "year" || !keys.length
+    ? current - 11
+    : Math.min(current, Number(keys[0].slice(0, 4)) * 12 + Number(keys[0].slice(5, 7)) - 1);
+  const months = [];
+  for (let m = first; m <= current; m++) {
+    const year = Math.floor(m / 12);
+    const key = `${year}-${String((m % 12) + 1).padStart(2, "0")}`;
+    months.push({ year, plays: plays.get(key) ?? 0, label: MONTH_NAMES[m % 12], title: `${MONTH_NAMES[m % 12]} ${year}` });
+  }
+  if (months.length <= 36) return months;
+  // Many years of history: one bar per year.
+  const years = new Map();
+  for (const m of months) years.set(m.year, (years.get(m.year) ?? 0) + m.plays);
+  return [...years].map(([year, total]) => ({ plays: total, label: String(year), title: String(year) }));
+}
+
+function renderBars(bars, what, anim) {
+  const max = Math.max(1, ...bars.map((b) => b.plays));
+  const step = bars.length <= 14 ? 1 : Math.ceil(bars.length / 8);
+  const peak = bars.reduce((best, b) => (b.plays > best.plays ? b : best), bars[0]);
+  const summary = peak?.plays ? `${what}: most plays ${peak.title} (${peak.plays})` : `${what}: no plays`;
+  return `<figure class="chart"${anim()}>
+      <div class="bars" role="img" aria-label="${esc(summary)}">
+        ${bars.map((b) => `<span class="bar" style="--h:${Math.round((b.plays / max) * 100)}%" title="${esc(`${b.title}: ${b.plays} ${b.plays === 1 ? "play" : "plays"}`)}"></span>`).join("")}
+      </div>
+      <div class="bar-labels" aria-hidden="true">${bars.map((b, i) => `<span>${i % step === 0 ? esc(b.label) : ""}</span>`).join("")}</div>
+    </figure>`;
+}
+
+// A ranked list like "Top songs this week": [{ url, cover, title, sub, meta, metaTitle }].
+function renderRankList(items, anim, { ranked = true, className = "" } = {}) {
+  return `<ol class="top-songs${className ? ` ${className}` : ""}"${anim()}>
+      ${items.map((item, i) => `<li><a href="${esc(safeUrl(item.url))}" target="_blank" rel="noopener noreferrer">
+        ${ranked ? `<span class="rank">${i + 1}</span>` : ""}
+        ${item.cover ? `<img class="cover" src="${esc(item.cover)}" alt="" width="40" height="40" loading="lazy">` : `<span class="cover cover-empty">♪</span>`}
+        <span class="now-text"><span class="now-title">${esc(item.title)}</span>${item.sub ? `<span class="now-sub">${esc(item.sub)}</span>` : ""}</span>
+        ${item.eq ? '<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>' : ""}
+        <span class="plays"${item.metaTitle ? ` title="${esc(item.metaTitle)}"` : ""}>${esc(item.meta)}</span>
+      </a></li>`).join("\n      ")}
+    </ol>`;
+}
+
+function renderMusic(m, anim) {
+  const { stats, range } = m;
+  const t = stats.totals;
+  const period = RANGES[range].label;
+  const tabs = `<nav class="tabs" aria-label="Time range"${anim()}>
+      ${RANGE_ORDER.map((r) => `<a href="/music${r === "week" ? "" : `?range=${r}`}"${r === range ? ' aria-current="page"' : ""}>${esc(RANGES[r].label)}</a>`).join("")}
+    </nav>`;
+  const tile = (value, label, title = "") => `<div class="tile"${title ? ` title="${esc(title)}"` : ""}><strong>${esc(value)}</strong><span>${esc(label)}</span></div>`;
+  const recent = [
+    ...(m.nowPlaying ? [{ url: m.nowPlaying.url, cover: m.nowPlaying.cover, title: m.nowPlaying.name, sub: m.nowPlaying.artist, meta: "now", eq: true }] : []),
+    ...m.recent.map((s) => ({
+      url: s.url, cover: s.cover, title: s.name, sub: s.artist,
+      meta: Date.now() - s.played < 86_400_000 ? timeAgo(s.played) : localDateTime(s.played),
+      metaTitle: localDateTime(s.played),
+    })),
+  ];
+  const recentHtml = recent.length ? `<h2 class="section"${anim()}>Recently played</h2>
+    ${renderRankList(recent, anim, { ranked: false, className: "recent" })}` : "";
+  if (!t.plays) {
+    return `${tabs}
+    <p class="empty-note"${anim()}>Nothing scrobbled in the last ${esc(period.toLowerCase())} yet.</p>
+    ${recentHtml}`;
+  }
+  const playsWord = (n) => `${n}×`;
+  return `${tabs}
+    <div class="tiles"${anim()}>
+      ${tile(compactNumber(t.plays), "Plays")}
+      ${tile(`${t.estimated ? "≈ " : ""}${listenTime(t.ms)}`, "Listening time", t.estimated ? "Estimated for songs without a known length" : "")}
+      ${tile(compactNumber(t.songs), "Songs")}
+      ${tile(compactNumber(t.artists), "Artists")}
+    </div>
+    <h2 class="section"${anim()}>${stats.chart.unit === "day" ? "Plays per day" : "Plays per month"}</h2>
+    ${renderBars(chartBars(stats.chart, range), stats.chart.unit === "day" ? "Plays per day" : "Plays per month", anim)}
+    <h2 class="section"${anim()}>Time of day</h2>
+    ${renderBars(stats.hours.map((plays, h) => ({ plays, label: String(h), title: `${h}:00–${h + 1}:00` })), "Plays by hour", anim)}
+    <div class="top-grid">
+      <section><h2 class="section"${anim()}>Top songs</h2>
+      ${renderRankList(stats.topSongs.map((s) => ({ url: s.url, cover: s.cover, title: s.name, sub: s.artist, meta: playsWord(s.plays), metaTitle: `Plays (${period})` })), anim)}</section>
+      <section><h2 class="section"${anim()}>Top artists</h2>
+      ${renderRankList(stats.topArtists.map((a) => ({ url: a.url, cover: a.cover, title: a.name, sub: `${a.songs} ${a.songs === 1 ? "song" : "songs"}`, meta: playsWord(a.plays), metaTitle: `Plays (${period})` })), anim)}</section>
+    </div>
+    ${recentHtml}`;
+}
+
+// /music: top songs and artists, listening activity and the latest songs.
+function musicPage(c, _stats, { music } = {}) {
+  const name = c.meta?.title || c.name;
+  return {
+    path: "/music",
+    title: `Music · ${name}`,
+    description: `What ${name} has been listening to: top songs, top artists and listening activity.`,
+    wide: true,
+    content: (anim) => `
+    <a class="back" href="/"${anim()}>${renderIcon("arrow-left")}${esc(name)}</a>
+    <h1${anim()}>Music</h1>
+    <p class="bio"${anim()}>What I've been listening to, counted from my own scrobbles.</p>
+    ${music ? renderMusic(music, anim) : `<p class="empty-note"${anim()}>The music statistics aren't available right now.</p>`}
+    ${renderFooter(c, anim)}`,
+  };
 }
 
 // /datenschutz: the privacy policy (in German, as it follows German/EU law).
@@ -1114,6 +1263,45 @@ function renderPage(c, origin, page) {
     .top-songs .rank { width: 1.2em; text-align: center; font-weight: 800; color: var(--accent); flex: none; font-variant-numeric: tabular-nums; }
     .top-songs .cover { width: 40px; height: 40px; }
     .top-songs .plays { flex: none; font-size: .8rem; opacity: .7; font-variant-numeric: tabular-nums; }
+
+    /* /music: range tabs, number tiles, bar charts, two-column top lists */
+    .tabs { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 20px; }
+    .tabs a {
+      padding: 6px 14px;
+      border-radius: 999px;
+      color: var(--text);
+      text-decoration: none;
+      font-size: .9rem;
+      background: rgba(255, 255, 255, .1);
+      border: 1px solid rgba(255, 255, 255, .16);
+      transition: background-color .15s ease;
+    }
+    .tabs a:hover, .tabs a:focus-visible { background: rgba(255, 255, 255, .2); }
+    .tabs a[aria-current="page"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+    .tiles { width: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-top: 20px; }
+    .tile, .chart {
+      border-radius: var(--radius);
+      background: rgba(0, 0, 0, .28);
+      border: 1px solid rgba(255, 255, 255, .14);
+      -webkit-backdrop-filter: blur(12px);
+      backdrop-filter: blur(12px);
+    }
+    .tile { padding: 14px 16px; text-align: left; }
+    .tile strong { display: block; font-size: 1.5rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+    .tile span { font-size: .8rem; opacity: .7; }
+    .chart { width: 100%; margin: 0; padding: 14px 14px 8px; }
+    .bars { display: flex; align-items: flex-end; gap: 3px; height: 120px; }
+    .bar { flex: 1; height: var(--h); min-height: 2px; border-radius: 3px 3px 0 0; background: var(--accent); opacity: .85; }
+    .bar:hover { opacity: 1; }
+    .bar-labels { display: flex; gap: 3px; margin-top: 6px; font-size: .7rem; opacity: .65; font-variant-numeric: tabular-nums; }
+    .bar-labels span { flex: 1; min-width: 0; text-align: center; white-space: nowrap; }
+    .top-grid { width: 100%; display: grid; gap: 0 16px; }
+    .top-grid section { min-width: 0; }
+    @media (min-width: 640px) { .top-grid { grid-template-columns: 1fr 1fr; } }
+    .top-grid .top-songs, .recent { width: 100%; }
+    .empty-note { margin-top: 20px; opacity: .75; }
+    .top-more { display: inline-block; margin-top: 6px; font-size: .85rem; color: var(--text); opacity: .75; text-decoration: none; }
+    .top-more:hover, .top-more:focus-visible { opacity: 1; color: var(--accent); }
 
     /* Retro visitor counter */
     .counter { margin-top: 40px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
