@@ -54,7 +54,7 @@ async function addPlaytime(db, prev, now) {
 }
 
 // Constant-time comparison of the bearer token (hashing first hides the length as well).
-async function sameSecret(a, b) {
+export async function sameSecret(a, b) {
   const enc = new TextEncoder();
   const [x, y] = await Promise.all([a, b].map((s) => crypto.subtle.digest("SHA-256", enc.encode(s))));
   return crypto.subtle.timingSafeEqual(x, y);

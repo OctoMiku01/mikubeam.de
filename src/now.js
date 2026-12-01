@@ -1,13 +1,13 @@
-// "Right now" box: live status from Twitch, the current song from Last.fm and the games from the
-// owner's Discord status (see presence.js). Twitch and Last.fm are cached briefly in the Cloudflare
-// cache; a source without credentials is simply skipped.
+// "Right now" box: live status from Twitch, the current song from the owner's scrobbler apps
+// (see music.js) and the games from the owner's Discord status (see presence.js). Twitch is cached
+// briefly in the Cloudflare cache; a source without credentials is simply skipped.
 
 import { getGames, getTopGames as topGamesFromDb } from "./presence.js";
+import { getMusic, getTopListens } from "./music.js";
 
 const CACHE = "https://cache.mikubeam.internal/now/";
 const TWITCH_TTL_S = 60;
-const LASTFM_TTL_S = 30;
-// Song list (~0.5 s) plus at most 1 s artwork search for a new song must fit in here.
+// Song lookup in D1 plus at most 1 s artwork search for a new song must fit in here.
 const TIMEOUT_MS = 2500;
 
 async function cached(key, ttl, load) {
@@ -56,7 +56,6 @@ async function twitchStatus(login, env) {
 
 // Album art and game icons may only come from these image servers.
 const COVER_HOSTS = [
-  /^lastfm\.freetls\.fastly\.net$/, // Last.fm
   /^is\d+-ssl\.mzstatic\.com$/, // iTunes
   /^cdn-images\.dzcdn\.net$/, /^e-cdns-images\.dzcdn\.net$/, // Deezer
   /^i\.ytimg\.com$/, // YouTube thumbnails
@@ -70,32 +69,15 @@ const isCoverUrl = (url) => {
     return false;
   }
 };
-// Last.fm's grey star placeholder, used when it has no real artwork.
-const LASTFM_PLACEHOLDER = "2a96cbd8b46e442fc41c2b86b821562f";
 const COVER_TTL_S = 7 * 24 * 60 * 60;
 const COVER_TIMEOUT_MS = 1000;
 
-function lastfmImage(images) {
-  const url = ["extralarge", "large", "medium"]
-    .map((size) => images?.find((i) => i.size === size)?.["#text"])
-    .find(Boolean);
-  return url && !url.includes(LASTFM_PLACEHOLDER) && isCoverUrl(url) ? url : null;
-}
-
-// Artwork for a song Last.fm sent without one: Last.fm's track info first, then iTunes and Deezer,
-// and only if none of them knows the song, YouTube. Cached per song for a week, including
-// "nothing found". Returns { url, wide } – wide marks a 16:9 YouTube thumbnail.
+// Artwork for a song (the scrobbler apps send none): iTunes and Deezer, and only if neither knows
+// the song, YouTube. Cached per song for a week, including "nothing found".
+// Returns { url, wide } – wide marks a 16:9 YouTube thumbnail.
 async function findCover(artist, name, env) {
-  const key = `cover3-${encodeURIComponent(`${artist}|${name}`.toLowerCase()).slice(0, 400)}`;
+  const key = `cover4-${encodeURIComponent(`${artist}|${name}`.toLowerCase()).slice(0, 400)}`;
   return cached(key, COVER_TTL_S, async () => {
-    try {
-      const params = new URLSearchParams({
-        method: "track.getInfo", artist, track: name, api_key: env.LASTFM_API_KEY, format: "json", autocorrect: "1",
-      });
-      const res = await fetch(`https://ws.audioscrobbler.com/2.0/?${params}`, { headers: { "user-agent": "mikubeam.de link page" } });
-      const fromLastfm = res.ok ? lastfmImage((await res.json()).track?.album?.image) : null;
-      if (fromLastfm) return { url: fromLastfm };
-    } catch {}
     // iTunes and Deezer are asked at the same time; iTunes wins if both know the song.
     // null = "service answered, no cover", undefined = "request failed".
     const [itunes, deezer] = await Promise.all([itunesCover(artist, name), deezerCover(artist, name)]);
@@ -165,75 +147,39 @@ export const lookupCover = (artist, name, env) => findCover(artist, name, env);
 
 const coverPath = (url) => (url ? `/cover?src=${encodeURIComponent(url)}` : null);
 
-async function lastfmTrack(user, env, ctx) {
-  if (!user || !env.LASTFM_API_KEY) return null;
-  return cached(`lastfm-${user.toLowerCase()}`, LASTFM_TTL_S, async () => {
-    const params = new URLSearchParams({
-      method: "user.getrecenttracks", user, api_key: env.LASTFM_API_KEY, format: "json", limit: "1",
-    });
-    const res = await fetch(`https://ws.audioscrobbler.com/2.0/?${params}`, {
-      headers: { "user-agent": "mikubeam.de link page" },
-    });
-    if (!res.ok) throw new Error(`Last.fm: HTTP ${res.status}`);
-    const track = (await res.json()).recenttracks?.track?.[0];
-    if (!track) return { playing: false };
-    const artist = track.artist?.["#text"] ?? "";
-    // A slow artwork search must not hold up the song itself. It still finishes in the background
-    // (waitUntil) and lands in the cache, so the next refresh shows the cover.
-    let cover = { url: lastfmImage(track.image), wide: false };
-    if (!cover.url) {
-      const search = findCover(artist, track.name, env).catch(() => null);
-      ctx?.waitUntil(search);
-      cover = (await Promise.race([search, timeout(COVER_TIMEOUT_MS)])) ?? { url: null, wide: false };
-    }
-    return {
-      playing: track["@attr"]?.nowplaying === "true",
-      playedAt: track.date?.uts ? Number(track.date.uts) * 1000 : null,
-      name: track.name,
-      artist,
-      url: track.url,
-      cover: coverPath(cover.url),
-    };
-  });
+// A slow artwork search must not hold up the song itself. It still finishes in the background
+// (waitUntil) and lands in the cache, so the next refresh shows the cover.
+async function coverFor(artist, name, env, ctx) {
+  const search = findCover(artist, name, env).catch(() => null);
+  ctx?.waitUntil(search);
+  return (await Promise.race([search, timeout(COVER_TIMEOUT_MS)]))?.url ?? null;
 }
 
-// Top songs of the last 7 days from Last.fm. The list is cached for an hour; covers come from the
-// same search as the "right now" box (cached per song), since Last.fm sends none for top tracks.
-const TOP_TTL_S = 60 * 60;
+async function musicTrack(env, ctx) {
+  const track = await getMusic(env);
+  if (!track) return null;
+  return {
+    playing: track.playing,
+    playedAt: track.playedAt,
+    name: track.name,
+    artist: track.artist,
+    url: track.url,
+    cover: coverPath(await coverFor(track.artist, track.name, env, ctx)),
+  };
+}
 
+// Top songs of the last 7 days, counted from the listens in D1. Covers come from the same search
+// as the "right now" box (cached per song); a slow one shows up on a later visit.
 export async function getTopSongs(config, env, ctx) {
-  const user = config.now?.lastfm;
   const limit = Math.min(10, Math.max(0, Number(config.now?.topSongs ?? 0)));
-  if (!user || !limit || !env.LASTFM_API_KEY) return null;
+  if (!config.now?.music || !limit) return null;
   try {
-    const loading = cached(`lastfm-top-${user.toLowerCase()}-${limit}`, TOP_TTL_S, async () => {
-        const params = new URLSearchParams({
-          method: "user.gettoptracks", user, period: "7day", limit: String(limit), api_key: env.LASTFM_API_KEY, format: "json",
-        });
-        const res = await fetch(`https://ws.audioscrobbler.com/2.0/?${params}`, { headers: { "user-agent": "mikubeam.de link page" } });
-        if (!res.ok) throw new Error(`Last.fm top tracks: HTTP ${res.status}`);
-        return ((await res.json()).toptracks?.track ?? []).map((t) => ({
-          name: t.name,
-          artist: t.artist?.name ?? "",
-          url: t.url,
-          plays: Number(t.playcount) || 0,
-          image: lastfmImage(t.image),
-        }));
-      });
-    // A slow first load still finishes in the background and fills the cache.
-    ctx?.waitUntil(loading.catch(() => {}));
-    const list = await Promise.race([loading, timeout(TIMEOUT_MS)]);
+    const list = await Promise.race([getTopListens(env, limit), timeout(TIMEOUT_MS)]);
     if (!list) return null;
-    // Covers in parallel; a slow search finishes in the background and shows up on a later visit.
-    return Promise.all(list.map(async (track) => {
-      let url = track.image;
-      if (!url) {
-        const search = findCover(track.artist, track.name, env).catch(() => null);
-        ctx?.waitUntil(search);
-        url = (await Promise.race([search, timeout(COVER_TIMEOUT_MS)]))?.url ?? null;
-      }
-      return { name: track.name, artist: track.artist, url: track.url, plays: track.plays, cover: coverPath(url) };
-    }));
+    return Promise.all(list.map(async (track) => ({
+      ...track,
+      cover: coverPath(await coverFor(track.artist, track.name, env, ctx)),
+    })));
   } catch (err) {
     console.warn(`Top songs: ${err.message}`);
     return null;
@@ -268,14 +214,14 @@ export async function getNow(config, env, ctx) {
   const now = config.now ?? {};
   const [twitch, music, games] = await Promise.all([
     safe(twitchStatus(now.twitch, env), "Twitch"),
-    safe(lastfmTrack(now.lastfm, env, ctx), "Last.fm"),
+    now.music ? safe(musicTrack(env, ctx), "Music") : null,
     now.discord ? safe(discordGames(env), "Discord") : null,
   ]);
   return { twitch, music, games };
 }
 
 // /cover?src=<url>: album art served through the worker so visitors' browsers don't contact
-// Last.fm or Apple themselves. Only the allowed image servers and image responses pass.
+// Apple, Deezer or YouTube themselves. Only the allowed image servers and image responses pass.
 export async function serveCover(src) {
   if (!src || !isCoverUrl(src)) return new Response("Not Found", { status: 404 });
   const res = await fetch(src, { cf: { cacheTtl: COVER_TTL_S, cacheEverything: true } });

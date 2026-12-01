@@ -10,9 +10,10 @@ import { getNow, getTopGames, getTopSongs, lookupCover, serveCover } from "./now
 import { renderMarkdown } from "./markdown.js";
 import { privacyContent } from "./privacy.js";
 import { fromDesktopProgram, savePresence } from "./presence.js";
+import { getMusic, listenBrainz } from "./music.js";
 
 // Date shown under the privacy policy; update it whenever src/privacy.js changes.
-const PRIVACY_UPDATED = "29. November 2026";
+const PRIVACY_UPDATED = "1. Dezember 2026";
 
 export default {
   async fetch(request, env, ctx) {
@@ -20,6 +21,13 @@ export default {
     // Games from the owner's Discord status, sent by the desktop program discord-presence.
     if (pathname === "/api/presence" && request.method === "POST") {
       return savePresence(request, env);
+    }
+    // Songs from the owner's scrobbler apps (ListenBrainz API). A new song's cover is looked up
+    // right away, so the page and the desktop program find it in the cache.
+    if (pathname.startsWith("/1/")) {
+      return listenBrainz(request, env, {
+        onNowPlaying: (artist, track) => ctx.waitUntil(lookupCover(artist, track, env).catch(() => {})),
+      });
     }
     if (request.method !== "GET" && request.method !== "HEAD") {
       return new Response("Method Not Allowed", { status: 405 });
@@ -86,6 +94,11 @@ export default {
         // Search failed for now (not "no cover"): the program falls back to its own search.
         return new Response(`Cover search failed: ${err.message}`, { status: 502 });
       }
+    }
+    // The current song for the desktop program's Discord status (same token as /api/presence).
+    if (pathname === "/api/now-playing") {
+      if (!(await fromDesktopProgram(request, env))) return new Response("Not Found", { status: 404 });
+      return Response.json({ track: await getMusic(env) }, { headers: { "cache-control": "no-store" } });
     }
     if (pathname === "/cover") {
       return serveCover(new URL(request.url).searchParams.get("src"));
@@ -441,7 +454,7 @@ function renderNow(now) {
   return rows.join("\n      ");
 }
 
-// "Top songs this week": rank, cover, title, artist and play count, linked to Last.fm.
+// "Top songs this week": rank, cover, title, artist and play count, linked to YouTube.
 function renderTopSongs(songs, anim) {
   if (!songs?.length) return "";
   return `<h2 class="section"${anim()}>Top songs this week</h2>
