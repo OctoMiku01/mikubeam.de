@@ -472,8 +472,8 @@ function renderTopSongs(songs, anim) {
         <span class="now-text"><span class="now-title">${esc(s.name)}</span><span class="now-sub">${esc(s.artist)}</span></span>
         <span class="plays" title="Plays in the last 7 days">${s.plays}×</span>
       </a></li>`).join("\n      ")}
-    </ol>
-    <a class="top-more" href="/music"${anim()}>All music stats →</a>`;
+      <li class="more"><a href="/music">All music stats →</a></li>
+    </ol>`;
 }
 
 // "3 h 20 min", "45 min"
@@ -640,16 +640,42 @@ function chartBars(chart, range) {
   return [...years].map(([year, total]) => ({ plays: total, label: String(year), title: String(year) }));
 }
 
+// A round scale for the y-axis: the top value and the steps up to it (about 4 of them,
+// in steps of 1, 2 or 5 × 10ⁿ), e.g. max 52 → 0, 20, 40, 60.
+function axisTicks(max) {
+  const rough = Math.max(1, max / 4);
+  const power = 10 ** Math.floor(Math.log10(rough));
+  const step = [1, 2, 5, 10].map((f) => f * power).find((v) => v >= rough);
+  const top = Math.max(step, Math.ceil(max / step) * step);
+  const ticks = [];
+  for (let v = 0; v <= top; v += step) ticks.push(v);
+  return { top, ticks };
+}
+
+// Bar chart with a y-axis ("Plays", round steps and grid lines). With few bars, each bar also
+// shows its exact number; otherwise the number is in the tooltip.
 function renderBars(bars, what, anim) {
   const max = Math.max(1, ...bars.map((b) => b.plays));
+  const { top, ticks } = axisTicks(max);
   const step = bars.length <= 14 ? 1 : Math.ceil(bars.length / 8);
+  const counts = bars.length <= 12;
   const peak = bars.reduce((best, b) => (b.plays > best.plays ? b : best), bars[0]);
   const summary = peak?.plays ? `${what}: most plays ${peak.title} (${peak.plays})` : `${what}: no plays`;
+  const y = (v) => `${((v / top) * 100).toFixed(1)}%`;
+  const axisWidth = String(top).length;
   return `<figure class="chart"${anim()}>
-      <div class="bars" role="img" aria-label="${esc(summary)}">
-        ${bars.map((b) => `<span class="bar" style="--h:${Math.round((b.plays / max) * 100)}%" title="${esc(`${b.title}: ${b.plays} ${b.plays === 1 ? "play" : "plays"}`)}"></span>`).join("")}
+      <figcaption class="y-title">Plays</figcaption>
+      <div class="chart-grid${counts ? " with-counts" : ""}" style="--axis:${axisWidth}ch">
+        <div class="y-axis" aria-hidden="true">${ticks.map((t) => `<span style="--y:${y(t)}">${compactNumber(t)}</span>`).join("")}</div>
+        <div class="plot">
+          <div class="grid-lines" aria-hidden="true">${ticks.map((t) => `<i style="--y:${y(t)}"></i>`).join("")}</div>
+          <div class="bars" role="img" aria-label="${esc(summary)}">
+            ${bars.map((b) => `<span class="bar" style="--h:${y(b.plays)}" title="${esc(`${b.title}: ${b.plays} ${b.plays === 1 ? "play" : "plays"}`)}">${counts && b.plays ? `<b>${compactNumber(b.plays)}</b>` : ""}</span>`).join("")}
+          </div>
+        </div>
+        <div></div>
+        <div class="bar-labels" aria-hidden="true">${bars.map((b, i) => `<span>${i % step === 0 ? esc(b.label) : ""}</span>`).join("")}</div>
       </div>
-      <div class="bar-labels" aria-hidden="true">${bars.map((b, i) => `<span>${i % step === 0 ? esc(b.label) : ""}</span>`).join("")}</div>
     </figure>`;
 }
 
@@ -1289,10 +1315,24 @@ function renderPage(c, origin, page) {
     .tile { padding: 14px 16px; text-align: left; }
     .tile strong { display: block; font-size: 1.5rem; font-weight: 800; font-variant-numeric: tabular-nums; }
     .tile span { font-size: .8rem; opacity: .7; }
-    .chart { width: 100%; margin: 0; padding: 14px 14px 8px; }
-    .bars { display: flex; align-items: flex-end; gap: 3px; height: 120px; }
-    .bar { flex: 1; height: var(--h); min-height: 2px; border-radius: 3px 3px 0 0; background: var(--accent); opacity: .85; }
+    .chart { width: 100%; margin: 0; padding: 10px 14px 8px; }
+    .y-title { text-align: left; font-size: .7rem; font-weight: 700; letter-spacing: .04em; opacity: .65; }
+    /* y-axis | plot, then an empty cell | the x labels */
+    .chart-grid { display: grid; grid-template-columns: var(--axis) 1fr; column-gap: 8px; margin-top: 8px; }
+    .y-axis { position: relative; font-size: .7rem; opacity: .65; font-variant-numeric: tabular-nums; }
+    .y-axis span { position: absolute; right: 0; bottom: var(--y); transform: translateY(50%); line-height: 1; }
+    .plot { position: relative; height: 120px; }
+    /* Room above the bars for their numbers; the axis starts at the same height. */
+    .with-counts .plot { height: 132px; padding-top: 12px; }
+    .with-counts .y-axis { margin-top: 12px; }
+    .grid-lines { position: absolute; inset: 0; }
+    .with-counts .grid-lines { top: 12px; }
+    .grid-lines i { position: absolute; left: 0; right: 0; bottom: var(--y); border-top: 1px dashed rgba(255, 255, 255, .16); }
+    .grid-lines i:first-child { border-top-style: solid; border-color: rgba(255, 255, 255, .3); }
+    .bars { position: relative; display: flex; align-items: flex-end; gap: 3px; height: 100%; }
+    .bar { position: relative; flex: 1; height: var(--h); min-height: 2px; border-radius: 3px 3px 0 0; background: var(--accent); opacity: .85; }
     .bar:hover { opacity: 1; }
+    .bar b { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); padding-bottom: 2px; font-size: .7rem; font-weight: 700; line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums; }
     .bar-labels { display: flex; gap: 3px; margin-top: 6px; font-size: .7rem; opacity: .65; font-variant-numeric: tabular-nums; }
     .bar-labels span { flex: 1; min-width: 0; text-align: center; white-space: nowrap; }
     .top-grid { width: 100%; display: grid; gap: 0 16px; }
@@ -1300,8 +1340,10 @@ function renderPage(c, origin, page) {
     @media (min-width: 640px) { .top-grid { grid-template-columns: 1fr 1fr; } }
     .top-grid .top-songs, .recent { width: 100%; }
     .empty-note { margin-top: 20px; opacity: .75; }
-    .top-more { display: inline-block; margin-top: 6px; font-size: .85rem; color: var(--text); opacity: .75; text-decoration: none; }
-    .top-more:hover, .top-more:focus-visible { opacity: 1; color: var(--accent); }
+    /* "All music stats" as the last row of the top songs box, set off by a line */
+    .top-songs li.more { margin-top: 4px; padding-top: 4px; border-top: 1px solid rgba(255, 255, 255, .14); }
+    .top-songs li.more a { justify-content: center; padding: 8px 10px; font-size: .85rem; font-weight: 600; opacity: .85; }
+    .top-songs li.more a:hover, .top-songs li.more a:focus-visible { opacity: 1; color: var(--accent); }
 
     /* Retro visitor counter */
     .counter { margin-top: 40px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
