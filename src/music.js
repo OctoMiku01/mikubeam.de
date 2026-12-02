@@ -135,6 +135,7 @@ export async function listenBrainz(request, env, { onNowPlaying } = {}) {
       ? reply(200, { code: 200, message: "Token valid.", valid: true, user_name: USER_NAME })
       : reply(401, { code: 401, message: "Token invalid.", valid: false });
   }
+  if (pathname === `/1/user/${USER_NAME}/listens` && request.method === "GET") return readListens(request, env);
   if (pathname !== "/1/submit-listens") return error(404, "Not found");
   if (request.method !== "POST") return error(405, "Method not allowed");
   if (!(await validToken(request, env))) return error(401, "Invalid authorization token.");
@@ -175,6 +176,39 @@ export async function listenBrainz(request, env, { onNowPlaying } = {}) {
   await withTables(db, () => db.batch(listens.map((l) =>
     db.prepare(ADD_LISTEN).bind(l.played, l.artist, l.track, l.album, l.duration, l.url))));
   return reply(200, { status: "ok" });
+}
+
+// GET /1/user/<name>/listens?count=&max_ts=&min_ts= – the stored listens, newest first, in
+// ListenBrainz's format, for backups (scripts/backup-listens.mjs). Unlike ListenBrainz it needs the
+// token: the full history is not public. max_ts and min_ts (seconds) are exclusive; to page back,
+// pass the oldest listened_at of a page as the next max_ts. At most 1000 per request.
+const LIST_LISTENS = "SELECT played, artist, track, album, duration, url FROM listens WHERE played < ?1 AND played > ?2 ORDER BY played DESC LIMIT ?3";
+
+async function readListens(request, env) {
+  if (!(await validToken(request, env))) return error(401, "Invalid authorization token.");
+  const params = new URL(request.url).searchParams;
+  const count = Math.min(1000, Math.max(1, Math.floor(Number(params.get("count")) || 100)));
+  const maxTs = Number(params.get("max_ts")) || 0;
+  const minTs = Number(params.get("min_ts")) || 0;
+  const db = env.DB;
+  const { results } = await withTables(db, () => db.prepare(LIST_LISTENS)
+    .bind(maxTs > 0 ? maxTs * 1000 : Number.MAX_SAFE_INTEGER, minTs > 0 ? minTs * 1000 + 999 : -1, count).all());
+  const listens = results.map((r) => {
+    const info = {
+      ...(r.duration ? { duration_ms: r.duration } : {}),
+      ...(r.url ? { origin_url: r.url } : {}),
+    };
+    return {
+      listened_at: Math.floor(r.played / 1000),
+      track_metadata: {
+        artist_name: r.artist,
+        track_name: r.track,
+        ...(r.album ? { release_name: r.album } : {}),
+        ...(Object.keys(info).length ? { additional_info: info } : {}),
+      },
+    };
+  });
+  return reply(200, { payload: { count: listens.length, user_id: USER_NAME, listens } });
 }
 
 // ---------- Reading for the page and the desktop program ----------

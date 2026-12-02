@@ -1,10 +1,11 @@
-// Imports a Last.fm scrobble export (XML, <scrobbles><track>…</track></scrobbles>) into the
-// website's listening history, through the same API the scrobbler apps use (POST /1/submit-listens,
+// Imports a Last.fm scrobble export (XML, <scrobbles><track>…</track></scrobbles>) or a backup
+// from scripts/backup-listens.mjs (JSON; ListenBrainz exports work too) into the website's
+// listening history, through the same API the scrobbler apps use (POST /1/submit-listens,
 // listen_type "import"). Songs already there (same song within ±2 minutes) are skipped by the
 // website, so running it twice or overlapping with today's scrobbles does no harm.
 //
 //   $env:SCROBBLE_TOKEN = "…"          (PowerShell; the same token as in the scrobbler apps)
-//   node scripts/import-lastfm.mjs <export.xml> [--url https://mikubeam.de] [--dry-run]
+//   node scripts/import-lastfm.mjs <export.xml | backup.json> [--url https://mikubeam.de] [--dry-run]
 
 import { readFileSync } from "node:fs";
 
@@ -19,7 +20,7 @@ const dryRun = args.includes("--dry-run");
 const token = process.env.SCROBBLE_TOKEN;
 
 if (!file) {
-  console.error("Usage: node scripts/import-lastfm.mjs <export.xml> [--url https://mikubeam.de] [--dry-run]");
+  console.error("Usage: node scripts/import-lastfm.mjs <export.xml | backup.json> [--url https://mikubeam.de] [--dry-run]");
   process.exit(1);
 }
 if (!dryRun && !token) {
@@ -39,25 +40,55 @@ const field = (xml, tag) => {
 };
 
 // ---- read the export ----
-const xml = readFileSync(file, "utf8");
+const content = readFileSync(file, "utf8").replace(/^\uFEFF/, "");
 const seen = new Set();
 const listens = [];
 let skipped = 0;
-for (const m of xml.matchAll(/<track(\s[^>]*)?>([\s\S]*?)<\/track>/g)) {
-  if (/nowplaying/i.test(m[1] ?? "")) continue; // "playing now", not a finished scrobble
-  const body = m[2];
-  const artist = field(body, "artist");
-  const track = field(body, "name");
-  const uts = Number(body.match(/<date[^>]*\buts="(\d+)"/)?.[1]);
+function add(artist, track, uts, album, info) {
   if (!artist || !track || !uts) {
     skipped++;
-    continue;
+    return;
   }
   const key = `${uts}|${artist}|${track}`;
-  if (seen.has(key)) continue;
+  if (seen.has(key)) return;
   seen.add(key);
-  const album = field(body, "album");
-  listens.push({ listened_at: uts, track_metadata: { artist_name: artist, track_name: track, ...(album ? { release_name: album } : {}) } });
+  listens.push({
+    listened_at: uts,
+    track_metadata: {
+      artist_name: artist,
+      track_name: track,
+      ...(album ? { release_name: album } : {}),
+      ...(info && Object.keys(info).length ? { additional_info: info } : {}),
+    },
+  });
+}
+
+if (/^\s*[[{]/.test(content)) {
+  // JSON: a backup (array of listens), a ListenBrainz export (one listen per line) or an API reply.
+  let items;
+  try {
+    const data = JSON.parse(content);
+    items = Array.isArray(data) ? data : data?.payload?.listens ?? [data];
+  } catch {
+    items = content.split(/\r?\n/).filter((line) => line.trim()).map((line) => JSON.parse(line));
+  }
+  for (const item of items) {
+    const meta = item?.track_metadata ?? {};
+    const extra = meta.additional_info ?? {};
+    const info = {
+      ...(extra.duration_ms ? { duration_ms: extra.duration_ms } : extra.duration ? { duration: extra.duration } : {}),
+      ...(extra.origin_url ? { origin_url: extra.origin_url } : {}),
+    };
+    const uts = Math.floor(Number(item?.listened_at) || 0);
+    add(String(meta.artist_name ?? "").trim(), String(meta.track_name ?? "").trim(), uts, String(meta.release_name ?? "").trim(), info);
+  }
+} else {
+  for (const m of content.matchAll(/<track(\s[^>]*)?>([\s\S]*?)<\/track>/g)) {
+    if (/nowplaying/i.test(m[1] ?? "")) continue; // "playing now", not a finished scrobble
+    const body = m[2];
+    const uts = Number(body.match(/<date[^>]*\buts="(\d+)"/)?.[1]);
+    add(field(body, "artist"), field(body, "name"), uts, field(body, "album"));
+  }
 }
 listens.sort((a, b) => a.listened_at - b.listened_at);
 const day = (uts) => new Date(uts * 1000).toISOString().slice(0, 16).replace("T", " ");

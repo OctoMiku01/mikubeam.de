@@ -8,3 +8,6 @@ public/banner.jpg
 # Downloaded at build time by scripts/assets.mjs
 public/generated/
 src/generated/
+
+# Backups of the listening history (scripts/backup-listens.mjs)
+listens-*.json
