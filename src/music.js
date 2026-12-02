@@ -394,6 +394,31 @@ const STATS_ARTISTS = `WITH songs AS (
     FROM songs WINDOW w AS (PARTITION BY lower(artist))
   )
   SELECT artist, track, url, total, songs FROM ranked WHERE rn = 1 ORDER BY total DESC, last DESC LIMIT ?2`;
+
+// ---- Trends: each top song's / artist's place compared to the previous period of the same length ----
+// The top songs, plus whether each was first played in this period ("fresh": no listen before ?1).
+const STATS_TOP_SONGS = `WITH top AS (
+    SELECT artist, track, url, COUNT(*) AS plays, MAX(played) AS last FROM listens WHERE played >= ?1
+    GROUP BY lower(artist), lower(track) ORDER BY plays DESC, last DESC LIMIT ?2
+  )
+  SELECT artist, track, url, plays, lower(artist) AS a, lower(track) AS t,
+    NOT EXISTS (SELECT 1 FROM listens o WHERE o.played < ?1 AND lower(o.artist) = lower(top.artist) AND lower(o.track) = lower(top.track)) AS fresh
+  FROM top ORDER BY plays DESC, last DESC`;
+const STATS_TOP_ARTISTS = `SELECT r.*, lower(r.artist) AS a,
+    NOT EXISTS (SELECT 1 FROM listens o WHERE o.played < ?1 AND lower(o.artist) = lower(r.artist)) AS fresh
+  FROM (${STATS_ARTISTS}) r`;
+// The order of the previous period (?1 to ?2), top 100, ranked the same way as the lists.
+const PREV_SONGS = "SELECT lower(artist) AS a, lower(track) AS t FROM listens WHERE played >= ?1 AND played < ?2 GROUP BY a, t ORDER BY COUNT(*) DESC, MAX(played) DESC LIMIT 100";
+const PREV_ARTISTS = "SELECT lower(artist) AS a FROM listens WHERE played >= ?1 AND played < ?2 GROUP BY a ORDER BY COUNT(*) DESC, MAX(played) DESC LIMIT 100";
+
+// { kind: "new" | "up" | "down" | "same" | "in", by } for the item at place `rank` (0-based):
+// new = first played in this period, in = not among the previous period's top 100.
+function trend(fresh, previousRank, rank) {
+  if (fresh) return { kind: "new" };
+  if (previousRank === undefined) return { kind: "in" };
+  const by = previousRank - rank;
+  return { kind: by > 0 ? "up" : by < 0 ? "down" : "same", by: Math.abs(by) };
+}
 const STATS_DAYS = `SELECT CAST(${LOCAL} / 86400000 AS INTEGER) AS bucket, COUNT(*) AS plays FROM listens WHERE played >= ?1 GROUP BY bucket`;
 const STATS_MONTHS = `SELECT strftime('%Y-%m', ${LOCAL} / 1000, 'unixepoch') AS bucket, COUNT(*) AS plays FROM listens WHERE played >= ?1 GROUP BY bucket`;
 // Plays per weekday (0 = Sunday) and hour, local time: the heatmap, and summed up the hours chart.
@@ -421,14 +446,22 @@ export async function getMusicStats(env, rangeName, limit = 10) {
   const range = RANGES[rangeName] ?? RANGES.week;
   const since = range.ms ? Date.now() - range.ms : 0;
   const db = env.DB;
-  const [totals, songs, artists, chart, hours, ever] = await withTables(db, () => db.batch([
+  const previous = range.ms ? since - range.ms : 0;
+  const [totals, songs, artists, chart, hours, ever, prevSongs, prevArtists] = await withTables(db, () => db.batch([
     db.prepare(STATS_TOTALS).bind(since),
-    db.prepare(TOP).bind(since, limit),
-    db.prepare(STATS_ARTISTS).bind(since, limit),
+    db.prepare(STATS_TOP_SONGS).bind(since, limit),
+    db.prepare(STATS_TOP_ARTISTS).bind(since, limit),
     db.prepare(range.chart === "day" ? STATS_DAYS : STATS_MONTHS).bind(since),
     db.prepare(STATS_HEAT).bind(since),
     db.prepare(FIRST_EVER),
+    db.prepare(PREV_SONGS).bind(previous, since),
+    db.prepare(PREV_ARTISTS).bind(previous, since),
   ]));
+  // Trends only when the history covers the whole previous period (otherwise everything is "new").
+  const firstEver = ever.results[0]?.first ?? null;
+  const withTrends = Boolean(range.ms && firstEver !== null && firstEver <= previous);
+  const songRank = new Map(prevSongs.results.map((r, i) => [`${r.a}\u001f${r.t}`, i]));
+  const artistRank = new Map(prevArtists.results.map((r, i) => [r.a, i]));
   const t = totals.results[0] ?? {};
   const untimed = (t.plays ?? 0) - (t.timed ?? 0);
   const average = t.timed ? t.ms / t.timed : DEFAULT_LENGTH_MS;
@@ -442,9 +475,13 @@ export async function getMusicStats(env, rangeName, limit = 10) {
       artists: t.artists ?? 0,
       first: t.first ?? null,
     },
-    topSongs: songs.results.map((r) => ({ name: r.track, artist: r.artist, url: songUrl(r.artist, r.track, r.url), plays: r.plays })),
-    topArtists: artists.results.map((r) => ({
+    topSongs: songs.results.map((r, i) => ({
+      name: r.track, artist: r.artist, url: songUrl(r.artist, r.track, r.url), plays: r.plays,
+      ...(withTrends ? { trend: trend(r.fresh, songRank.get(`${r.a}\u001f${r.t}`), i) } : {}),
+    })),
+    topArtists: artists.results.map((r, i) => ({
       name: r.artist, plays: r.total, songs: r.songs,
+      ...(withTrends ? { trend: trend(r.fresh, artistRank.get(r.a), i) } : {}),
       url: `https://www.youtube.com/results?search_query=${encodeURIComponent(r.artist)}`,
       // Their most played song gives the picture.
       coverSong: { artist: r.artist, name: r.track, url: songUrl(r.artist, r.track, r.url) },
@@ -453,7 +490,7 @@ export async function getMusicStats(env, rangeName, limit = 10) {
     hours: byHour,
     heatmap,
     // The very first scrobble, for the links to each year in review.
-    firstEver: ever.results[0]?.first ?? null,
+    firstEver,
   };
 }
 

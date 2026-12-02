@@ -733,9 +733,22 @@ function renderRankList(items, anim, { ranked = true, className = "" } = {}) {
         ${item.cover ? `<img class="cover" src="${esc(item.cover)}" alt="" width="40" height="40" loading="lazy">` : `<span class="cover cover-empty">♪</span>`}
         <span class="now-text"><span class="now-title">${esc(item.title)}</span>${item.sub ? `<span class="now-sub">${esc(item.sub)}</span>` : ""}</span>
         ${item.eq ? '<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>' : ""}
+        ${item.trend ? `<span class="trend ${item.trend.cls}" title="${esc(item.trend.title)}">${esc(item.trend.text)}</span>` : ""}
         <span class="plays"${item.metaTitle ? ` title="${esc(item.metaTitle)}"` : ""}>${esc(item.meta)}</span>
       </a></li>`).join("\n      ")}
     </ol>`;
+}
+
+// A trend from getMusicStats as a small badge: ▲3 / ▼2 / NEW / ▲ (from below the top 100);
+// nothing when the place didn't change. period = "7 days" etc.
+function trendBadge(trend, period) {
+  if (!trend || trend.kind === "same") return null;
+  const previous = `the previous ${period}`;
+  const places = (n) => `${n} ${n === 1 ? "place" : "places"}`;
+  if (trend.kind === "new") return { cls: "new", text: "NEW", title: `First played in the last ${period}` };
+  if (trend.kind === "in") return { cls: "up", text: "▲", title: `Not in the top 100 of ${previous}` };
+  if (trend.kind === "up") return { cls: "up", text: `▲${trend.by}`, title: `Up ${places(trend.by)} compared to ${previous}` };
+  return { cls: "down", text: `▼${trend.by}`, title: `Down ${places(trend.by)} compared to ${previous}` };
 }
 
 function renderMusic(m, anim) {
@@ -777,9 +790,9 @@ function renderMusic(m, anim) {
     ${stats.heatmap ? renderHeatmap(stats.heatmap, anim) : ""}
     <div class="top-grid">
       <section><h2 class="section"${anim()}>Top songs</h2>
-      ${renderRankList(stats.topSongs.map((s) => ({ url: s.url, cover: s.cover, title: s.name, sub: s.artist, meta: playsWord(s.plays), metaTitle: `Plays (${period})` })), anim)}</section>
+      ${renderRankList(stats.topSongs.map((s) => ({ url: s.url, cover: s.cover, title: s.name, sub: s.artist, meta: playsWord(s.plays), metaTitle: `Plays (${period})`, trend: trendBadge(s.trend, period.toLowerCase()) })), anim)}</section>
       <section><h2 class="section"${anim()}>Top artists</h2>
-      ${renderRankList(stats.topArtists.map((a) => ({ url: a.url, cover: a.cover, title: a.name, sub: `${a.songs} ${a.songs === 1 ? "song" : "songs"}`, meta: playsWord(a.plays), metaTitle: `Plays (${period})` })), anim)}</section>
+      ${renderRankList(stats.topArtists.map((a) => ({ url: a.url, cover: a.cover, title: a.name, sub: `${a.songs} ${a.songs === 1 ? "song" : "songs"}`, meta: playsWord(a.plays), metaTitle: `Plays (${period})`, trend: trendBadge(a.trend, period.toLowerCase()) })), anim)}</section>
     </div>
     ${recentHtml}`;
 }
@@ -1455,6 +1468,11 @@ function renderPage(c, origin, page) {
     .top-songs .rank { width: 1.2em; text-align: center; font-weight: 800; color: var(--accent); flex: none; font-variant-numeric: tabular-nums; }
     .top-songs .cover { width: 40px; height: 40px; }
     .top-songs .plays { flex: none; font-size: .8rem; opacity: .7; font-variant-numeric: tabular-nums; }
+    /* Trend badges in the /music top lists */
+    .top-songs .trend { flex: none; font-size: .7rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .top-songs .trend.up { color: #7fe3a8; }
+    .top-songs .trend.down { color: #ff9d9d; opacity: .85; }
+    .top-songs .trend.new { padding: 1px 6px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: .6rem; letter-spacing: .05em; }
 
     /* /music: range tabs, number tiles, bar charts, two-column top lists */
     .tabs { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 20px; }

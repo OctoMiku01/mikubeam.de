@@ -91,6 +91,12 @@ async function findCover(artist, name, env, video = null) {
   let result = hit ? await hit.json() : null;
   // A song that had no cover so far gets its video's thumbnail once it comes with a video.
   if (result && !result.url && video) result = null;
+  // After a failed search, the cover may have come in since – from the cron job or the desktop
+  // program, maybe through another Cloudflare location whose cache this one doesn't see.
+  if (result?.retry) {
+    const stored = await storedCover(env, songKey(artist, name)).catch(() => null);
+    if (stored?.url) result = null;
+  }
   const fresh = !result;
   if (fresh) result = await loadCover(songKey(artist, name), artist, name, env, video);
   if (fresh) {
@@ -216,24 +222,35 @@ export async function rememberCover(artist, name, url, env) {
   return true;
 }
 
-// Cron job (every 15 minutes, see wrangler.jsonc): songs of the last 3 days without a stored
-// result – their search failed, mostly because iTunes throttled the worker, and nobody (e.g. the
-// desktop program, when the computer is off) filled in the cover since – are searched again. Only a
-// few per run, picked at random so a song that keeps failing doesn't block the others, with a pause
-// in between to stay under iTunes' limit. Only recent songs: older ones (like an imported history)
-// show up only in the top lists, which search for themselves, and searching them all here could
-// use up the small YouTube quota.
+// Cron job (every 5 minutes, see wrangler.jsonc): songs without a stored result – their search
+// failed, mostly because iTunes and Deezer throttled the worker, and nobody (e.g. the desktop
+// program, when the computer is off) filled in the cover since – are searched again: first the song
+// playing right now, then the most recently played ones of the last 3 days. Only a few per run, with
+// a pause in between to stay under iTunes' limit. Only recent songs: older ones (like an imported
+// history) show up only in the top lists, which search for themselves, and searching them all here
+// could use up the small YouTube quota.
 const CATCH_UP_DAYS = 3;
 const CATCH_UP_PER_RUN = 3;
 const CATCH_UP_PAUSE_MS = 3000;
 
 export async function catchUpCovers(env) {
   if (!env.DB) return;
-  const songs = await getRecentSongs(env, Date.now() - CATCH_UP_DAYS * 86_400_000, 90);
+  const [current, recent] = await Promise.all([
+    getMusic(env).catch(() => null),
+    getRecentSongs(env, Date.now() - CATCH_UP_DAYS * 86_400_000, 89),
+  ]);
+  // A song is scrobbled only once it counts as played; the one playing now isn't in listens yet.
+  const songs = [...(current?.playing ? [{ artist: current.artist, name: current.name, url: current.url }] : []), ...recent];
   const stored = await storedCovers(env, songs.map((s) => songKey(s.artist, s.name)));
-  const missing = songs.filter((s) => !stored.has(songKey(s.artist, s.name)));
+  const seen = new Set();
+  const missing = songs.filter((s) => {
+    const key = songKey(s.artist, s.name);
+    if (stored.has(key) || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
   if (!missing.length) return;
-  const picked = missing.sort(() => Math.random() - 0.5).slice(0, CATCH_UP_PER_RUN);
+  const picked = missing.slice(0, CATCH_UP_PER_RUN);
   const results = [];
   for (const [i, s] of picked.entries()) {
     if (i) await new Promise((resolve) => setTimeout(resolve, CATCH_UP_PAUSE_MS));
