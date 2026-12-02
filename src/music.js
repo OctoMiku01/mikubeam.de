@@ -30,6 +30,9 @@ const SETUP = [
   "CREATE TABLE IF NOT EXISTS listens (played INTEGER NOT NULL, artist TEXT NOT NULL, track TEXT NOT NULL, album TEXT, duration INTEGER, url TEXT, raw_artist TEXT, raw_track TEXT, PRIMARY KEY (played, artist, track))",
   // Own corrections: artist and track (lower case, "" = every song of the artist) → new names (NULL = keep).
   "CREATE TABLE IF NOT EXISTS aliases (artist TEXT NOT NULL, track TEXT NOT NULL DEFAULT '', new_artist TEXT, new_track TEXT, PRIMARY KEY (artist, track))",
+  // Songs checked and found right although they look misparsed (lower case), so "suspicious" and
+  // the weekly recap leave them out.
+  "CREATE TABLE IF NOT EXISTS reviewed (artist TEXT NOT NULL, track TEXT NOT NULL, PRIMARY KEY (artist, track))",
 ];
 // listens tables from before the cleaned-up names get the columns for the names as sent.
 const ADD_RAW = ["ALTER TABLE listens ADD COLUMN raw_artist TEXT", "ALTER TABLE listens ADD COLUMN raw_track TEXT"];
@@ -253,6 +256,7 @@ async function readListens(request, env) {
 //   POST delete  { listens: [{ played, artist, track }] }
 //   GET  aliases – the corrections; POST aliases { set: [{ artist, track, newArtist, newTrack }],
 //        remove: [{ artist, track }] } (track "" = every song of the artist)
+//   GET  reviewed – songs marked as right; POST reviewed { set: [{ artist, track }], remove: […] }
 const ADMIN_MAX = 100;
 const ADMIN_LIST = "SELECT played, artist, track, raw_artist, raw_track, url FROM listens WHERE (played, artist, track) > (?1, ?2, ?3) ORDER BY played, artist, track LIMIT ?4";
 const ADMIN_UPDATE = `UPDATE OR REPLACE listens SET artist = ?4, track = ?5,
@@ -262,6 +266,9 @@ const ADMIN_COPY_COVER = "INSERT OR IGNORE INTO covers (song, url, wide, checked
 const ADMIN_DELETE = "DELETE FROM listens WHERE played = ?1 AND artist = ?2 AND track = ?3";
 const ALIAS_SET = "INSERT INTO aliases (artist, track, new_artist, new_track) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(artist, track) DO UPDATE SET new_artist = excluded.new_artist, new_track = excluded.new_track";
 const ALIAS_REMOVE = "DELETE FROM aliases WHERE artist = ?1 AND track = ?2";
+export const READ_REVIEWED = "SELECT artist, track FROM reviewed";
+const REVIEWED_SET = "INSERT OR IGNORE INTO reviewed (artist, track) VALUES (?1, ?2)";
+const REVIEWED_REMOVE = "DELETE FROM reviewed WHERE artist = ?1 AND track = ?2";
 
 async function admin(request, env, action) {
   if (!(await validToken(request, env))) return error(401, "Invalid authorization token.");
@@ -283,7 +290,11 @@ async function admin(request, env, action) {
     const { results } = await withTables(db, () => db.prepare(READ_ALIASES).all());
     return reply(200, { aliases: results });
   }
-  if (request.method !== "POST" || !["update", "delete", "aliases"].includes(action)) return error(404, "Not found");
+  if (request.method === "GET" && action === "reviewed") {
+    const { results } = await withTables(db, () => db.prepare(READ_REVIEWED).all());
+    return reply(200, { reviewed: results });
+  }
+  if (request.method !== "POST" || !["update", "delete", "aliases", "reviewed"].includes(action)) return error(404, "Not found");
 
   const raw = await request.text();
   if (raw.length > MAX_BODY) return error(413, "Payload too large");
@@ -307,6 +318,15 @@ async function admin(request, env, action) {
   } else if (action === "delete") {
     for (const l of list(body.listens)) {
       if (Number.isFinite(l?.played)) statements.push(db.prepare(ADMIN_DELETE).bind(l.played, String(l.artist), String(l.track)));
+    }
+  } else if (action === "reviewed") {
+    // Kept in lower case (JavaScript's, which also knows letters beyond ASCII), as songs are.
+    for (const [items, sql] of [[list(body.set), REVIEWED_SET], [list(body.remove), REVIEWED_REMOVE]]) {
+      for (const r of items) {
+        const artist = text(r?.artist);
+        const track = text(r?.track);
+        if (artist && track) statements.push(db.prepare(sql).bind(artist.toLowerCase(), track.toLowerCase()));
+      }
     }
   } else {
     for (const a of list(body.set)) {

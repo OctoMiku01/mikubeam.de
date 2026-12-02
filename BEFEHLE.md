@@ -28,6 +28,9 @@ Auf der Seite holt „Look up“ (pro Song) bzw. „Look up all“ Vorschläge a
 | `node scripts/listens.mjs suspicious --all` | Dasselbe für alle Songs |
 | `node scripts/listens.mjs suspicious --lookup` | Dazu Vorschläge aus VocaDB und MusicBrainz, jeweils mit fertigem Befehl (auch mit `--all` kombinierbar) |
 | `node scripts/listens.mjs lookup "<Künstler>" "<Titel>"` | Schlägt einen einzelnen Song in VocaDB und MusicBrainz nach |
+| `node scripts/listens.mjs mark-ok "<Künstler>" "<Titel>"` | Markiert einen Song als richtig: `suspicious` und der Wochenrückblick lassen ihn weg |
+| `node scripts/listens.mjs unmark-ok "<Künstler>" "<Titel>"` | Nimmt diese Markierung zurück |
+| `node scripts/listens.mjs marked-ok` | Listet alle als richtig markierten Songs auf |
 | `node scripts/listens.mjs find <Text>` | Sucht Plays, deren Künstler oder Titel `<Text>` enthält, mit ID |
 | `node scripts/listens.mjs rename-song "<Künstler>" "<Titel>" "<neuer Titel>"` | Benennt einen Song um, auch für künftige Scrobbles |
 | `node scripts/listens.mjs rename-song "<Künstler>" "<Titel>" "<neuer Titel>" --artist "<neuer Künstler>"` | Ändert Titel und Künstler zugleich |

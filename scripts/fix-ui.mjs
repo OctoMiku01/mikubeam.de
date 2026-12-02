@@ -18,7 +18,7 @@ import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import {
   UNKNOWN_ARTIST, applyClean, createClient, deleteListens, matchListens, planClean, planCleanFor, removeAlias,
-  setArtistAlias, setSongAlias, songsOf, suggestion, suspiciousSongs,
+  markReviewed, setArtistAlias, setSongAlias, songsOf, suggestion, suspiciousSongs, unmarkReviewed,
 } from "./lib/listens-core.mjs";
 import { lookupSong } from "./lib/song-lookup.mjs";
 
@@ -92,7 +92,8 @@ function rememberSongs(listens) {
 const ENDPOINTS = {
   // listens.mjs suspicious [--all], without the songs hidden in this session.
   async suspicious({ all }) {
-    const { found, songs } = suspiciousSongs(rememberSongs(await client.allListens()));
+    const [history, reviewedRows] = await Promise.all([client.allListens(), client.reviewedRows()]);
+    const { found, songs, reviewed } = suspiciousSongs(rememberSongs(history), reviewedRows);
     const visible = found.filter((s) => !hidden.has(songKey(s.artist, s.track)));
     const shown = all ? visible : visible.slice(0, SHOWN);
     return {
@@ -100,6 +101,7 @@ const ENDPOINTS = {
       found: found.length,
       listens: found.reduce((sum, s) => sum + s.listens, 0),
       hidden: found.length - visible.length,
+      reviewed,
       more: visible.length - shown.length,
       list: shown.map((s) => ({
         artist: s.artist,
@@ -198,6 +200,24 @@ const ENDPOINTS = {
       artist: newArtist && newArtist !== UNKNOWN_ARTIST ? newArtist : null,
       videos: song?.videos ?? [],
     });
+  },
+
+  // listens.mjs mark-ok / unmark-ok / marked-ok: songs that look misparsed but are right, kept in
+  // D1 so "suspicious" and the weekly recap leave them out (unlike "Skip", which lasts until the
+  // server stops).
+  async markOk({ artist, track }) {
+    if (!str(artist) || !str(track)) throw new UserError("artist and track are needed");
+    await markReviewed(client, { artist: str(artist), track: str(track) });
+    return { message: "Marked as right." };
+  },
+  async unmarkOk({ artist, track }) {
+    if (!str(artist) || !str(track)) throw new UserError("artist and track are needed");
+    const result = await unmarkReviewed(client, { artist: str(artist), track: str(track) });
+    if (!result.changed) throw new UserError("This song wasn't marked (maybe already removed).");
+    return { message: "Mark removed." };
+  },
+  async reviewed() {
+    return { reviewed: await client.reviewedRows() };
   },
 
   async aliases() {
@@ -413,6 +433,7 @@ td.arrow { color: var(--accent); width: 1%; }
 td.count { width: 1%; white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
 .every { color: var(--muted); font-style: italic; }
 .empty { color: var(--muted); padding: 20px 0; }
+h2.sub { font-size: 16px; margin: 28px 0 4px; }
 .note { color: var(--muted); font-size: 13px; max-width: 900px; }
 .searchbox { display: flex; gap: 8px; max-width: 640px; flex: 1; }
 .filterbox { max-width: 360px; }
@@ -460,6 +481,9 @@ td.count { width: 1%; white-space: nowrap; color: var(--muted); font-variant-num
       <span class="summary" id="alias-summary"></span>
     </div>
     <div id="alias-table"></div>
+    <h2 class="sub">Marked as right</h2>
+    <p class="note">Songs that look split wrongly but are right; “suspicious” and the weekly recap leave them out.</p>
+    <div id="reviewed-table"></div>
   </section>
 
   <section id="tab-clean" hidden>
@@ -623,7 +647,7 @@ async function loadSuspicious() {
   try {
     const data = await call("suspicious", { all: $("show-all").checked });
     $("suspicious-summary").textContent = data.found + " of " + data.songs + " songs (" + data.listens + " listens) look split wrongly"
-      + (data.hidden ? " · " + data.hidden + " skipped" : "") + (data.more ? " · " + data.more + " more with “Show all”" : "");
+      + (data.hidden ? " · " + data.hidden + " skipped" : "") + (data.reviewed ? " · " + data.reviewed + " marked as right" : "") + (data.more ? " · " + data.more + " more with “Show all”" : "");
     $("unhide").hidden = !data.hidden;
     list.replaceChildren(...data.list.map(suspiciousCard));
     if (!data.list.length) list.append(el("div", { class: "empty" }, data.found ? "Nothing left to look at (the rest is skipped)." : "Nothing suspicious."));
@@ -652,6 +676,21 @@ function suspiciousCard(s) {
       skip.disabled = false;
     }
   });
+  // Stays left out (also in the weekly recap) until unmarked in the Corrections tab.
+  const ok = el("button", { title: "The names are right: leave this song out from now on (saved, unlike Skip)" }, "Looks right");
+  ok.addEventListener("click", async () => {
+    ok.disabled = true;
+    try {
+      await call("markOk", { artist: s.artist, track: s.track });
+      card.classList.add("saved");
+      setStatus(status, "ok", "Marked as right – left out from now on (undo under Corrections).");
+      setTimeout(() => card.remove(), 2000);
+      if (loaded.has("aliases")) loadReviewed();
+    } catch (err) {
+      setStatus(status, "error", err.message);
+      ok.disabled = false;
+    }
+  });
   card.append(
     el("div", { class: "current" },
       songName(s.artist, s.track),
@@ -659,7 +698,7 @@ function suspiciousCard(s) {
       el("div", { class: "reasons" }, s.reasons.map((r) => el("span", { class: "reason" }, r))),
       s.sent.length ? el("div", { class: "sent" }, "Sent as: ", s.sent.map(([a, t], i) => [i ? " · " : "", a + " – " + t])) : null),
     form,
-    el("div", { class: "actions" }, save, lookup, skip),
+    el("div", { class: "actions" }, save, lookup, ok, skip),
     status);
   card.runLookup = runLookup;
   return card;
@@ -748,6 +787,7 @@ async function loadAliases() {
   try {
     aliasRows = (await call("aliases")).aliases;
     renderAliases();
+    loadReviewed();
   } catch (err) {
     $("alias-summary").textContent = "";
     $("alias-table").replaceChildren(el("div", { class: "status error" }, err.message));
@@ -789,6 +829,34 @@ function renderAliases() {
 }
 $("alias-filter").addEventListener("input", renderAliases);
 $("reload-aliases").addEventListener("click", loadAliases);
+
+// Songs marked as right, below the corrections (loaded with them).
+async function loadReviewed() {
+  const box = $("reviewed-table");
+  try {
+    const rows = (await call("reviewed")).reviewed;
+    if (!rows.length) return box.replaceChildren(el("div", { class: "empty" }, "None yet – “Looks right” on a suspicious song adds it."));
+    box.replaceChildren(el("table", {},
+      el("thead", {}, el("tr", {}, el("th", {}, "Song (lower case)"), el("th", {}))),
+      el("tbody", {}, rows.map((r) => {
+        const unmark = el("button", { class: "danger" }, "Unmark");
+        const tr = el("tr", {}, el("td", {}, r.artist + " – " + r.track), el("td", { class: "count" }, unmark));
+        unmark.addEventListener("click", async () => {
+          unmark.disabled = true;
+          try {
+            toast((await call("unmarkOk", { artist: r.artist, track: r.track })).message + " It shows up under Suspicious songs again.");
+            tr.remove();
+          } catch (err) {
+            toast(err.message, true);
+            unmark.disabled = false;
+          }
+        });
+        return tr;
+      }))));
+  } catch (err) {
+    box.replaceChildren(el("div", { class: "status error" }, err.message));
+  }
+}
 
 // ---- 4. clean ----
 function renderPlan(plan) {

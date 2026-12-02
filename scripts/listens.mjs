@@ -15,12 +15,16 @@
 //   node scripts/listens.mjs suspicious [--all] [--lookup]     songs that look split wrongly from a video title, with a fix
 //                                                              (--lookup: also suggestions from VocaDB / MusicBrainz)
 //   node scripts/listens.mjs lookup <artist> <title>           look a song up on VocaDB / MusicBrainz
+//   node scripts/listens.mjs mark-ok <artist> <title>          a song that looks misparsed but is right: left out of
+//                                                              "suspicious" and the weekly recap from now on
+//   node scripts/listens.mjs unmark-ok <artist> <title>        remove that mark
+//   node scripts/listens.mjs marked-ok                         list the songs marked as right
 // Options: --url https://mikubeam.de (another server). The pages show changes once their cache runs
 // out (up to an hour; a past year in review up to a day).
 
 import {
   applyClean, createClient, deleteListens, describe, fixCommand, lookupQuery, matchListens, planCleanFor, removeAlias,
-  setArtistAlias, setSongAlias, songsOf, suspiciousSongs, when,
+  markReviewed, setArtistAlias, setSongAlias, songsOf, suspiciousSongs, unmarkReviewed, when,
 } from "./lib/listens-core.mjs";
 import { lookupSong } from "./lib/song-lookup.mjs";
 
@@ -46,6 +50,9 @@ const USAGE = `Usage: node scripts/listens.mjs <command>
   clean [--dry-run]
   suspicious [--all] [--lookup]
   lookup <artist> <title>
+  mark-ok <artist> <title>
+  unmark-ok <artist> <title>
+  marked-ok
   (--url <site> for another server)`;
 if (!command) {
   console.error(USAGE);
@@ -84,9 +91,10 @@ async function printLookup(s, query) {
 }
 
 async function suspicious({ all = false, lookup = false } = {}) {
-  const { found, songs } = suspiciousSongs(await client.allListens());
+  const [history, reviewedRows] = await Promise.all([client.allListens(), client.reviewedRows()]);
+  const { found, songs, reviewed } = suspiciousSongs(history, reviewedRows);
   const listens = found.reduce((sum, s) => sum + s.listens, 0);
-  console.log(`${found.length} of ${songs} songs (${listens} listens) look split wrongly from a video title:`);
+  console.log(`${found.length} of ${songs} songs (${listens} listens) look split wrongly from a video title${reviewed ? ` (${reviewed} marked as right left out)` : ""}:`);
   const shown = all ? found : found.slice(0, 40);
   for (const s of shown) {
     const l = s.last;
@@ -100,7 +108,8 @@ async function suspicious({ all = false, lookup = false } = {}) {
   if (found.length) {
     console.log(`\nFix a song with rename-song (fill in what is in <…>; it also applies to future scrobbles) or, in`);
     console.log(`the browser, correct it before it is scrobbled with Web Scrobbler's edit button.`);
-    console.log(`"node scripts/listens.mjs aliases" lists the corrections.`);
+    console.log(`"node scripts/listens.mjs aliases" lists the corrections. A song that is right after all:`);
+    console.log(`node scripts/listens.mjs mark-ok <artist> <title> (left out from now on).`);
   }
 }
 
@@ -158,6 +167,16 @@ if (command === "find" && rest[0]) {
   await clean({ dryRun: flags.has("--dry-run") });
 } else if (command === "suspicious") {
   await suspicious({ all: flags.has("--all"), lookup: flags.has("--lookup") });
+} else if (command === "mark-ok" && rest.length === 2) {
+  await markReviewed(client, { artist: rest[0], track: rest[1] });
+  console.log(`"${rest[0]} – ${rest[1]}" is marked as right: "suspicious" and the weekly recap leave it out.`);
+} else if (command === "unmark-ok" && rest.length === 2) {
+  const result = await unmarkReviewed(client, { artist: rest[0], track: rest[1] });
+  console.log(result.changed ? "Mark removed." : "This song wasn't marked (see: node scripts/listens.mjs marked-ok).");
+} else if (command === "marked-ok") {
+  const rows = await client.reviewedRows();
+  if (!rows.length) console.log("No songs marked as right.");
+  for (const r of rows) console.log(`  ${r.artist} – ${r.track}`);
 } else if (command === "lookup" && rest.length === 2) {
   // The song as stored (for its videos), else just the names given.
   const [artist, track] = rest;
