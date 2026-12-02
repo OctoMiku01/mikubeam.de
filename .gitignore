@@ -14,3 +14,6 @@ listens-*.json
 
 # Answers of VocaDB / MusicBrainz (scripts/lib/song-lookup.mjs)
 scripts/.cache/
+
+# Log of the weekly VocaDB sync task (tools/vocadb-sync-task.ps1)
+tools/vocadb-sync.log

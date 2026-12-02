@@ -978,7 +978,9 @@ function yearPage(c, _stats, { music, year } = {}) {
 // ---------- /music/artist/<name>: one artist ----------
 
 // Link to an artist's page. The name is matched case-insensitively there, so any spelling works.
-const artistPath = (name) => `/music/artist/${encodeURIComponent(name)}`;
+// An artist called "." or ".." would be a path step for the browser (also as %2E), so it gets an
+// encoded space appended, which artistResponse() trims off again.
+const artistPath = (name) => `/music/artist/${encodeURIComponent(name)}${/^\.{1,2}$/.test(name) ? "%20" : ""}`;
 
 const PAGE_HEADERS = {
   "content-type": "text/html; charset=utf-8",
@@ -1014,6 +1016,7 @@ function renderArtist(a, anim) {
     ${renderBars(chartBars(a.chart, "all"), "Plays per month", anim)}
     <h2 class="section"${anim()}>Time of day</h2>
     ${renderBars(a.hours.map((plays, h) => ({ plays, label: String(h), title: `${h}:00–${h + 1}:00` })), "Plays by hour", anim)}
+    ${renderVoices(a.voices, t.plays, anim)}
     <div class="top-grid">
       <section><h2 class="section"${anim()}>${a.songs.length < t.songs ? `Top ${a.songs.length} songs` : "Songs"}</h2>
       ${renderRankList(a.songs.map((s) => ({ url: s.url, cover: s.cover, title: s.name, meta: playsWord(s.plays), metaTitle: "Plays (all time)" })), anim)}</section>
@@ -1666,6 +1669,13 @@ function renderPage(c, origin, page) {
     .vocadb-link:hover, .vocadb-link:focus-visible { text-decoration: underline; }
     /* five tiles, two of them dates: a size that fits "10 Jul 2026" on one line */
     .artist-tiles strong { font-size: 1.25rem; }
+    /* on phones: the three numbers in one row, the two dates (wider) in the next – not 2 + 2 + 1 */
+    @media (max-width: 639px) {
+      .artist-tiles { grid-template-columns: repeat(6, 1fr); }
+      .artist-tiles > :nth-child(-n + 3) { grid-column: span 2; }
+      .artist-tiles > :nth-child(n + 4) { grid-column: span 3; }
+      .artist-tiles > :nth-child(-n + 3) { padding: 12px 10px; }
+    }
     /* /music/<year>: highlight tiles carry words ("Nov", "Sunday") rather than big numbers */
     .highlights strong { font-size: 1.25rem; }
     /* six of them: 3 × 2 on wide screens (instead of 5 + 1), 2 × 3 on phones */

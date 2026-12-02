@@ -716,6 +716,9 @@ const ARTIST_SONGS = `SELECT artist, track, url, COUNT(*) AS plays, MAX(played) 
 const ARTIST_MONTHS = `SELECT strftime('%Y-%m', ${LOCAL} / 1000, 'unixepoch') AS bucket, COUNT(*) AS plays FROM listens WHERE ${BY_ARTIST} GROUP BY bucket`;
 const ARTIST_HEAT = HEAT(BY_ARTIST);
 const ARTIST_RECENT = `SELECT artist, track, url, played FROM listens WHERE ${BY_ARTIST} ORDER BY played DESC LIMIT ?2`;
+// The artist's voices (song_voices also has an artist column, hence l.artist).
+const ARTIST_VOICES = VOICES("lower(l.artist) = lower(?1)");
+const ARTIST_VOICED = VOICED("lower(l.artist) = lower(?1)");
 // The VocaDB artist the owner's sync script found for most of the artist's songs. song_meta holds
 // the names lower-cased the same way as lower() above.
 const ARTIST_VOCADB = "SELECT artist_id FROM song_meta WHERE artist = lower(?1) AND artist_id IS NOT NULL GROUP BY artist_id ORDER BY COUNT(*) DESC LIMIT 1";
@@ -739,13 +742,15 @@ async function artistVocadbId(db, name) {
 export async function getArtist(env, name, { songs: songLimit = 50, recent: recentLimit = 10 } = {}) {
   if (!env.DB || !name) return null;
   const db = env.DB;
-  const [[totals, songs, months, hours, recent], vocadbId] = await Promise.all([
+  const [[totals, songs, months, hours, recent, voices, voiced], vocadbId] = await Promise.all([
     withTables(db, () => db.batch([
       db.prepare(ARTIST_TOTALS).bind(name),
       db.prepare(ARTIST_SONGS).bind(name, songLimit),
       db.prepare(ARTIST_MONTHS).bind(name),
       db.prepare(ARTIST_HEAT).bind(name),
       db.prepare(ARTIST_RECENT).bind(name, recentLimit),
+      db.prepare(ARTIST_VOICES).bind(name),
+      db.prepare(ARTIST_VOICED).bind(name),
     ])),
     artistVocadbId(db, name),
   ]);
@@ -769,5 +774,6 @@ export async function getArtist(env, name, { songs: songLimit = 50, recent: rece
     recent: recent.results.map((r) => ({ ...song(r), played: r.played })),
     chart: { unit: "month", buckets: months.results.map((r) => ({ key: r.bucket, plays: r.plays })) },
     hours: heat(hours.results).hours,
+    voices: voiceStats(voices, voiced),
   };
 }

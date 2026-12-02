@@ -409,7 +409,7 @@ export async function getArtistPage(config, env, ctx, name) {
   if (!config.now?.music || !env.DB) return null;
   try {
     const key = name.replace(/[A-Z]+/g, (s) => s.toLowerCase());
-    const artist = await cached(`music-artist1-${encodeURIComponent(key).slice(0, 400)}`, 3600, async () => (await getArtist(env, name)) ?? { found: false });
+    const artist = await cached(`music-artist2-${encodeURIComponent(key).slice(0, 400)}`, 3600, async () => (await getArtist(env, name)) ?? { found: false });
     if (artist.found === false) return artist;
     const { withCover } = await pageCovers(env, ctx, [...artist.songs, ...artist.recent]);
     const [songs, recent] = await Promise.all([withCover(artist.songs, true), withCover(artist.recent, false)]);

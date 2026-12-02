@@ -19,6 +19,18 @@ Die häufigsten Werkzeuge als `.bat`-Dateien: im Explorer doppelklicken, das Fen
 | `tools\vocadb-sync.bat` | Gleicht neue Songs mit VocaDB ab (Stimmen, Künstler-Links) |
 | `tools\backup-now.bat` | Startet das Backup sofort (wie die Aufgabe am Sonntag, Repo `listening-history` daneben) |
 | `tools\listens.bat <Befehl>` | Jeder Befehl von `listens.mjs`, z. B. `tools\listens.bat find Miku`; ohne Befehl die Übersicht |
+| `tools\install-tasks.bat` | Richtet alle periodischen Aufgaben in der Windows-Aufgabenplanung ein (siehe unten) |
+
+### Periodische Aufgaben
+
+`tools\install-tasks.bat` (oder `powershell -ExecutionPolicy Bypass -File tools\install-tasks.ps1`) richtet für deinen Benutzer ein bzw. aktualisiert:
+
+| Aufgabe | Wann | Was |
+|---|---|---|
+| `listening-history backup` | sonntags 12:00 | Backup des Hörverlaufs (über `install-task.ps1` im Repo `listening-history` daneben) |
+| `mikubeam vocadb-sync` | sonntags 13:00 | VocaDB-Abgleich der neuen Songs (`tools\vocadb-sync-task.ps1`, Log in `tools\vocadb-sync.log`, Windows-Meldung bei Fehlern) |
+
+War der PC zu der Zeit aus, laufen sie, sobald er wieder an ist (nur angemeldet und mit Netz). `-List` zeigt Status, nächsten und letzten Lauf, `-Remove` entfernt beide. Sofort starten: `Start-ScheduledTask -TaskName "mikubeam vocadb-sync"`. Nach dem Verschieben der Repos einfach erneut ausführen.
 
 ## Hörverlauf korrigieren (Repo `mikubeam.de`)
 
