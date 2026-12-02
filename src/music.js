@@ -4,9 +4,16 @@
 //   GET  /1/validate-token   – the apps check the token when it is entered
 //   POST /1/submit-listens   – "playing_now" when a song starts, "single"/"import" once it counts as played
 // The current song is a single row in D1 (table nowplaying), every played song a row in listens.
-// Both tables are created on first use.
+// Songs are counted under a cleaned-up name (normalize.js: no guest artists, no "(feat. …)", own
+// corrections from the table aliases); listens keeps the name as sent in raw_artist / raw_track
+// (NULL when nothing changed), so the rules can be applied again later. Tables are created on first
+// use; the raw columns are added to an older listens table when first needed.
+// For the owner's scripts (same token): GET /1/user/<name>/listens (backup), and /1/admin/…
+// (see admin() below) to correct the history.
 
 import { sameSecret } from "./presence.js";
+import { aliasKey, aliasMap, cleanSong } from "./normalize.js";
+import { songKey } from "./covers.js";
 
 const MAX_BODY = 64 * 1024;
 const MAX_LISTENS = 100;
@@ -20,14 +27,18 @@ const USER_NAME = "mikubeam";
 
 const SETUP = [
   "CREATE TABLE IF NOT EXISTS nowplaying (id INTEGER PRIMARY KEY CHECK (id = 1), artist TEXT NOT NULL, track TEXT NOT NULL, album TEXT, duration INTEGER, url TEXT, started INTEGER NOT NULL)",
-  "CREATE TABLE IF NOT EXISTS listens (played INTEGER NOT NULL, artist TEXT NOT NULL, track TEXT NOT NULL, album TEXT, duration INTEGER, url TEXT, PRIMARY KEY (played, artist, track))",
+  "CREATE TABLE IF NOT EXISTS listens (played INTEGER NOT NULL, artist TEXT NOT NULL, track TEXT NOT NULL, album TEXT, duration INTEGER, url TEXT, raw_artist TEXT, raw_track TEXT, PRIMARY KEY (played, artist, track))",
+  // Own corrections: artist and track (lower case, "" = every song of the artist) → new names (NULL = keep).
+  "CREATE TABLE IF NOT EXISTS aliases (artist TEXT NOT NULL, track TEXT NOT NULL DEFAULT '', new_artist TEXT, new_track TEXT, PRIMARY KEY (artist, track))",
 ];
+// listens tables from before the cleaned-up names get the columns for the names as sent.
+const ADD_RAW = ["ALTER TABLE listens ADD COLUMN raw_artist TEXT", "ALTER TABLE listens ADD COLUMN raw_track TEXT"];
 const READ_NOW = "SELECT artist, track, album, duration, url, started FROM nowplaying WHERE id = 1";
 const WRITE_NOW = "INSERT INTO nowplaying (id, artist, track, album, duration, url, started) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(id) DO UPDATE SET artist = excluded.artist, track = excluded.track, album = excluded.album, duration = excluded.duration, url = excluded.url, started = excluded.started";
 // The same listen sent twice is stored once: a retry, both apps scrobbling the same song, or an
 // imported Last.fm history overlapping with songs already here (same song within ±2 minutes).
-const ADD_LISTEN = `INSERT OR IGNORE INTO listens (played, artist, track, album, duration, url)
-  SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE NOT EXISTS (
+const ADD_LISTEN = `INSERT OR IGNORE INTO listens (played, artist, track, album, duration, url, raw_artist, raw_track)
+  SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 WHERE NOT EXISTS (
     SELECT 1 FROM listens WHERE played BETWEEN ?1 - 120000 AND ?1 + 120000 AND lower(artist) = lower(?2) AND lower(track) = lower(?3))`;
 const LAST_LISTEN = "SELECT artist, track, album, duration, url, played FROM listens ORDER BY played DESC LIMIT 1";
 // Spellings of a song are counted together; artist, track and link then come from its latest
@@ -38,11 +49,20 @@ async function withTables(db, query) {
   try {
     return await query();
   } catch (err) {
-    if (!/no such table/i.test(err.message)) throw err;
-    await db.batch(SETUP.map((sql) => db.prepare(sql)));
+    if (/no such table/i.test(err.message)) {
+      await db.batch(SETUP.map((sql) => db.prepare(sql)));
+    } else if (/raw_(artist|track)/i.test(err.message)) {
+      // One ALTER at a time: the other column may already be there.
+      for (const sql of ADD_RAW) await db.prepare(sql).run().catch(() => {});
+    } else {
+      throw err;
+    }
     return query();
   }
 }
+
+const READ_ALIASES = "SELECT artist, track, new_artist, new_track FROM aliases";
+const loadAliases = async (db) => aliasMap((await withTables(db, () => db.prepare(READ_ALIASES).all())).results);
 
 // Songs link to YouTube: straight to the video when the scrobbler sent where the song was played
 // (Web Scrobbler on YouTube / YouTube Music sends origin_url), otherwise to a YouTube search for it
@@ -108,13 +128,21 @@ function time(value, now) {
   return t > 1.01e12 && t <= now + 5 * 60_000 ? Math.round(t) : null;
 }
 
-function song(item) {
+// A song as sent, with the name it is counted under (artist, track) and the name as sent
+// (rawArtist, rawTrack; null when the same).
+function song(item, aliases) {
   const meta = item?.track_metadata;
-  const artist = text(meta?.artist_name);
-  const track = text(meta?.track_name);
-  if (!artist || !track) return null;
+  const sentArtist = text(meta?.artist_name);
+  const sentTrack = text(meta?.track_name);
+  if (!sentArtist || !sentTrack) return null;
+  const { artist, track } = cleanSong(sentArtist, sentTrack, aliases);
   const info = meta?.additional_info;
-  return { artist, track, album: text(meta?.release_name), duration: length(info), url: youtubeUrl(info?.origin_url) };
+  return {
+    artist, track,
+    rawArtist: artist === sentArtist ? null : sentArtist,
+    rawTrack: track === sentTrack ? null : sentTrack,
+    album: text(meta?.release_name), duration: length(info), url: youtubeUrl(info?.origin_url),
+  };
 }
 
 // The stored current song, with whether it is still playing.
@@ -136,6 +164,7 @@ export async function listenBrainz(request, env, { onNowPlaying } = {}) {
       : reply(401, { code: 401, message: "Token invalid.", valid: false });
   }
   if (pathname === `/1/user/${USER_NAME}/listens` && request.method === "GET") return readListens(request, env);
+  if (pathname.startsWith("/1/admin/")) return admin(request, env, pathname.slice("/1/admin/".length));
   if (pathname !== "/1/submit-listens") return error(404, "Not found");
   if (request.method !== "POST") return error(405, "Method not allowed");
   if (!(await validToken(request, env))) return error(401, "Invalid authorization token.");
@@ -153,9 +182,10 @@ export async function listenBrainz(request, env, { onNowPlaying } = {}) {
   if (!["playing_now", "single", "import"].includes(type) || !items.length) return error(400, "Invalid listen");
   const now = Date.now();
   const db = env.DB;
+  const aliases = await loadAliases(db);
 
   if (type === "playing_now") {
-    const current = song(items[0]);
+    const current = song(items[0], aliases);
     if (!current) return error(400, "Missing artist_name or track_name");
     // The same song again while it is still running (resumed after a pause) keeps its start time,
     // so the progress bar in Discord stays right. Once it has run out, it starts anew (repeat).
@@ -170,11 +200,11 @@ export async function listenBrainz(request, env, { onNowPlaying } = {}) {
   }
 
   const listens = items
-    .map((item) => ({ ...song(item), played: time(item?.listened_at, now) }))
+    .map((item) => ({ ...song(item, aliases), played: time(item?.listened_at, now) }))
     .filter((l) => l.artist && l.played);
   if (!listens.length) return error(400, "Missing artist_name, track_name or listened_at");
   await withTables(db, () => db.batch(listens.map((l) =>
-    db.prepare(ADD_LISTEN).bind(l.played, l.artist, l.track, l.album, l.duration, l.url))));
+    db.prepare(ADD_LISTEN).bind(l.played, l.artist, l.track, l.album, l.duration, l.url, l.rawArtist, l.rawTrack))));
   return reply(200, { status: "ok" });
 }
 
@@ -182,7 +212,8 @@ export async function listenBrainz(request, env, { onNowPlaying } = {}) {
 // ListenBrainz's format, for backups (scripts/backup-listens.mjs). Unlike ListenBrainz it needs the
 // token: the full history is not public. max_ts and min_ts (seconds) are exclusive; to page back,
 // pass the oldest listened_at of a page as the next max_ts. At most 1000 per request.
-const LIST_LISTENS = "SELECT played, artist, track, album, duration, url FROM listens WHERE played < ?1 AND played > ?2 ORDER BY played DESC LIMIT ?3";
+// The names as sent: a restored backup is cleaned up again with the rules of that time.
+const LIST_LISTENS = "SELECT played, COALESCE(raw_artist, artist) AS artist, COALESCE(raw_track, track) AS track, album, duration, url FROM listens WHERE played < ?1 AND played > ?2 ORDER BY played DESC LIMIT ?3";
 
 async function readListens(request, env) {
   if (!(await validToken(request, env))) return error(401, "Invalid authorization token.");
@@ -209,6 +240,95 @@ async function readListens(request, env) {
     };
   });
   return reply(200, { payload: { count: listens.length, user_id: USER_NAME, listens } });
+}
+
+// /1/admin/… for scripts/listens.mjs, with the same token. The worker only reads and writes rows;
+// the script works out what to change (it applies normalize.js to the whole history), so no
+// request needs more than a little CPU time.
+//   GET  listens?after=<json [played, artist, track]>&count=  – stored listens in order, at most
+//        1000: [[played, artist, track, rawArtist, rawTrack], …]; pass the last row as the next "after"
+//   POST update  { changes: [{ played, artist, track, newArtist, newTrack }] } – renames listens,
+//        keeps the name as sent, and copies the stored cover to the new name (no new search)
+//   POST delete  { listens: [{ played, artist, track }] }
+//   GET  aliases – the corrections; POST aliases { set: [{ artist, track, newArtist, newTrack }],
+//        remove: [{ artist, track }] } (track "" = every song of the artist)
+const ADMIN_MAX = 100;
+const ADMIN_LIST = "SELECT played, artist, track, raw_artist, raw_track FROM listens WHERE (played, artist, track) > (?1, ?2, ?3) ORDER BY played, artist, track LIMIT ?4";
+const ADMIN_UPDATE = `UPDATE OR REPLACE listens SET artist = ?4, track = ?5,
+  raw_artist = NULLIF(COALESCE(raw_artist, artist), ?4), raw_track = NULLIF(COALESCE(raw_track, track), ?5)
+  WHERE played = ?1 AND artist = ?2 AND track = ?3`;
+const ADMIN_COPY_COVER = "INSERT OR IGNORE INTO covers (song, url, wide, checked) SELECT ?2, url, wide, checked FROM covers WHERE song = ?1 AND url IS NOT NULL";
+const ADMIN_DELETE = "DELETE FROM listens WHERE played = ?1 AND artist = ?2 AND track = ?3";
+const ALIAS_SET = "INSERT INTO aliases (artist, track, new_artist, new_track) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(artist, track) DO UPDATE SET new_artist = excluded.new_artist, new_track = excluded.new_track";
+const ALIAS_REMOVE = "DELETE FROM aliases WHERE artist = ?1 AND track = ?2";
+
+async function admin(request, env, action) {
+  if (!(await validToken(request, env))) return error(401, "Invalid authorization token.");
+  const db = env.DB;
+  if (request.method === "GET" && action === "listens") {
+    const params = new URL(request.url).searchParams;
+    let after;
+    try {
+      after = JSON.parse(params.get("after") || "[-1, \"\", \"\"]");
+    } catch {
+      return error(400, "Invalid after");
+    }
+    const count = Math.min(1000, Math.max(1, Math.floor(Number(params.get("count")) || 1000)));
+    const { results } = await withTables(db, () => db.prepare(ADMIN_LIST)
+      .bind(Number(after[0]) || -1, String(after[1] ?? ""), String(after[2] ?? ""), count).all());
+    return reply(200, { listens: results.map((r) => [r.played, r.artist, r.track, r.raw_artist, r.raw_track]) });
+  }
+  if (request.method === "GET" && action === "aliases") {
+    const { results } = await withTables(db, () => db.prepare(READ_ALIASES).all());
+    return reply(200, { aliases: results });
+  }
+  if (request.method !== "POST" || !["update", "delete", "aliases"].includes(action)) return error(404, "Not found");
+
+  const raw = await request.text();
+  if (raw.length > MAX_BODY) return error(413, "Payload too large");
+  let body;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return error(400, "Invalid JSON");
+  }
+  const list = (value) => (Array.isArray(value) ? value.slice(0, ADMIN_MAX) : []);
+  const statements = [];
+  const covers = [];
+  if (action === "update") {
+    for (const c of list(body.changes)) {
+      const newArtist = text(c?.newArtist);
+      const newTrack = text(c?.newTrack);
+      if (!Number.isFinite(c?.played) || !newArtist || !newTrack) continue;
+      statements.push(db.prepare(ADMIN_UPDATE).bind(c.played, String(c.artist), String(c.track), newArtist, newTrack));
+      covers.push(db.prepare(ADMIN_COPY_COVER).bind(songKey(String(c.artist), String(c.track)), songKey(newArtist, newTrack)));
+    }
+  } else if (action === "delete") {
+    for (const l of list(body.listens)) {
+      if (Number.isFinite(l?.played)) statements.push(db.prepare(ADMIN_DELETE).bind(l.played, String(l.artist), String(l.track)));
+    }
+  } else {
+    for (const a of list(body.set)) {
+      const artist = text(a?.artist);
+      const newArtist = text(a?.newArtist);
+      const newTrack = text(a?.newTrack);
+      if (!artist || (!newArtist && !newTrack)) continue;
+      const [key, track] = aliasKey(artist, text(a?.track) ?? "").split("\u001f");
+      statements.push(db.prepare(ALIAS_SET).bind(key, track, newArtist, newTrack));
+    }
+    for (const a of list(body.remove)) {
+      const artist = text(a?.artist);
+      if (!artist) continue;
+      const [key, track] = aliasKey(artist, text(a?.track) ?? "").split("\u001f");
+      statements.push(db.prepare(ALIAS_REMOVE).bind(key, track));
+    }
+  }
+  if (!statements.length) return reply(200, { status: "ok", changed: 0 });
+  const results = await withTables(db, () => db.batch(statements));
+  // Covers are a nice-to-have: a missing covers table must not undo the renames.
+  if (covers.length) await db.batch(covers).catch(() => {});
+  const changed = results.reduce((sum, r) => sum + (r.meta?.changes ?? 0), 0);
+  return reply(200, { status: "ok", changed });
 }
 
 // ---------- Reading for the page and the desktop program ----------
@@ -276,11 +396,26 @@ const STATS_ARTISTS = `WITH songs AS (
   SELECT artist, track, url, total, songs FROM ranked WHERE rn = 1 ORDER BY total DESC, last DESC LIMIT ?2`;
 const STATS_DAYS = `SELECT CAST(${LOCAL} / 86400000 AS INTEGER) AS bucket, COUNT(*) AS plays FROM listens WHERE played >= ?1 GROUP BY bucket`;
 const STATS_MONTHS = `SELECT strftime('%Y-%m', ${LOCAL} / 1000, 'unixepoch') AS bucket, COUNT(*) AS plays FROM listens WHERE played >= ?1 GROUP BY bucket`;
-const STATS_HOURS = `SELECT CAST((${LOCAL} % 86400000) / 3600000 AS INTEGER) AS hour, COUNT(*) AS plays FROM listens WHERE played >= ?1 GROUP BY hour`;
+// Plays per weekday (0 = Sunday) and hour, local time: the heatmap, and summed up the hours chart.
+const HEAT = (where) => `SELECT CAST(strftime('%w', ${LOCAL} / 1000, 'unixepoch') AS INTEGER) AS weekday, CAST((${LOCAL} % 86400000) / 3600000 AS INTEGER) AS hour, COUNT(*) AS plays FROM listens WHERE ${where} GROUP BY weekday, hour`;
+const STATS_HEAT = HEAT("played >= ?1");
+
+// Rows of HEAT → { heatmap: 7 rows (Monday first) × 24 hours, hours: 24 sums }.
+function heat(rows) {
+  const heatmap = Array.from({ length: 7 }, () => new Array(24).fill(0));
+  const hours = new Array(24).fill(0);
+  for (const r of rows) {
+    if (!(r.hour >= 0 && r.hour < 24 && r.weekday >= 0 && r.weekday < 7)) continue;
+    heatmap[(r.weekday + 6) % 7][r.hour] = r.plays;
+    hours[r.hour] += r.plays;
+  }
+  return { heatmap, hours };
+}
 const RECENT = "SELECT artist, track, url, played FROM listens ORDER BY played DESC LIMIT ?1";
 
 // Everything /music shows for a range, in one round trip to D1 (no covers yet, see now.js):
-// { totals, topSongs, topArtists, chart: { unit, buckets: [{ key, plays }] }, hours: [24 numbers], firstEver }
+// { totals, topSongs, topArtists, chart: { unit, buckets: [{ key, plays }] }, hours: [24 numbers],
+// heatmap: [7 rows, Monday first, × 24 hours], firstEver }
 export async function getMusicStats(env, rangeName, limit = 10) {
   if (!env.DB) return null;
   const range = RANGES[rangeName] ?? RANGES.week;
@@ -291,14 +426,13 @@ export async function getMusicStats(env, rangeName, limit = 10) {
     db.prepare(TOP).bind(since, limit),
     db.prepare(STATS_ARTISTS).bind(since, limit),
     db.prepare(range.chart === "day" ? STATS_DAYS : STATS_MONTHS).bind(since),
-    db.prepare(STATS_HOURS).bind(since),
+    db.prepare(STATS_HEAT).bind(since),
     db.prepare(FIRST_EVER),
   ]));
   const t = totals.results[0] ?? {};
   const untimed = (t.plays ?? 0) - (t.timed ?? 0);
   const average = t.timed ? t.ms / t.timed : DEFAULT_LENGTH_MS;
-  const byHour = new Array(24).fill(0);
-  for (const r of hours.results) if (r.hour >= 0 && r.hour < 24) byHour[r.hour] = r.plays;
+  const { heatmap, hours: byHour } = heat(hours.results);
   return {
     totals: {
       plays: t.plays ?? 0,
@@ -317,6 +451,7 @@ export async function getMusicStats(env, rangeName, limit = 10) {
     })),
     chart: { unit: range.chart, buckets: chart.results.map((r) => ({ key: r.bucket, plays: r.plays })) },
     hours: byHour,
+    heatmap,
     // The very first scrobble, for the links to each year in review.
     firstEver: ever.results[0]?.first ?? null,
   };
@@ -339,7 +474,7 @@ const YEAR_TOTALS = `SELECT COUNT(*) AS plays, COALESCE(SUM(duration), 0) AS ms,
 const YEAR_TOP = `SELECT artist, track, url, COUNT(*) AS plays, MAX(played) AS last FROM listens WHERE ${IN_YEAR} GROUP BY lower(artist), lower(track) ORDER BY plays DESC, last DESC LIMIT ?3`;
 const YEAR_ARTISTS = STATS_ARTISTS.replace("WHERE played >= ?1", `WHERE ${IN_YEAR}`).replace("LIMIT ?2", "LIMIT ?3");
 const YEAR_DAYS = `SELECT ${DAY} AS day, COUNT(*) AS plays FROM listens WHERE ${IN_YEAR} GROUP BY day ORDER BY day`;
-const YEAR_HOURS = `SELECT CAST((${LOCAL} % 86400000) / 3600000 AS INTEGER) AS hour, COUNT(*) AS plays FROM listens WHERE ${IN_YEAR} GROUP BY hour`;
+const YEAR_HEAT = HEAT(IN_YEAR);
 // The song played most often on a single day.
 const YEAR_REPEAT = `SELECT artist, track, url, ${DAY} AS day, COUNT(*) AS plays, MAX(played) AS last FROM listens WHERE ${IN_YEAR} GROUP BY day, lower(artist), lower(track) ORDER BY plays DESC, last DESC LIMIT 1`;
 // Each month's most played song.
@@ -354,7 +489,7 @@ const YEAR_FIRST = `SELECT artist, track, url, played FROM listens WHERE ${IN_YE
 const FIRST_EVER = "SELECT MIN(played) AS first FROM listens";
 
 // Everything /music/<year> shows, in one round trip to D1 (covers are added in now.js):
-// { year, since, totals, topSongs, topArtists, months: [12], weekdays: [7, Mon first], hours: [24],
+// { year, since, totals, topSongs, topArtists, months: [12], weekdays: [7, Mon first], hours: [24], heatmap: [7 × 24],
 //   days: { active, span, streak: { length, from, to }, busiest: { day, plays } | null },
 //   onRepeat, first, monthSongs: [{ month (1–12), name, artist, url, plays }] }
 // "since" is the very first scrobble; days are counted from local midnight (day number since 1970).
@@ -368,7 +503,7 @@ export async function getYearReview(env, year, limit = 10) {
     db.prepare(YEAR_TOP).bind(from, to, limit),
     db.prepare(YEAR_ARTISTS).bind(from, to, limit),
     db.prepare(YEAR_DAYS).bind(from, to),
-    db.prepare(YEAR_HOURS).bind(from, to),
+    db.prepare(YEAR_HEAT).bind(from, to),
     db.prepare(YEAR_REPEAT).bind(from, to),
     db.prepare(YEAR_MONTH_SONGS).bind(from, to),
     db.prepare(YEAR_FIRST).bind(from, to),
@@ -394,8 +529,7 @@ export async function getYearReview(env, year, limit = 10) {
     if (run > streak.length) streak = { length: run, from: day - run + 1, to: day };
     prev = day;
   }
-  const byHour = new Array(24).fill(0);
-  for (const r of hours.results) if (r.hour >= 0 && r.hour < 24) byHour[r.hour] = r.plays;
+  const { heatmap, hours: byHour } = heat(hours.results);
   // Days the year has had so far, counted from the first scrobble if that came later.
   const localDay = (ms) => Math.floor((ms + localOffset(ms)) / 86_400_000);
   const startDay = localDay(Math.max(from, since ?? from));
@@ -421,6 +555,7 @@ export async function getYearReview(env, year, limit = 10) {
     months,
     weekdays,
     hours: byHour,
+    heatmap,
     days: { active: days.results.length, span: Math.max(0, endDay - startDay + 1), streak, busiest },
     onRepeat: repeat.results[0] ? { ...song(repeat.results[0]), day: repeat.results[0].day, plays: repeat.results[0].plays } : null,
     first: first.results[0] ? { ...song(first.results[0]), played: first.results[0].played } : null,

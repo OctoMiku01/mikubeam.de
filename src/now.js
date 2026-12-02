@@ -180,7 +180,10 @@ async function deezerCover(artist, name) {
   try {
     const res = await fetch(`https://api.deezer.com/search?limit=1&q=${encodeURIComponent(`${artist} ${name}`)}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const art = (await res.json()).data?.[0]?.album?.cover_medium; // 250×250
+    const body = await res.json();
+    // Deezer reports errors (e.g. "Quota limit exceeded") with status 200: a failure, not "no cover".
+    if (body.error) throw new Error(body.error.message || body.error.type || "error");
+    const art = body.data?.[0]?.album?.cover_medium; // 250×250
     return art && isCoverUrl(art) ? art : null;
   } catch (err) {
     console.warn(`Deezer cover: ${err.message}`);
@@ -268,7 +271,7 @@ export async function getMusicPage(config, env, ctx, rangeName) {
   const range = RANGES[rangeName] ? rangeName : "week";
   try {
     const [stats, recent, current] = await Promise.all([
-      cached(`music-stats-${range}`, STATS_TTL_S[range], () => getMusicStats(env, range)),
+      cached(`music-stats2-${range}`, STATS_TTL_S[range], () => getMusicStats(env, range)),
       getRecentListens(env, RECENT_COUNT),
       getMusic(env).catch(() => null),
     ]);
@@ -302,7 +305,7 @@ export async function getYearPage(config, env, ctx, year) {
   if (!config.now?.music || !env.DB) return null;
   try {
     const current = year === new Date(Date.now() + 3_600_000).getUTCFullYear();
-    const review = await cached(`music-year-${year}`, current ? 3600 : 86_400, () => getYearReview(env, year));
+    const review = await cached(`music-year2-${year}`, current ? 3600 : 86_400, () => getYearReview(env, year));
     if (!review) return null;
     const single = (x) => (x ? [x] : []);
     const { withCover } = await pageCovers(env, ctx, [

@@ -686,6 +686,26 @@ function renderBars(bars, what, anim) {
     </figure>`;
 }
 
+// Heatmap of plays by weekday (rows, Monday first) and hour (columns, local time), in 5 shades
+// of the accent colour; the exact number is in each cell's tooltip.
+const HEAT_SHADES = [0, 0.3, 0.5, 0.75, 1];
+function renderHeatmap(grid, anim) {
+  const max = Math.max(1, ...grid.flat());
+  const shade = (n) => (n ? HEAT_SHADES[Math.min(4, Math.ceil((n / max) * 4))] : 0);
+  let peak = { plays: 0 };
+  grid.forEach((row, d) => row.forEach((plays, h) => { if (plays > peak.plays) peak = { plays, d, h }; }));
+  const summary = peak.plays
+    ? `Plays by day and hour: most on ${LONG_WEEKDAYS_MON_FIRST[peak.d]} between ${peak.h}:00 and ${peak.h + 1}:00 (${peak.plays})`
+    : "Plays by day and hour: no plays";
+  const cells = grid.map((row, d) => `<span class="heat-day">${WEEKDAYS_MON_FIRST[d]}</span>${row.map((plays, h) =>
+    `<i style="--a:${shade(plays)}" title="${WEEKDAYS_MON_FIRST[d]} ${h}:00–${h + 1}:00: ${plays} ${plays === 1 ? "play" : "plays"}"></i>`).join("")}`).join("");
+  const hours = Array.from({ length: 8 }, (_, i) => `<span>${i * 3}</span>`).join("");
+  return `<figure class="chart heatmap"${anim()}>
+      <div class="heat-grid" role="img" aria-label="${esc(summary)}">${cells}<span></span>${hours}</div>
+      <figcaption class="heat-legend" aria-hidden="true">Less ${HEAT_SHADES.map((a) => `<i style="--a:${a}"></i>`).join("")} More</figcaption>
+    </figure>`;
+}
+
 // A ranked list like "Top songs this week": [{ url, cover, title, sub, meta, metaTitle }].
 function renderRankList(items, anim, { ranked = true, className = "" } = {}) {
   return `<ol class="top-songs${className ? ` ${className}` : ""}"${anim()}>
@@ -734,6 +754,8 @@ function renderMusic(m, anim) {
     ${renderBars(chartBars(stats.chart, range), stats.chart.unit === "day" ? "Plays per day" : "Plays per month", anim)}
     <h2 class="section"${anim()}>Time of day</h2>
     ${renderBars(stats.hours.map((plays, h) => ({ plays, label: String(h), title: `${h}:00–${h + 1}:00` })), "Plays by hour", anim)}
+    <h2 class="section"${anim()}>Day and hour</h2>
+    ${stats.heatmap ? renderHeatmap(stats.heatmap, anim) : ""}
     <div class="top-grid">
       <section><h2 class="section"${anim()}>Top songs</h2>
       ${renderRankList(stats.topSongs.map((s) => ({ url: s.url, cover: s.cover, title: s.name, sub: s.artist, meta: playsWord(s.plays), metaTitle: `Plays (${period})` })), anim)}</section>
@@ -847,6 +869,8 @@ function renderYear(r, anim) {
     ${renderBars(r.months.map((n, i) => ({ plays: n, label: MONTH_NAMES[i], title: `${MONTH_NAMES[i]} ${year}` })), "Plays per month", anim)}
     <h2 class="section"${anim()}>Day of the week</h2>
     ${renderBars(r.weekdays.map((n, i) => ({ plays: n, label: WEEKDAYS_MON_FIRST[i], title: LONG_WEEKDAYS_MON_FIRST[i] })), "Plays by day of the week", anim)}
+    <h2 class="section"${anim()}>Day and hour</h2>
+    ${r.heatmap ? renderHeatmap(r.heatmap, anim) : ""}
     <div class="top-grid">
       <section><h2 class="section"${anim()}>Top songs</h2>
       ${renderRankList(r.topSongs.map((s) => ({ url: s.url, cover: s.cover, title: s.name, sub: s.artist, meta: playsWord(s.plays), metaTitle: `Plays in ${year}` })), anim)}</section>
@@ -1471,6 +1495,18 @@ function renderPage(c, origin, page) {
     .highlights strong { font-size: 1.25rem; }
     /* six of them: 3 × 2 on wide screens (instead of 5 + 1), 2 × 3 on phones */
     @media (min-width: 640px) { .highlights { grid-template-columns: repeat(3, 1fr); } }
+    /* Heatmap: weekday names, then 24 square cells per row; hour labels every 3 hours below */
+    .heat-grid { display: grid; grid-template-columns: 3ch repeat(24, 1fr); gap: 2px; align-items: center; }
+    .heat-grid i, .heat-legend i {
+      display: block;
+      aspect-ratio: 1;
+      border-radius: 2px;
+      background: color-mix(in srgb, var(--accent) calc(var(--a) * 100%), rgba(255, 255, 255, .07));
+    }
+    .heat-day { font-size: .7rem; opacity: .65; text-align: left; line-height: 1; }
+    .heat-grid > span:nth-last-child(-n + 8) { grid-column: span 3; font-size: .7rem; opacity: .65; text-align: left; margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .heat-legend { display: flex; align-items: center; justify-content: flex-end; gap: 3px; margin-top: 8px; font-size: .7rem; opacity: .75; }
+    .heat-legend i { width: 10px; }
     /* "All music stats" as the last row of the top songs box, set off by a line */
     .top-songs li.more { margin-top: 4px; padding-top: 4px; border-top: 1px solid rgba(255, 255, 255, .14); }
     .top-songs li.more a { justify-content: center; padding: 8px 10px; font-size: .85rem; font-weight: 600; opacity: .85; }
