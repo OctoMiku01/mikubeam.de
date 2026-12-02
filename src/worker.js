@@ -6,15 +6,13 @@ import assets from "./generated/assets.json";
 const AVATAR = assets.avatar || config.avatar;
 import { getAllStats, linkRepo } from "./github.js";
 import { countVisit } from "./counter.js";
-import { catchUpCovers, getMusicPage, getNow, getStreak, getTopGames, getTopSongs, getYearPage, lookupCover, rememberCover, serveCover } from "./now.js";
+import { catchUpCovers, getArtistPage, getMusicPage, getNow, getStreak, getTopGames, getTopSongs, getYearPage, lookupCover, rememberCover, serveCover } from "./now.js";
 import { renderMarkdown } from "./markdown.js";
 import { privacyContent } from "./privacy.js";
 import { fromDesktopProgram, savePresence } from "./presence.js";
 import { checkScrobbles } from "./watchdog.js";
 import { sendWeeklyRecap } from "./weekly.js";
 import { getMusic, listenBrainz, localOffset, RANGES, videoId, yearStart } from "./music.js";
-import { getArtistPage } from "./now.js";
-
 // Date shown under the privacy policy; update it whenever src/privacy.js changes.
 const PRIVACY_UPDATED = "1. Dezember 2026";
 

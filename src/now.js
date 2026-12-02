@@ -3,8 +3,7 @@
 // briefly in the Cloudflare cache; a source without credentials is simply skipped.
 
 import { getGames, getTopGames as topGamesFromDb } from "./presence.js";
-import { getListeningStreak, getMusic, getMusicStats, getRecentListens, getRecentSongs, getTopListens, getYearReview, RANGES, videoId } from "./music.js";
-import { getArtist } from "./music.js";
+import { getArtist, getListeningStreak, getMusic, getMusicStats, getRecentListens, getRecentSongs, getTopListens, getYearReview, RANGES, videoId } from "./music.js";
 import { blockYoutube, songKey, storedCover, storedCovers, storeCover, youtubeBlocked } from "./covers.js";
 
 const CACHE = "https://cache.mikubeam.internal/now/";
