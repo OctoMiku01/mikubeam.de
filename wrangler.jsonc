@@ -17,7 +17,8 @@
       "database_id": "3c0ad40c-3021-4ea3-8650-41f18138e65a"
     }
   ],
-  // Every 5 minutes: covers whose search failed earlier are looked up again (catchUpCovers in now.js).
+  // Every 5 minutes: covers whose search failed earlier are looked up again (catchUpCovers in now.js),
+  // the scrobble watchdog (watchdog.js) and, on Sunday evening, the weekly recap (weekly.js).
   "triggers": {
     "crons": ["*/5 * * * *"]
   },

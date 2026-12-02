@@ -11,6 +11,7 @@ import { renderMarkdown } from "./markdown.js";
 import { privacyContent } from "./privacy.js";
 import { fromDesktopProgram, savePresence } from "./presence.js";
 import { checkScrobbles } from "./watchdog.js";
+import { sendWeeklyRecap } from "./weekly.js";
 import { getMusic, listenBrainz, localOffset, RANGES, videoId, yearStart } from "./music.js";
 
 // Date shown under the privacy policy; update it whenever src/privacy.js changes.
@@ -22,6 +23,7 @@ export default {
   async scheduled(_event, env, ctx) {
     ctx.waitUntil(catchUpCovers(env).catch((err) => console.warn(`Cover catch-up: ${err.message}`)));
     ctx.waitUntil(checkScrobbles(env));
+    ctx.waitUntil(sendWeeklyRecap(env));
   },
 
   async fetch(request, env, ctx) {

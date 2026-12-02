@@ -1,0 +1,103 @@
+# Befehle auf einen Blick
+
+Alle Befehle für PowerShell. Die meisten Skripte brauchen das Token aus den Scrobbler-Apps. Ist es einmal per `setx SCROBBLE_TOKEN "…"` gespeichert, ist es in jedem neuen Terminal da. Sonst gilt es nur für das aktuelle Fenster:
+
+```powershell
+$env:SCROBBLE_TOKEN = "…"
+```
+
+Jedes Skript nimmt `--url <Server>`, um statt mikubeam.de einen anderen Server zu verwenden, z. B. `--url http://127.0.0.1:8787` für den lokalen Worker.
+
+## Hörverlauf korrigieren (Repo `mikubeam.de`)
+
+### Im Browser
+
+| Befehl | Was er tut |
+|---|---|
+| `node scripts/fix-ui.mjs` | Öffnet die lokale Korrekturseite (`http://127.0.0.1:5178`) mit den Reitern Suspicious songs, Search, Corrections und Clean history |
+| `node scripts/fix-ui.mjs --port 5200` | Startet die Seite auf einem anderen Port |
+| `node scripts/fix-ui.mjs --no-open` | Startet sie, ohne den Browser zu öffnen |
+
+Beenden mit `Strg+C` im Terminal.
+
+### Im Terminal (`scripts/listens.mjs`)
+
+| Befehl | Was er tut |
+|---|---|
+| `node scripts/listens.mjs suspicious` | Zeigt Songs, die beim Zerlegen eines Videotitels wohl falsch aufgeteilt wurden (höchstens 40, die meistgehörten zuerst), jeweils mit fertigem Korrekturbefehl |
+| `node scripts/listens.mjs suspicious --all` | Dasselbe für alle Songs |
+| `node scripts/listens.mjs find <Text>` | Sucht Plays, deren Künstler oder Titel `<Text>` enthält, mit ID |
+| `node scripts/listens.mjs rename-song "<Künstler>" "<Titel>" "<neuer Titel>"` | Benennt einen Song um, auch für künftige Scrobbles |
+| `node scripts/listens.mjs rename-song "<Künstler>" "<Titel>" "<neuer Titel>" --artist "<neuer Künstler>"` | Ändert Titel und Künstler zugleich |
+| `node scripts/listens.mjs rename-artist "<Künstler>" "<neuer Name>"` | Benennt einen Künstler für alle seine Songs um |
+| `node scripts/listens.mjs aliases` | Listet alle Korrekturen auf |
+| `node scripts/listens.mjs unalias "<Künstler>" ["<Titel>"]` | Entfernt eine Korrektur. Danach `clean` laufen lassen, damit die alten Namen zurückkommen |
+| `node scripts/listens.mjs delete <ID> [<ID> …]` | Zeigt die Plays, die gelöscht würden (ID aus `find`) |
+| `node scripts/listens.mjs delete <ID> [<ID> …] --yes` | Löscht diese Plays wirklich |
+| `node scripts/listens.mjs clean --dry-run` | Zeigt, was die Bereinigung ändern würde |
+| `node scripts/listens.mjs clean` | Wendet Regeln (feat., Gastkünstler …) und Korrekturen auf den ganzen Verlauf an |
+
+Die Website zeigt Änderungen, sobald ihr Cache abläuft. Das dauert bis zu einer Stunde, bei einem vergangenen Jahresrückblick bis zu einem Tag.
+
+## Sichern und Wiederherstellen
+
+### Repo `mikubeam.de`
+
+| Befehl | Was er tut |
+|---|---|
+| `node scripts/backup-listens.mjs` | Speichert alle Plays in `listens-JJJJ-MM-TT.json` |
+| `node scripts/backup-listens.mjs --out <Datei>.json` | Speichert sie in eine andere Datei |
+| `node scripts/import-lastfm.mjs <Datei>` | Spielt einen Last.fm-Export (XML) oder ein Backup (JSON) ein. Schon vorhandene Plays werden übersprungen |
+| `node scripts/import-lastfm.mjs <Datei> --dry-run` | Zeigt nur, was eingespielt würde |
+
+### Repo `listening-history` (automatisches Backup)
+
+| Befehl | Was er tut |
+|---|---|
+| `powershell -ExecutionPolicy Bypass -File install-task.ps1` | Richtet die Aufgabe „listening-history backup“ ein (sonntags 12:00) oder aktualisiert sie |
+| `powershell -ExecutionPolicy Bypass -File install-task.ps1 -Remove` | Entfernt die Aufgabe |
+| `Start-ScheduledTask -TaskName "listening-history backup"` | Startet das Backup sofort über die Aufgabenplanung |
+| `powershell -ExecutionPolicy Bypass -File backup.ps1` | Führt das Backup von Hand aus (Ergebnis in `backup.log`) |
+| `powershell -ExecutionPolicy Bypass -File backup.ps1 -Force` | Speichert auch, wenn das Backup deutlich kleiner geworden ist (nach absichtlichem Löschen) |
+| `powershell -ExecutionPolicy Bypass -File backup.ps1 -NoNotify` | Führt das Backup ohne Windows-Benachrichtigung bei Fehlern aus |
+| `node scripts/restore-aliases.mjs aliases.json --dry-run` | Zeigt, welche Korrekturen zurückgespielt würden |
+| `node scripts/restore-aliases.mjs aliases.json` | Spielt die Korrekturen zurück. Danach im Website-Repo `node scripts/listens.mjs clean` ausführen |
+| `node scripts/backup-aliases.mjs --out aliases.json` | Sichert nur die Korrekturen |
+| `node scripts/check-shrink.mjs <alt.json> <neu.json>` | Prüft, ob ein neues Backup zu viele Einträge verloren hat |
+| `git log -- listens.json` | Listet ältere Backup-Versionen auf |
+| `git show <Commit>:listens.json > alt.json` | Holt eine ältere Version als Datei |
+
+Plays aus dem Backup wieder einspielen (im Website-Repo):
+
+```powershell
+node scripts/import-lastfm.mjs ..\listening-history\listens.json
+```
+
+## Website (Repo `mikubeam.de`)
+
+| Befehl | Was er tut |
+|---|---|
+| `npm install` | Installiert die Abhängigkeiten (einmalig) |
+| `npx wrangler dev` | Startet die Website lokal unter `http://127.0.0.1:8787` |
+| `npx wrangler dev --test-scheduled` | Startet sie lokal, den Cron-Job dann mit `http://127.0.0.1:8787/__scheduled` auslösen |
+| `npm run assets` | Lädt Schriften, Icons und Avatar neu herunter |
+| `npm run banner` | Baut das Vorschaubild `public/banner.jpg` neu |
+| `git push` | Deployt automatisch (Workers Builds) |
+| `git commit --allow-empty -m "Trigger a new build"` und dann `git push` | Startet einen neuen Build, falls Cloudflare keinen gestartet hat |
+| `npx wrangler deploy` | Deployt von Hand |
+| `npx wrangler tail` | Zeigt die Live-Logs des Workers im Terminal (alternativ im Dashboard unter Workers & Pages → mikubeam-de → Logs) |
+
+### Secrets (Cloudflare)
+
+Jeweils mit `npx wrangler secret put <NAME>` setzen. Der Befehl fragt den Wert ab. Alternativ im Dashboard unter Settings → Variables and Secrets.
+
+| Secret | Wofür |
+|---|---|
+| `SCROBBLE_TOKEN` | Scrobbler-Apps, alle Skripte oben |
+| `PRESENCE_TOKEN` | discord-presence (Status, Cover-Rückmeldung) |
+| `DISCORD_WEBHOOK_URL` | Scrobble-Wächter und Wochenrückblick |
+| `YOUTUBE_API_KEY` | Cover-Suche über YouTube als letzte Möglichkeit |
+| `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET` | LIVE-Button |
+| `GITHUB_TOKEN` | Projekt-Infos von GitHub (höheres Limit) |
+
+`npx wrangler secret list` zeigt, welche Secrets gesetzt sind (ohne die Werte).

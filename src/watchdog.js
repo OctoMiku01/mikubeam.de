@@ -39,7 +39,9 @@ const localTime = (ms) => {
   return `${DAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}, ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
 };
 
-function webhookUrl(env) {
+// The webhook URL from the secret, or null when it is missing or not a Discord webhook. Also used
+// by the weekly recap (weekly.js).
+export function webhookUrl(env) {
   try {
     const url = new URL(env.DISCORD_WEBHOOK_URL ?? "");
     const host = url.hostname === "discord.com" || url.hostname === "discordapp.com";
@@ -64,17 +66,20 @@ async function readState(db) {
   }
 }
 
-// Whether Discord took the message (2xx).
-async function post(url, content) {
+// Sends a message (text, or an object with content / embeds) and returns whether Discord took it
+// (2xx). Mentions are switched off, so a song title like "@everyone" can't ping anybody.
+export async function postToDiscord(url, message, label = "Scrobble watchdog") {
+  const body = typeof message === "string" ? { content: message } : message;
   const res = await fetch(url, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ content, username: "mikubeam.de", allowed_mentions: { parse: [] } }),
+    body: JSON.stringify({ ...body, username: "mikubeam.de", allowed_mentions: { parse: [] } }),
     signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
   });
-  if (!res.ok) console.warn(`Scrobble watchdog: Discord answered ${res.status}`);
+  if (!res.ok) console.warn(`${label}: Discord answered ${res.status}`);
   return res.ok;
 }
+const post = (url, content) => postToDiscord(url, content);
 
 // Called by the cron trigger. Never throws; problems end up in Workers Logs.
 export async function checkScrobbles(env, now = Date.now()) {
