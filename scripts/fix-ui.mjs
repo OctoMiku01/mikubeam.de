@@ -572,13 +572,13 @@ function renameForm(song, start, onSaved) {
           artist.classList.remove("unknown");
         };
         const use = el("button", { class: "primary", onclick: fill(c.title) }, "Use");
-        const useEnglish = c.english ? el("button", { title: c.english, onclick: fill(c.english) }, "Use English title") : null;
+        const useOriginal = c.original ? el("button", { title: c.original, onclick: fill(c.original) }, "Use original title") : null;
         return el("span", { class: "hint" },
           el("span", { class: "src" }, c.source + " · " + c.how),
           el("b", {}, c.artist + " – " + c.title),
           c.note ? el("span", { class: "src" }, c.note) : null,
           el("a", { href: c.url, target: "_blank", rel: "noopener noreferrer" }, "open"),
-          use, useEnglish);
+          use, useOriginal);
       }));
       if (!result.candidates.length) hints.append(el("span", { class: "none" }, "VocaDB / MusicBrainz: nothing found" + (result.errors.length ? " (" + result.errors.join("; ") + ")" : "") + "."));
     } catch (err) {

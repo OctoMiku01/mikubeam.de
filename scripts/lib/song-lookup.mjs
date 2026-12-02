@@ -88,7 +88,10 @@ async function getJson(url) {
 
 // ---- VocaDB ----
 const VOCADB = "https://vocadb.net/api/songs";
-const VOCADB_FIELDS = "fields=Artists,Names&lang=Default";
+// Names in English, like VocaDB's display language "English": English titles and artist names
+// ("HSP – Returning" instead of "鼻そうめんP – 還ル"); VocaDB falls back to the romanized or original
+// name where there is no English one. The original title is offered as well.
+const VOCADB_FIELDS = "fields=Artists,Names&lang=English";
 // Versions counted under the original song.
 const FOLLOW_ORIGINAL = new Set(["MusicPV", "Cover"]);
 
@@ -111,21 +114,25 @@ async function vocadbOriginal(song) {
   return song;
 }
 
+// Every name of a credited artist: shown name, credited name and the other names VocaDB knows
+// ("HSP" also as "鼻そうめんP", "HanasoumenP").
+const artistNames = (a) => [a.name, a.artist?.name, ...String(a.artist?.additionalNames ?? "").split(/,\s*/)].filter(Boolean);
+
 // knownArtist: the artist already given to the song. If VocaDB credits them too (e.g. Ado as the
-// singer of a song composed by 中田ヤスタカ), they stay the artist and the producer is only noted.
+// singer of a song composed by Yasutaka Nakata), they stay the artist – under VocaDB's English
+// name – and the producer is only noted.
 function vocadbCandidate(song, how, knownArtist = null) {
   const producer = producerOf(song);
-  const credited = knownArtist && (song.artists ?? []).find((a) => [a.name, a.artist?.name].some((n) => n && loose(n) === loose(knownArtist)));
+  const credited = knownArtist && (song.artists ?? []).find((a) => artistNames(a).some((n) => loose(n) === loose(knownArtist)));
   const artist = credited ? credited.artist?.name ?? credited.name : producer;
-  const title = song.defaultName ?? song.name;
+  const title = song.name ?? song.defaultName;
   if (!artist || !title) return null;
-  let english = (song.names ?? []).find((n) => n.language === "English")?.value ?? null;
-  if (english && loose(english) === loose(title)) english = null;
+  const original = song.defaultName && loose(song.defaultName) !== loose(title) ? song.defaultName : null;
   const notes = [];
   if (song.followedFrom) notes.push(`original of the ${song.followedFrom === "MusicPV" ? "PV" : "cover"}`);
   if (credited && producer && loose(producer) !== loose(artist)) notes.push(`producer: ${producer}`);
-  if (english) notes.push(`English: ${english}`);
-  return { source: "VocaDB", how, artist, title, english, url: `https://vocadb.net/S/${song.id}`, note: notes.join(" · ") };
+  if (original) notes.push(`original title: ${original}`);
+  return { source: "VocaDB", how, artist, title, original, url: `https://vocadb.net/S/${song.id}`, note: notes.join(" · ") };
 }
 
 // ---- MusicBrainz ----
@@ -164,7 +171,9 @@ const artistFit = (candidateArtist, artistString, artist) =>
 function dedupe(candidates) {
   const seen = new Set();
   return candidates.filter((c) => {
-    const key = `${loose(c.artist)}\u001f${loose(c.title)}`;
+    // By the original title too: a remaster can have another English name ("Rollin' Girl" /
+    // "Rolling Girl") for the same song; the better ranked one stays.
+    const key = `${loose(c.artist)}\u001f${loose(c.original ?? c.title)}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
