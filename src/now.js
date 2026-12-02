@@ -129,11 +129,14 @@ async function searchCover(artist, name, env, video) {
   if (itunes || deezer) return { url: itunes || deezer, wide: false };
   // The video's own thumbnail ("medium", 320×180, like the search below) needs no request.
   const thumbnail = video ? `https://i.ytimg.com/vi/${video}/mqdefault.jpg` : null;
-  // After an error, iTunes and Deezer are asked again later.
-  if (itunes === undefined || deezer === undefined) return { retry: true, url: thumbnail, wide: Boolean(thumbnail) };
-  if (thumbnail) return { url: thumbnail, wide: true };
-  // A YouTube search only when both really answered and don't know the song: its daily quota is
-  // small (100 searches).
+  // After an error, iTunes and Deezer are asked again later; meanwhile the thumbnail shows.
+  if (thumbnail) return itunes === undefined || deezer === undefined ? { retry: true, url: thumbnail, wide: true } : { url: thumbnail, wide: true };
+  if (deezer === undefined) return { retry: true };
+  // A YouTube search only when Deezer really answered and doesn't know the song – and iTunes either
+  // doesn't know it either or failed. iTunes nearly always fails for the worker (HTTP 429/403:
+  // Cloudflare's addresses are shared with many others), so waiting for it could take forever.
+  // YouTube's daily quota is small (100 searches), but its answer is kept like any other (a found
+  // picture, or "no cover", searched again after 30 days), so each song costs one search at most.
   const youtube = await youtubeCover(artist, name, env);
   if (youtube === undefined) return { retry: true };
   return { url: youtube, wide: Boolean(youtube) };
