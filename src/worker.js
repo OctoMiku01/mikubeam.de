@@ -736,6 +736,28 @@ function renderHeatmap(grid, anim) {
     </figure>`;
 }
 
+// "Voices": plays per voice synthesizer (Hatsune Miku, Kasane Teto …) as horizontal bars, from the
+// VocaDB facts scripts/vocadb-sync.mjs stores; plus how many of the plays have a known voice. Left
+// out while nothing is known (before the first sync, or a cached page from before).
+function renderVoices(voices, totalPlays, anim) {
+  if (!voices?.list?.length) return "";
+  const max = Math.max(1, ...voices.list.map((v) => v.plays));
+  const share = totalPlays ? Math.round((voices.plays / totalPlays) * 100) : 0;
+  const rows = voices.list.map((v) => {
+    const pct = voices.plays ? Math.round((v.plays / voices.plays) * 100) : 0;
+    return `<li title="${esc(`${v.name}: ${v.plays} ${v.plays === 1 ? "play" : "plays"} (${pct} % of the plays with a known voice)`)}">
+        <span class="voice-name">${esc(v.name)}</span>
+        <span class="voice-bar" aria-hidden="true"><i style="--w:${((v.plays / max) * 100).toFixed(1)}%"></i></span>
+        <span class="voice-plays">${compactNumber(v.plays)}</span>
+      </li>`;
+  }).join("");
+  return `<h2 class="section"${anim()}>Voices</h2>
+    <figure class="chart voices"${anim()}>
+      <ol class="voice-list">${rows}</ol>
+      <figcaption class="voice-note">Voice known for ${share} % of the plays · from <a href="https://vocadb.net" target="_blank" rel="noopener noreferrer">VocaDB</a></figcaption>
+    </figure>`;
+}
+
 // A ranked list like "Top songs this week": [{ url, cover, title, sub, meta, metaTitle }].
 function renderRankList(items, anim, { ranked = true, className = "" } = {}) {
   return `<ol class="top-songs${className ? ` ${className}` : ""}"${anim()}>
@@ -799,6 +821,7 @@ function renderMusic(m, anim) {
     ${renderBars(stats.hours.map((plays, h) => ({ plays, label: String(h), title: `${h}:00–${h + 1}:00` })), "Plays by hour", anim)}
     <h2 class="section"${anim()}>Day and hour</h2>
     ${stats.heatmap ? renderHeatmap(stats.heatmap, anim) : ""}
+    ${renderVoices(stats.voices, t.plays, anim)}
     <div class="top-grid">
       <section><h2 class="section"${anim()}>Top songs</h2>
       ${renderRankList(stats.topSongs.map((s) => ({ url: s.url, cover: s.cover, title: s.name, sub: s.artist, meta: playsWord(s.plays), metaTitle: `Plays (${period})`, trend: trendBadge(s.trend, period.toLowerCase()) })), anim)}</section>
@@ -919,6 +942,7 @@ function renderYear(r, anim) {
     ${renderBars(r.weekdays.map((n, i) => ({ plays: n, label: WEEKDAYS_MON_FIRST[i], title: LONG_WEEKDAYS_MON_FIRST[i] })), "Plays by day of the week", anim)}
     <h2 class="section"${anim()}>Day and hour</h2>
     ${r.heatmap ? renderHeatmap(r.heatmap, anim) : ""}
+    ${renderVoices(r.voices, r.totals.plays, anim)}
     <div class="top-grid">
       <section><h2 class="section"${anim()}>Top songs</h2>
       ${renderRankList(r.topSongs.map((s) => ({ url: s.url, cover: s.cover, title: s.name, sub: s.artist, meta: playsWord(s.plays), metaTitle: `Plays in ${year}` })), anim)}</section>
@@ -1564,6 +1588,15 @@ function renderPage(c, origin, page) {
     .heat-grid > span:nth-last-child(-n + 8) { grid-column: span 3; font-size: .7rem; opacity: .65; text-align: left; margin-top: 4px; font-variant-numeric: tabular-nums; }
     .heat-legend { display: flex; align-items: center; justify-content: flex-end; gap: 3px; margin-top: 8px; font-size: .7rem; opacity: .75; }
     .heat-legend i { width: 10px; }
+    /* Voices: name, bar (share of the most played voice), plays */
+    .voice-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+    .voice-list li { display: grid; grid-template-columns: minmax(7rem, 32%) 1fr auto; align-items: center; gap: 10px; font-size: .9rem; }
+    .voice-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; text-align: left; }
+    .voice-bar { height: 10px; border-radius: 5px; background: rgba(255, 255, 255, .07); overflow: hidden; }
+    .voice-bar i { display: block; height: 100%; width: var(--w); border-radius: 5px; background: var(--accent); }
+    .voice-plays { font-variant-numeric: tabular-nums; opacity: .75; font-size: .85rem; min-width: 3ch; text-align: right; }
+    .voice-note { margin-top: 10px; font-size: .75rem; opacity: .65; text-align: right; }
+    .voice-note a { color: inherit; }
     /* "🔥 13 days in a row" under "Top songs this week" */
     .streak { margin-top: 4px; font-size: .85rem; font-weight: 600; opacity: .85; }
     /* "All music stats" as the last row of the top songs box, set off by a line */

@@ -44,6 +44,17 @@ Auf der Seite holt „Look up“ (pro Song) bzw. „Look up all“ Vorschläge a
 
 Die Website zeigt Änderungen, sobald ihr Cache abläuft. Das dauert bis zu einer Stunde, bei einem vergangenen Jahresrückblick bis zu einem Tag.
 
+## Stimmen und Künstler-Links von VocaDB (Repo `mikubeam.de`)
+
+| Befehl | Was er tut |
+|---|---|
+| `node scripts/vocadb-sync.mjs` | Schlägt bis zu 200 noch unbekannte Songs (meistgehörte zuerst) auf VocaDB nach und speichert Stimmen und Künstler-ID für die Seiten |
+| `node scripts/vocadb-sync.mjs --max 50` | Dasselbe für höchstens 50 Songs |
+| `node scripts/vocadb-sync.mjs --dry-run` | Zeigt nur, was gefunden würde, speichert nichts |
+| `node scripts/vocadb-sync.mjs --refresh` | Schlägt alle Songs neu nach (z. B. nach vielen Korrekturen) |
+
+Neue Songs kommen beim nächsten Lauf dazu; einfach ab und zu (etwa wöchentlich) ausführen.
+
 ## Sichern und Wiederherstellen
 
 ### Repo `mikubeam.de`

@@ -255,3 +255,51 @@ export async function lookupSong({ titles = [], artist = null, videos = [] }) {
   const candidates = dedupe(found.sort((a, b) => b.fit - a.fit)).slice(0, MAX_CANDIDATES).map(({ fit, byArtist, byTitle, ...c }) => c);
   return { candidates, errors };
 }
+
+// ---- Facts for the statistics (scripts/vocadb-sync.mjs) ----
+// Voice synthesizers, by VocaDB's artist types; human singers (Utaite, OtherVocalist …) don't count
+// as a "voice" here, nor do chorus parts (isSupport).
+const SYNTH_TYPE = /^(?:Vocaloid|UTAU|CeVIO|SynthesizerV|NewType|VoiSona|Voiceroid|VOICEVOX|ACEVirtualSinger|AIVOICE|NEUTRINO|OtherVoiceSynthesizer)$/i;
+// Voicebank editions count as one voice: "Kasane Teto SV", "Adachi Rei AI", "Hatsune Miku V4X",
+// "Hatsune Miku Append (Dark)", "Hatsune Miku NT (Unknown)" → the plain name.
+const EDITION = /\s+(?:V\d\w*|SV|AI|NT|NEO|X|Append|English|EN|Original|Soft|Sweet|Dark|Light|Solid|Vivid|Whisper|Power|Natural|Cute|Lovely|Calm|Unknown)\b.*$|\s*[(（][^)）]*[)）]\s*$/i;
+export const voiceName = (name) => {
+  let plain = String(name ?? "").trim();
+  for (let previous; previous !== plain; ) {
+    previous = plain;
+    plain = plain.replace(EDITION, "").trim();
+  }
+  return plain || String(name ?? "").trim();
+};
+const voicesOf = (song) => [...new Set((song?.artists ?? [])
+  .filter((a) => /\bVocalist\b/.test(a.categories ?? "") && !a.isSupport && SYNTH_TYPE.test(a.artist?.artistType ?? ""))
+  .map((a) => voiceName(a.artist?.name ?? a.name)))];
+
+// The VocaDB artist id of the stored artist: a credited artist with that name (any role, also
+// VocaDB's other names for them), else null.
+function artistIdOf(song, artist) {
+  const credited = (song?.artists ?? []).find((a) => a.artist?.id && artistNames(a).some((n) => loose(n) === loose(artist)));
+  return credited?.artist.id ?? null;
+}
+
+// What VocaDB knows about a stored song, for the statistics: { vocadbId, artistId, voices } or null.
+// Stricter than lookupSong(), as nobody checks these by hand: by one of its videos (the voices of
+// that very upload – a cover sung by another voice counts for that voice; the original's when the
+// upload names none), or by title only when a title of the entry is exactly the stored one AND the
+// stored artist is credited on it.
+export async function vocadbFacts({ artist, track, videos = [] }) {
+  for (const id of videos.slice(0, 2)) {
+    const song = await getJson(`${VOCADB}/byPv?pvService=Youtube&pvId=${encodeURIComponent(id)}&${VOCADB_FIELDS}`);
+    if (!song) continue;
+    const original = FOLLOW_ORIGINAL.has(song.songType) ? (await vocadbOriginal(song)) ?? song : song;
+    const voices = voicesOf(song).length ? voicesOf(song) : voicesOf(original);
+    return { vocadbId: original.id ?? song.id, artistId: artistIdOf(original, artist) ?? artistIdOf(song, artist), voices, how: "video" };
+  }
+  for (const title of titleVariants([track]).slice(0, 2)) {
+    const params = `query=${encodeURIComponent(title)}&maxResults=10&nameMatchMode=Auto&sort=RatingScore&${VOCADB_FIELDS}`;
+    const data = await getJson(`${VOCADB}?${params}`);
+    const hit = (data?.items ?? []).find((s) => titleFit(allNames(s), title) === 2 && artistIdOf(s, artist));
+    if (hit) return { vocadbId: hit.id, artistId: artistIdOf(hit, artist), voices: voicesOf(hit), how: "title" };
+  }
+  return null;
+}
