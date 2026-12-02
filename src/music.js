@@ -562,3 +562,14 @@ export async function getYearReview(env, year, limit = 10) {
     monthSongs: monthSongs.results.map((r) => ({ month: r.month, ...song(r), plays: r.plays })),
   };
 }
+
+// ---------- For the cover catch-up (cron, see now.js) ----------
+
+const RECENT_SONGS = "SELECT artist, track, url, MAX(played) AS last FROM listens WHERE played >= ?1 GROUP BY lower(artist), lower(track) ORDER BY last DESC LIMIT ?2";
+
+// The songs played since `since` (ms), most recent first: [{ artist, name, url }].
+export async function getRecentSongs(env, since, limit) {
+  if (!env.DB) return [];
+  const { results } = await withTables(env.DB, () => env.DB.prepare(RECENT_SONGS).bind(since, limit).all());
+  return results.map((r) => ({ artist: r.artist, name: r.track, url: r.url }));
+}

@@ -6,7 +6,7 @@ import assets from "./generated/assets.json";
 const AVATAR = assets.avatar || config.avatar;
 import { getAllStats, linkRepo } from "./github.js";
 import { countVisit } from "./counter.js";
-import { getMusicPage, getNow, getTopGames, getTopSongs, getYearPage, lookupCover, rememberCover, serveCover } from "./now.js";
+import { catchUpCovers, getMusicPage, getNow, getTopGames, getTopSongs, getYearPage, lookupCover, rememberCover, serveCover } from "./now.js";
 import { renderMarkdown } from "./markdown.js";
 import { privacyContent } from "./privacy.js";
 import { fromDesktopProgram, savePresence } from "./presence.js";
@@ -16,6 +16,11 @@ import { getMusic, listenBrainz, localOffset, RANGES, videoId, yearStart } from 
 const PRIVACY_UPDATED = "1. Dezember 2026";
 
 export default {
+  // Cron trigger (wrangler.jsonc): looks up covers whose search failed earlier.
+  async scheduled(_event, env, ctx) {
+    ctx.waitUntil(catchUpCovers(env).catch((err) => console.warn(`Cover catch-up: ${err.message}`)));
+  },
+
   async fetch(request, env, ctx) {
     const { pathname, origin, searchParams } = new URL(request.url);
     // Games from the owner's Discord status, sent by the desktop program discord-presence.

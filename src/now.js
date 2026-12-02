@@ -3,7 +3,7 @@
 // briefly in the Cloudflare cache; a source without credentials is simply skipped.
 
 import { getGames, getTopGames as topGamesFromDb } from "./presence.js";
-import { getMusic, getMusicStats, getRecentListens, getTopListens, getYearReview, RANGES, videoId } from "./music.js";
+import { getMusic, getMusicStats, getRecentListens, getRecentSongs, getTopListens, getYearReview, RANGES, videoId } from "./music.js";
 import { blockYoutube, songKey, storedCover, storedCovers, storeCover, youtubeBlocked } from "./covers.js";
 
 const CACHE = "https://cache.mikubeam.internal/now/";
@@ -214,6 +214,33 @@ export async function rememberCover(artist, name, url, env) {
     headers: { "content-type": "application/json", "cache-control": `max-age=${COVER_TTL_S}` },
   }));
   return true;
+}
+
+// Cron job (every 15 minutes, see wrangler.jsonc): songs of the last 3 days without a stored
+// result – their search failed, mostly because iTunes throttled the worker, and nobody (e.g. the
+// desktop program, when the computer is off) filled in the cover since – are searched again. Only a
+// few per run, picked at random so a song that keeps failing doesn't block the others, with a pause
+// in between to stay under iTunes' limit. Only recent songs: older ones (like an imported history)
+// show up only in the top lists, which search for themselves, and searching them all here could
+// use up the small YouTube quota.
+const CATCH_UP_DAYS = 3;
+const CATCH_UP_PER_RUN = 3;
+const CATCH_UP_PAUSE_MS = 3000;
+
+export async function catchUpCovers(env) {
+  if (!env.DB) return;
+  const songs = await getRecentSongs(env, Date.now() - CATCH_UP_DAYS * 86_400_000, 90);
+  const stored = await storedCovers(env, songs.map((s) => songKey(s.artist, s.name)));
+  const missing = songs.filter((s) => !stored.has(songKey(s.artist, s.name)));
+  if (!missing.length) return;
+  const picked = missing.sort(() => Math.random() - 0.5).slice(0, CATCH_UP_PER_RUN);
+  const results = [];
+  for (const [i, s] of picked.entries()) {
+    if (i) await new Promise((resolve) => setTimeout(resolve, CATCH_UP_PAUSE_MS));
+    const result = await loadCover(songKey(s.artist, s.name), s.artist, s.name, env, videoId(s.url)).catch(() => ({ retry: true }));
+    results.push(result.retry ? "failed" : result.url ? "found" : "none");
+  }
+  console.log(`Cover catch-up: ${missing.length} songs without a result; tried ${picked.length}: ${results.join(", ")}`);
 }
 
 const coverPath = (url) => (url ? `/cover?src=${encodeURIComponent(url)}` : null);
