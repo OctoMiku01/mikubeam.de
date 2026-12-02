@@ -703,3 +703,71 @@ export async function getListeningStreak(env) {
   }
   return days ? { days, since: expected + 1 } : { days: 0 };
 }
+
+// ---------- Artist pages for /music/artist/<name> ----------
+
+// An artist is matched like everywhere else: lower(artist), which in SQLite only lower-cases
+// ASCII – so the name from the URL goes through the same lower() instead of JS toLowerCase().
+// Every query scans listens once (there is no index on lower(artist)); all aggregation happens in
+// SQL, so the worker only maps a few dozen rows.
+const BY_ARTIST = "lower(artist) = lower(?1)";
+const ARTIST_TOTALS = `SELECT COUNT(*) AS plays, COALESCE(SUM(duration), 0) AS ms, COUNT(duration) AS timed, COUNT(DISTINCT lower(track)) AS songs, MIN(played) AS first, MAX(played) AS last FROM listens WHERE ${BY_ARTIST}`;
+const ARTIST_SONGS = `SELECT artist, track, url, COUNT(*) AS plays, MAX(played) AS last FROM listens WHERE ${BY_ARTIST} GROUP BY lower(track) ORDER BY plays DESC, last DESC LIMIT ?2`;
+const ARTIST_MONTHS = `SELECT strftime('%Y-%m', ${LOCAL} / 1000, 'unixepoch') AS bucket, COUNT(*) AS plays FROM listens WHERE ${BY_ARTIST} GROUP BY bucket`;
+const ARTIST_HEAT = HEAT(BY_ARTIST);
+const ARTIST_RECENT = `SELECT artist, track, url, played FROM listens WHERE ${BY_ARTIST} ORDER BY played DESC LIMIT ?2`;
+// The VocaDB artist the owner's sync script found for most of the artist's songs. song_meta holds
+// the names lower-cased the same way as lower() above.
+const ARTIST_VOCADB = "SELECT artist_id FROM song_meta WHERE artist = lower(?1) AND artist_id IS NOT NULL GROUP BY artist_id ORDER BY COUNT(*) DESC LIMIT 1";
+
+// The VocaDB artist id or null. Runs on its own, outside the page's batch: song_meta is written by
+// a script and may not exist yet, which must only cost the link, not the page.
+async function artistVocadbId(db, name) {
+  try {
+    const row = await db.prepare(ARTIST_VOCADB).bind(name).first();
+    return Number.isInteger(row?.artist_id) ? row.artist_id : null;
+  } catch (err) {
+    if (!/no such table/i.test(err.message)) console.warn(`VocaDB artist: ${err.message}`);
+    return null;
+  }
+}
+
+// Everything /music/artist/<name> shows, in one round trip to D1 (covers are added in now.js):
+// { name, vocadbId, totals: { plays, ms, estimated, songs, first, last }, songs, recent,
+//   chart: { unit: "month", buckets }, hours: [24] } – or null if the artist was never scrobbled.
+// name is the spelling of the latest listen.
+export async function getArtist(env, name, { songs: songLimit = 50, recent: recentLimit = 10 } = {}) {
+  if (!env.DB || !name) return null;
+  const db = env.DB;
+  const [[totals, songs, months, hours, recent], vocadbId] = await Promise.all([
+    withTables(db, () => db.batch([
+      db.prepare(ARTIST_TOTALS).bind(name),
+      db.prepare(ARTIST_SONGS).bind(name, songLimit),
+      db.prepare(ARTIST_MONTHS).bind(name),
+      db.prepare(ARTIST_HEAT).bind(name),
+      db.prepare(ARTIST_RECENT).bind(name, recentLimit),
+    ])),
+    artistVocadbId(db, name),
+  ]);
+  const t = totals.results[0] ?? {};
+  if (!t.plays) return null;
+  const untimed = t.plays - (t.timed ?? 0);
+  const average = t.timed ? t.ms / t.timed : DEFAULT_LENGTH_MS;
+  const song = (r) => ({ name: r.track, artist: r.artist, url: songUrl(r.artist, r.track, r.url) });
+  return {
+    name: recent.results[0]?.artist ?? songs.results[0]?.artist ?? name,
+    vocadbId,
+    totals: {
+      plays: t.plays,
+      ms: Math.round((t.ms ?? 0) + untimed * average),
+      estimated: untimed > 0,
+      songs: t.songs ?? 0,
+      first: t.first ?? null,
+      last: t.last ?? null,
+    },
+    songs: songs.results.map((r) => ({ ...song(r), plays: r.plays })),
+    recent: recent.results.map((r) => ({ ...song(r), played: r.played })),
+    chart: { unit: "month", buckets: months.results.map((r) => ({ key: r.bucket, plays: r.plays })) },
+    hours: heat(hours.results).hours,
+  };
+}

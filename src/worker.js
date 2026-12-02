@@ -13,6 +13,7 @@ import { fromDesktopProgram, savePresence } from "./presence.js";
 import { checkScrobbles } from "./watchdog.js";
 import { sendWeeklyRecap } from "./weekly.js";
 import { getMusic, listenBrainz, localOffset, RANGES, videoId, yearStart } from "./music.js";
+import { getArtistPage } from "./now.js";
 
 // Date shown under the privacy policy; update it whenever src/privacy.js changes.
 const PRIVACY_UPDATED = "1. Dezember 2026";
@@ -56,6 +57,9 @@ export default {
     if (request.method !== "GET" && request.method !== "HEAD") {
       return new Response("Method Not Allowed", { status: 405 });
     }
+    // /music/artist/<name>: one artist's plays, songs and history (a 404 page if never scrobbled).
+    const artistName = /^\/music\/artist\/([^/]+)\/?$/.exec(pathname)?.[1];
+    if (artistName) return artistResponse(config, origin, env, ctx, artistName);
     // /music/2026: the year in review, for any year from 2002 (Last.fm's start) up to now.
     const reviewYear = Number(/^\/music\/(\d{4})\/?$/.exec(pathname)?.[1]);
     const isReviewYear = reviewYear >= 2002 && reviewYear <= new Date(Date.now() + 3_600_000).getUTCFullYear();
@@ -761,7 +765,7 @@ function renderVoices(voices, totalPlays, anim) {
 // A ranked list like "Top songs this week": [{ url, cover, title, sub, meta, metaTitle }].
 function renderRankList(items, anim, { ranked = true, className = "" } = {}) {
   return `<ol class="top-songs${className ? ` ${className}` : ""}"${anim()}>
-      ${items.map((item, i) => `<li><a href="${esc(safeUrl(item.url))}" target="_blank" rel="noopener noreferrer">
+      ${items.map((item, i) => `<li><a href="${esc(safeUrl(item.url))}"${isExternal(item.url) ? ' target="_blank" rel="noopener noreferrer"' : ""}>
         ${ranked ? `<span class="rank">${i + 1}</span>` : ""}
         ${item.cover ? `<img class="cover" src="${esc(item.cover)}" alt="" width="40" height="40" loading="lazy">` : `<span class="cover cover-empty">♪</span>`}
         <span class="now-text"><span class="now-title">${esc(item.title)}</span>${item.sub ? `<span class="now-sub">${esc(item.sub)}</span>` : ""}</span>
@@ -826,7 +830,7 @@ function renderMusic(m, anim) {
       <section><h2 class="section"${anim()}>Top songs</h2>
       ${renderRankList(stats.topSongs.map((s) => ({ url: s.url, cover: s.cover, title: s.name, sub: s.artist, meta: playsWord(s.plays), metaTitle: `Plays (${period})`, trend: trendBadge(s.trend, period.toLowerCase()) })), anim)}</section>
       <section><h2 class="section"${anim()}>Top artists</h2>
-      ${renderRankList(stats.topArtists.map((a) => ({ url: a.url, cover: a.cover, title: a.name, sub: `${a.songs} ${a.songs === 1 ? "song" : "songs"}`, meta: playsWord(a.plays), metaTitle: `Plays (${period})`, trend: trendBadge(a.trend, period.toLowerCase()) })), anim)}</section>
+      ${renderRankList(stats.topArtists.map((a) => ({ url: artistPath(a.name), cover: a.cover, title: a.name, sub: `${a.songs} ${a.songs === 1 ? "song" : "songs"}`, meta: playsWord(a.plays), metaTitle: `Plays (${period})`, trend: trendBadge(a.trend, period.toLowerCase()) })), anim)}</section>
     </div>
     ${recentHtml}`;
 }
@@ -947,7 +951,7 @@ function renderYear(r, anim) {
       <section><h2 class="section"${anim()}>Top songs</h2>
       ${renderRankList(r.topSongs.map((s) => ({ url: s.url, cover: s.cover, title: s.name, sub: s.artist, meta: playsWord(s.plays), metaTitle: `Plays in ${year}` })), anim)}</section>
       <section><h2 class="section"${anim()}>Top artists</h2>
-      ${renderRankList(r.topArtists.map((a) => ({ url: a.url, cover: a.cover, title: a.name, sub: `${a.songs} ${a.songs === 1 ? "song" : "songs"}`, meta: playsWord(a.plays), metaTitle: `Plays in ${year}` })), anim)}</section>
+      ${renderRankList(r.topArtists.map((a) => ({ url: artistPath(a.name), cover: a.cover, title: a.name, sub: `${a.songs} ${a.songs === 1 ? "song" : "songs"}`, meta: playsWord(a.plays), metaTitle: `Plays in ${year}` })), anim)}</section>
     </div>
     <h2 class="section"${anim()}>Song of the month</h2>
     ${renderRankList(r.monthSongs.map((s) => ({ url: s.url, cover: s.cover, title: s.name, sub: s.artist, meta: `${MONTH_NAMES[s.month - 1]} · ${playsWord(s.plays)}`, metaTitle: `Most played in ${LONG_MONTH_NAMES[s.month - 1]} (${plays(s.plays)})` })), anim, { ranked: false, className: "recent" })}`;
@@ -969,6 +973,93 @@ function yearPage(c, _stats, { music, year } = {}) {
     ${music ? `${renderYearLinks(music.since, anim, year)}
     ${renderYear(music, anim)}` : `<p class="empty-note"${anim()}>The year in review isn't available right now.</p>`}
     ${musicCredit(anim)}
+    ${renderFooter(c, anim)}`,
+  };
+}
+
+// ---------- /music/artist/<name>: one artist ----------
+
+// Link to an artist's page. The name is matched case-insensitively there, so any spelling works.
+const artistPath = (name) => `/music/artist/${encodeURIComponent(name)}`;
+
+const PAGE_HEADERS = {
+  "content-type": "text/html; charset=utf-8",
+  "cache-control": "public, max-age=300",
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "strict-origin-when-cross-origin",
+};
+
+// The artist page, or the 404 page for a name that was never scrobbled (or isn't valid URL
+// encoding). Names are cut to 200 characters like the scrobbles themselves.
+async function artistResponse(c, origin, env, ctx, encoded) {
+  let name = null;
+  try {
+    name = decodeURIComponent(encoded).trim().slice(0, 200);
+  } catch {}
+  const artist = name ? await getArtistPage(c, env, ctx, name) : { found: false };
+  const missing = artist?.found === false;
+  const page = missing ? notFoundPage(c) : artistPage(c, artist, name);
+  return new Response(renderPage(c, origin, page), { status: missing ? 404 : 200, headers: PAGE_HEADERS });
+}
+
+function renderArtist(a, anim) {
+  const t = a.totals;
+  const playsWord = (n) => `${n}×`;
+  return `<div class="tiles artist-tiles"${anim()}>
+      ${musicTile(compactNumber(t.plays), "Plays")}
+      ${musicTile(`${t.estimated ? "≈ " : ""}${listenTime(t.ms)}`, "Listening time", t.estimated ? "Estimated for songs without a known length" : "")}
+      ${musicTile(compactNumber(t.songs), "Songs")}
+      ${musicTile(dateLabel(t.first), "First listened", localDateTime(t.first))}
+      ${musicTile(dateLabel(t.last), "Last listened", localDateTime(t.last))}
+    </div>
+    <h2 class="section"${anim()}>Plays per month</h2>
+    ${renderBars(chartBars(a.chart, "all"), "Plays per month", anim)}
+    <h2 class="section"${anim()}>Time of day</h2>
+    ${renderBars(a.hours.map((plays, h) => ({ plays, label: String(h), title: `${h}:00–${h + 1}:00` })), "Plays by hour", anim)}
+    <div class="top-grid">
+      <section><h2 class="section"${anim()}>${a.songs.length < t.songs ? `Top ${a.songs.length} songs` : "Songs"}</h2>
+      ${renderRankList(a.songs.map((s) => ({ url: s.url, cover: s.cover, title: s.name, meta: playsWord(s.plays), metaTitle: "Plays (all time)" })), anim)}</section>
+      <section><h2 class="section"${anim()}>Recently played</h2>
+      ${renderRankList(a.recent.map((s) => ({
+        url: s.url, cover: s.cover, title: s.name,
+        meta: Date.now() - s.played < 86_400_000 ? timeAgo(s.played) : dateLabel(s.played),
+        metaTitle: localDateTime(s.played),
+      })), anim, { ranked: false, className: "recent" })}</section>
+    </div>`;
+}
+
+// /music/artist/<name>: an artist's totals, plays over time, songs and latest plays.
+// artist = getArtistPage() result, or null when the statistics aren't available right now.
+function artistPage(c, artist, requested) {
+  const name = c.meta?.title || c.name;
+  const title = artist?.name ?? requested;
+  return {
+    path: artistPath(title),
+    title: `${title} · Music · ${name}`,
+    description: `How often ${name} has listened to ${title}: plays, songs and listening history.`,
+    wide: true,
+    content: (anim) => `
+    <a class="back" href="/music"${anim()}>${renderIcon("arrow-left")}Music</a>
+    <h1${anim()}>${esc(title)}</h1>
+    ${artist?.vocadbId ? `<a class="vocadb-link" href="https://vocadb.net/Ar/${artist.vocadbId}" target="_blank" rel="noopener noreferrer"${anim()}>More on VocaDB ↗</a>` : ""}
+    ${artist ? renderArtist(artist, anim) : `<p class="empty-note"${anim()}>The music statistics aren't available right now.</p>`}
+    ${musicCredit(anim)}
+    ${renderFooter(c, anim)}`,
+  };
+}
+
+// 404 page in the site's look, for artists without any scrobbles.
+function notFoundPage(c) {
+  const name = c.meta?.title || c.name;
+  return {
+    path: "/404",
+    title: `Not found · ${name}`,
+    description: "This page doesn't exist.",
+    wide: true,
+    content: (anim) => `
+    <a class="back" href="/music"${anim()}>${renderIcon("arrow-left")}Music</a>
+    <h1${anim()}>Not found</h1>
+    <p class="bio"${anim()}>I haven't listened to this artist yet – or the link is wrong.</p>
     ${renderFooter(c, anim)}`,
   };
 }
@@ -1572,6 +1663,11 @@ function renderPage(c, origin, page) {
     .review-links a { border-color: var(--accent); font-weight: 600; }
     .review-links a:hover, .review-links a:focus-visible { background: var(--accent); color: var(--accent-ink); }
     .review-links + .tabs { margin-top: 10px; }
+    /* /music/artist/<name>: "More on VocaDB ↗" under the artist's name */
+    .vocadb-link { margin-top: 6px; color: var(--accent); font-size: .9rem; font-weight: 600; text-decoration: none; }
+    .vocadb-link:hover, .vocadb-link:focus-visible { text-decoration: underline; }
+    /* five tiles, two of them dates: a size that fits "10 Jul 2026" on one line */
+    .artist-tiles strong { font-size: 1.25rem; }
     /* /music/<year>: highlight tiles carry words ("Nov", "Sunday") rather than big numbers */
     .highlights strong { font-size: 1.25rem; }
     /* six of them: 3 × 2 on wide screens (instead of 5 + 1), 2 × 3 on phones */
