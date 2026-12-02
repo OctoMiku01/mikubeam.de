@@ -82,9 +82,11 @@ const COVER_TIMEOUT_MS = 1000;
 // for now (a service unreachable, YouTube quota used up); that is retried after 10 minutes.
 const RETRY_CACHE_S = 10 * 60;
 
+const coverCacheRequest = (artist, name) =>
+  new Request(`${CACHE}cover4-${encodeURIComponent(`${artist}|${name}`.toLowerCase()).slice(0, 400)}`);
+
 async function findCover(artist, name, env, video = null) {
-  const song = `${artist}|${name}`.toLowerCase();
-  const request = new Request(`${CACHE}cover4-${encodeURIComponent(song).slice(0, 400)}`);
+  const request = coverCacheRequest(artist, name);
   const hit = await caches.default.match(request);
   let result = hit ? await hit.json() : null;
   // A song that had no cover so far gets its video's thumbnail once it comes with a video.
@@ -195,6 +197,24 @@ async function deezerCover(artist, name) {
 // the "right now" box, so Discord and the site show the same picture. Returns the image server's
 // own URL, since Discord loads it itself. { url: null } = nothing found.
 export const lookupCover = (artist, name, env, video = null) => findCover(artist, name, env, video);
+
+// A cover the desktop program found itself (POST /api/cover). Its iTunes search runs from a home
+// connection, which iTunes doesn't throttle like Cloudflare's shared addresses (HTTP 403/429 in
+// the logs). Kept like a search result – in D1 and the cache, so the page shows it right away –
+// unless the song already has a cover. Only iTunes and Deezer images are taken.
+// Returns whether it was kept.
+export async function rememberCover(artist, name, url, env) {
+  if (!isCoverUrl(url) || !/^is\d+-ssl\.mzstatic\.com$|\.dzcdn\.net$/.test(new URL(url).hostname)) return false;
+  const song = songKey(artist, name);
+  const stored = await storedCover(env, song).catch(() => null);
+  if (stored?.url) return false;
+  const result = { url, wide: false };
+  await storeCover(env, song, result);
+  await caches.default.put(coverCacheRequest(artist, name), new Response(JSON.stringify(result), {
+    headers: { "content-type": "application/json", "cache-control": `max-age=${COVER_TTL_S}` },
+  }));
+  return true;
+}
 
 const coverPath = (url) => (url ? `/cover?src=${encodeURIComponent(url)}` : null);
 

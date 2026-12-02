@@ -6,7 +6,7 @@ import assets from "./generated/assets.json";
 const AVATAR = assets.avatar || config.avatar;
 import { getAllStats, linkRepo } from "./github.js";
 import { countVisit } from "./counter.js";
-import { getMusicPage, getNow, getTopGames, getTopSongs, getYearPage, lookupCover, serveCover } from "./now.js";
+import { getMusicPage, getNow, getTopGames, getTopSongs, getYearPage, lookupCover, rememberCover, serveCover } from "./now.js";
 import { renderMarkdown } from "./markdown.js";
 import { privacyContent } from "./privacy.js";
 import { fromDesktopProgram, savePresence } from "./presence.js";
@@ -28,6 +28,20 @@ export default {
       return listenBrainz(request, env, {
         onNowPlaying: (artist, track, url) => ctx.waitUntil(lookupCover(artist, track, env, videoId(url)).catch(() => {})),
       });
+    }
+    // A cover the desktop program found itself after the site's search failed: { artist, track, url }.
+    if (pathname === "/api/cover" && request.method === "POST") {
+      if (!(await fromDesktopProgram(request, env))) return new Response("Not Found", { status: 404 });
+      const body = await request.json().catch(() => null);
+      const artist = String(body?.artist ?? "").slice(0, 200);
+      const track = String(body?.track ?? "").slice(0, 200);
+      const url = String(body?.url ?? "").slice(0, 1000);
+      if (!artist || !track || !url) return new Response("Bad Request", { status: 400 });
+      const kept = await rememberCover(artist, track, url, env).catch((err) => {
+        console.warn(`Remember cover: ${err.message}`);
+        return false;
+      });
+      return Response.json({ kept }, { headers: { "cache-control": "no-store" } });
     }
     if (request.method !== "GET" && request.method !== "HEAD") {
       return new Response("Method Not Allowed", { status: 405 });
