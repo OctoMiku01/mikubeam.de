@@ -2,7 +2,7 @@
 
 Persönliche Link-Seite (à la Linktree) als Cloudflare Worker. Die Seite wird serverseitig aus [`config.json`](config.json) gerendert – kein Build-Schritt, kein JavaScript im Browser.
 
-Alle Befehle (Korrekturen, Backups, Deploy, Secrets) stehen gesammelt in [BEFEHLE.md](BEFEHLE.md).
+Alle Befehle (Korrekturen, Backups, Deploy, Secrets) stehen gesammelt in [BEFEHLE.md](BEFEHLE.md); die häufigsten gibt es zum Doppelklicken in [tools/](tools/) (Korrekturseite, verdächtige Songs, VocaDB-Abgleich, Backup).
 
 ## Lokal starten
 

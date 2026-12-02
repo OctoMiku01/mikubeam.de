@@ -8,6 +8,18 @@ $env:SCROBBLE_TOKEN = "…"
 
 Jedes Skript nimmt `--url <Server>`, um statt mikubeam.de einen anderen Server zu verwenden, z. B. `--url http://127.0.0.1:8787` für den lokalen Worker.
 
+## Zum Doppelklicken (`tools\`)
+
+Die häufigsten Werkzeuge als `.bat`-Dateien: im Explorer doppelklicken, das Fenster bleibt am Ende offen. Sie brauchen das per `setx` gespeicherte Token (sonst sagen sie Bescheid). Aus dem Terminal gehen zusätzliche Optionen mit, z. B. `tools\vocadb-sync.bat --max 50`.
+
+| Datei | Was sie tut |
+|---|---|
+| `tools\fix-ui.bat` | Öffnet die Korrekturseite im Browser (Fenster schließen = beenden) |
+| `tools\suspicious.bat` | Verdächtige Songs mit Vorschlägen aus VocaDB / MusicBrainz (`suspicious --lookup`) |
+| `tools\vocadb-sync.bat` | Gleicht neue Songs mit VocaDB ab (Stimmen, Künstler-Links) |
+| `tools\backup-now.bat` | Startet das Backup sofort (wie die Aufgabe am Sonntag, Repo `listening-history` daneben) |
+| `tools\listens.bat <Befehl>` | Jeder Befehl von `listens.mjs`, z. B. `tools\listens.bat find Miku`; ohne Befehl die Übersicht |
+
 ## Hörverlauf korrigieren (Repo `mikubeam.de`)
 
 ### Im Browser

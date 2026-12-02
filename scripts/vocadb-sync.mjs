@@ -42,7 +42,14 @@ const client = createClient({ site, token });
 const sqlLower = (s) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
 const key = (artist, track) => `${sqlLower(artist)}\u001f${sqlLower(track)}`;
 
-const [listens, { meta }] = await Promise.all([client.allListens(), client.api("meta")]);
+const [listens, { meta }] = await Promise.all([
+  client.allListens(),
+  client.api("meta").catch((err) => {
+    if (!/^HTTP 404/.test(err.message)) throw err;
+    console.error(`${site} doesn't store VocaDB facts yet (no /1/admin/meta) – deploy the worker first.`);
+    process.exit(1);
+  }),
+]);
 const known = new Map(meta.map((m) => [key(m.artist, m.track), m]));
 const now = Date.now();
 const songs = songsOf(listens).sort((a, b) => b.listens - a.listens);
