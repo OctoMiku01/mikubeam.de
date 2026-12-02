@@ -12,14 +12,17 @@
 //   node scripts/listens.mjs aliases                           list the corrections
 //   node scripts/listens.mjs unalias <artist> [<title>]        remove a correction
 //   node scripts/listens.mjs clean [--dry-run]                 apply rules and corrections to the whole history
-//   node scripts/listens.mjs suspicious [--all]                songs that look split wrongly from a video title, with a fix
+//   node scripts/listens.mjs suspicious [--all] [--lookup]     songs that look split wrongly from a video title, with a fix
+//                                                              (--lookup: also suggestions from VocaDB / MusicBrainz)
+//   node scripts/listens.mjs lookup <artist> <title>           look a song up on VocaDB / MusicBrainz
 // Options: --url https://mikubeam.de (another server). The pages show changes once their cache runs
 // out (up to an hour; a past year in review up to a day).
 
 import {
-  applyClean, createClient, deleteListens, describe, matchListens, planCleanFor, removeAlias,
-  setArtistAlias, setSongAlias, suspiciousSongs, when,
+  applyClean, createClient, deleteListens, describe, fixCommand, lookupQuery, matchListens, planCleanFor, removeAlias,
+  setArtistAlias, setSongAlias, songsOf, suspiciousSongs, when,
 } from "./lib/listens-core.mjs";
+import { lookupSong } from "./lib/song-lookup.mjs";
 
 const argv = process.argv.slice(2);
 const flags = new Map();
@@ -41,7 +44,8 @@ const USAGE = `Usage: node scripts/listens.mjs <command>
   aliases
   unalias <artist> [<title>]
   clean [--dry-run]
-  suspicious [--all]
+  suspicious [--all] [--lookup]
+  lookup <artist> <title>
   (--url <site> for another server)`;
 if (!command) {
   console.error(USAGE);
@@ -68,7 +72,18 @@ async function clean({ dryRun = false } = {}) {
   console.log(`Done: ${done.renamed} listens renamed${done.removed ? `, ${done.removed} duplicates removed` : ""}.`);
 }
 
-async function suspicious({ all = false } = {}) {
+// Prints the VocaDB / MusicBrainz suggestions for a song, each with the command that applies it.
+async function printLookup(s, query) {
+  const { candidates, errors } = await lookupSong(query);
+  for (const c of candidates) {
+    console.log(`      ${c.source} (${c.how}): ${c.artist} – ${c.title}${c.note ? `  [${c.note}]` : ""}  ${c.url}`);
+    const cmd = fixCommand(s.artist, s.track, { title: c.title, artist: c.artist });
+    if (cmd) console.log(`        ${cmd}`);
+  }
+  if (!candidates.length) console.log(`      VocaDB / MusicBrainz: nothing found${errors.length ? ` (${errors.join("; ")})` : ""}`);
+}
+
+async function suspicious({ all = false, lookup = false } = {}) {
   const { found, songs } = suspiciousSongs(await client.allListens());
   const listens = found.reduce((sum, s) => sum + s.listens, 0);
   console.log(`${found.length} of ${songs} songs (${listens} listens) look split wrongly from a video title:`);
@@ -79,6 +94,7 @@ async function suspicious({ all = false } = {}) {
     console.log(`\n  ${s.listens}×  last ${when(l.played)}  ${s.artist} – ${s.track}${sent}`);
     console.log(`      ${s.reasons.join("; ")}`);
     if (s.command) console.log(`      ${s.command}`);
+    if (lookup) await printLookup(s, lookupQuery(s));
   }
   if (found.length > shown.length) console.log(`\n  … and ${found.length - shown.length} more (--all shows every one)`);
   if (found.length) {
@@ -141,7 +157,14 @@ if (command === "find" && rest[0]) {
 } else if (command === "clean") {
   await clean({ dryRun: flags.has("--dry-run") });
 } else if (command === "suspicious") {
-  await suspicious({ all: flags.has("--all") });
+  await suspicious({ all: flags.has("--all"), lookup: flags.has("--lookup") });
+} else if (command === "lookup" && rest.length === 2) {
+  // The song as stored (for its videos), else just the names given.
+  const [artist, track] = rest;
+  const song = songsOf(await client.allListens()).find((s) => s.artist.toLowerCase() === artist.toLowerCase() && s.track.toLowerCase() === track.toLowerCase());
+  const s = song ?? { artist, track, videos: [] };
+  console.log(`${s.artist} – ${s.track}${song ? ` (${song.listens}×, ${song.videos.length} video${song.videos.length === 1 ? "" : "s"})` : " (not in the history)"}:`);
+  await printLookup(s, { titles: [s.track], artist: s.artist, videos: s.videos });
 } else {
   console.error(USAGE);
   process.exit(1);

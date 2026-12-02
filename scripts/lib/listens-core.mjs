@@ -9,6 +9,10 @@ import { aliasMap, cleanSong } from "../../src/normalize.js";
 export const DUPLICATE_MS = 120_000; // the same song within ±2 minutes counts once, as on the website
 const ADMIN_MAX = 100; // the worker takes at most this many changes per request
 
+// The video id of a stored song link (the worker keeps YouTube links in this form; see videoId()
+// in src/music.js), or null.
+const videoIdOf = (url) => /^https:\/\/(?:music|www)\.youtube\.com\/watch\?v=([\w-]{11})$/.exec(url ?? "")?.[1] ?? null;
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // A connection to the worker's admin API. The token stays in here; nothing returned contains it.
@@ -30,14 +34,15 @@ export function createClient({ site, token }) {
     }
   }
 
-  // Every stored listen, oldest first: { played, artist, track, sentArtist, sentTrack }.
+  // Every stored listen, oldest first: { played, artist, track, sentArtist, sentTrack, url }
+  // (url: YouTube link or null; an older worker doesn't send it).
   async function allListens() {
     const listens = [];
     let after = [-1, "", ""];
     for (;;) {
       const page = (await api(`listens?count=1000&after=${encodeURIComponent(JSON.stringify(after))}`)).listens;
-      for (const [played, artist, track, rawArtist, rawTrack] of page) {
-        listens.push({ played, artist, track, sentArtist: rawArtist ?? artist, sentTrack: rawTrack ?? track });
+      for (const [played, artist, track, rawArtist, rawTrack, url = null] of page) {
+        listens.push({ played, artist, track, sentArtist: rawArtist ?? artist, sentTrack: rawTrack ?? track, url });
       }
       if (page.length < 1000) return listens;
       const last = page.at(-1);
@@ -368,12 +373,18 @@ export function findSuspicious(songs) {
 }
 
 // The listens grouped into songs by their stored name: { artist, track, listens (count), last
-// (the latest listen), sentTracks, sent (distinct [sentArtist, sentTrack] pairs) }.
+// (the latest listen), sentTracks, sent (distinct [sentArtist, sentTrack] pairs), videos (YouTube
+// video ids it was played from, latest first) }.
 export function songsOf(listens) {
   const songs = new Map();
   for (const l of listens) {
     const key = `${l.artist}\u001f${l.track}`.toLowerCase();
-    const song = songs.get(key) ?? { artist: l.artist, track: l.track, listens: 0, last: l, sentTracks: new Set(), sent: new Map() };
+    const song = songs.get(key) ?? { artist: l.artist, track: l.track, listens: 0, last: l, sentTracks: new Set(), sent: new Map(), videos: new Set() };
+    const video = videoIdOf(l.url);
+    if (video) {
+      song.videos.delete(video);
+      song.videos.add(video);
+    }
     song.listens++;
     song.last = l; // oldest first, so the latest wins
     song.artist = l.artist;
@@ -382,7 +393,7 @@ export function songsOf(listens) {
     song.sent.set(`${l.sentArtist}\u001f${l.sentTrack}`, [l.sentArtist, l.sentTrack]);
     songs.set(key, song);
   }
-  return [...songs.values()].map((s) => ({ ...s, sentTracks: [...s.sentTracks], sent: [...s.sent.values()] }));
+  return [...songs.values()].map((s) => ({ ...s, sentTracks: [...s.sentTracks], sent: [...s.sent.values()], videos: [...s.videos].reverse() }));
 }
 
 // The suspicious songs of a history, most played first: { found, songs (how many songs in all) }.
@@ -400,4 +411,11 @@ export function suggestion(s) {
   if (!fix) return { artist: s.artist, title: s.track, unknownArtist: false, everySong: false };
   const unknownArtist = fix.artist === UNKNOWN_ARTIST;
   return { artist: unknownArtist ? "" : fix.artist ?? s.artist, title: fix.title, unknownArtist, everySong: false };
+}
+
+// What to look up for a song in VocaDB / MusicBrainz (scripts/lib/song-lookup.mjs): the titles to
+// search for (the suggested fix first), the artist if known, and its videos.
+export function lookupQuery(s, start = suggestion(s)) {
+  const artist = start.unknownArtist ? null : start.artist || null;
+  return { titles: [start.title, s.track], artist, videos: s.videos ?? [] };
 }

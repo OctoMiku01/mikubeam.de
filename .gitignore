@@ -11,3 +11,6 @@ src/generated/
 
 # Backups of the listening history (scripts/backup-listens.mjs)
 listens-*.json
+
+# Answers of VocaDB / MusicBrainz (scripts/lib/song-lookup.mjs)
+scripts/.cache/

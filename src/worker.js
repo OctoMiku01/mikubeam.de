@@ -808,6 +808,10 @@ function renderMusic(m, anim) {
     ${recentHtml}`;
 }
 
+// Credit for VocaDB: some corrections of artist and song names (scripts/lib/song-lookup.mjs)
+// come from its database, which is CC BY 4.0 and asks for a link back.
+const musicCredit = (anim) => `<p class="credit"${anim()}>Some artist and song names corrected with data from <a href="https://vocadb.net" target="_blank" rel="noopener noreferrer">VocaDB</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>).</p>`;
+
 // /music: top songs and artists, listening activity and the latest songs.
 function musicPage(c, _stats, { music } = {}) {
   const name = c.meta?.title || c.name;
@@ -822,6 +826,7 @@ function musicPage(c, _stats, { music } = {}) {
     <p class="bio"${anim()}>What I've been listening to, counted from my own scrobbles.</p>
     ${music ? `${renderYearLinks(music.stats.firstEver, anim)}
     ${renderMusic(music, anim)}` : `<p class="empty-note"${anim()}>The music statistics aren't available right now.</p>`}
+    ${musicCredit(anim)}
     ${renderFooter(c, anim)}`,
   };
 }
@@ -939,6 +944,7 @@ function yearPage(c, _stats, { music, year } = {}) {
     <p class="bio"${anim()}>${current ? "My year in music so far" : "My year in music"}, counted from my own scrobbles.</p>
     ${music ? `${renderYearLinks(music.since, anim, year)}
     ${renderYear(music, anim)}` : `<p class="empty-note"${anim()}>The year in review isn't available right now.</p>`}
+    ${musicCredit(anim)}
     ${renderFooter(c, anim)}`,
   };
 }
@@ -1535,6 +1541,9 @@ function renderPage(c, origin, page) {
     @media (min-width: 640px) { .top-grid { grid-template-columns: 1fr 1fr; } }
     .top-grid .top-songs, .recent { width: 100%; }
     .empty-note { margin-top: 20px; opacity: .75; }
+    .credit { margin-top: 32px; font-size: .8rem; opacity: .6; }
+    .credit a { color: inherit; }
+    .credit a:hover, .credit a:focus-visible { color: var(--accent); }
     /* /music: links to the year in review, outlined in the accent colour */
     .review-links a { border-color: var(--accent); font-weight: 600; }
     .review-links a:hover, .review-links a:focus-visible { background: var(--accent); color: var(--accent-ink); }

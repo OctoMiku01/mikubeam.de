@@ -246,14 +246,15 @@ async function readListens(request, env) {
 // the script works out what to change (it applies normalize.js to the whole history), so no
 // request needs more than a little CPU time.
 //   GET  listens?after=<json [played, artist, track]>&count=  – stored listens in order, at most
-//        1000: [[played, artist, track, rawArtist, rawTrack], …]; pass the last row as the next "after"
+//        1000: [[played, artist, track, rawArtist, rawTrack, url], …]; pass the last row as the next
+//        "after" (url: the YouTube link, so the scripts can look a song up by its video on VocaDB)
 //   POST update  { changes: [{ played, artist, track, newArtist, newTrack }] } – renames listens,
 //        keeps the name as sent, and copies the stored cover to the new name (no new search)
 //   POST delete  { listens: [{ played, artist, track }] }
 //   GET  aliases – the corrections; POST aliases { set: [{ artist, track, newArtist, newTrack }],
 //        remove: [{ artist, track }] } (track "" = every song of the artist)
 const ADMIN_MAX = 100;
-const ADMIN_LIST = "SELECT played, artist, track, raw_artist, raw_track FROM listens WHERE (played, artist, track) > (?1, ?2, ?3) ORDER BY played, artist, track LIMIT ?4";
+const ADMIN_LIST = "SELECT played, artist, track, raw_artist, raw_track, url FROM listens WHERE (played, artist, track) > (?1, ?2, ?3) ORDER BY played, artist, track LIMIT ?4";
 const ADMIN_UPDATE = `UPDATE OR REPLACE listens SET artist = ?4, track = ?5,
   raw_artist = NULLIF(COALESCE(raw_artist, artist), ?4), raw_track = NULLIF(COALESCE(raw_track, track), ?5)
   WHERE played = ?1 AND artist = ?2 AND track = ?3`;
@@ -276,7 +277,7 @@ async function admin(request, env, action) {
     const count = Math.min(1000, Math.max(1, Math.floor(Number(params.get("count")) || 1000)));
     const { results } = await withTables(db, () => db.prepare(ADMIN_LIST)
       .bind(Number(after[0]) || -1, String(after[1] ?? ""), String(after[2] ?? ""), count).all());
-    return reply(200, { listens: results.map((r) => [r.played, r.artist, r.track, r.raw_artist, r.raw_track]) });
+    return reply(200, { listens: results.map((r) => [r.played, r.artist, r.track, r.raw_artist, r.raw_track, r.url]) });
   }
   if (request.method === "GET" && action === "aliases") {
     const { results } = await withTables(db, () => db.prepare(READ_ALIASES).all());

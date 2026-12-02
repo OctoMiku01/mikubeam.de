@@ -1,0 +1,248 @@
+// Looks a song up in public music databases to suggest its real artist and title, for the songs
+// the scrobblers split wrongly from a video title (listens.mjs suspicious --lookup, fix-ui.mjs):
+//   1. VocaDB (vocadb.net, made for Vocaloid and other voice synthesizer music) by the YouTube video
+//      the song was played from – an exact match, as VocaDB links songs to their videos. A video
+//      that is only a PV or a cover leads to the original song, as the history counts covers under
+//      the original artist.
+//   2. VocaDB by title, ranked by how well title and (known) artist fit.
+//   3. MusicBrainz (musicbrainz.org) by title, only when VocaDB knows nothing – it covers everything
+//      else (Ado, Vaundy …), but rarely Vocaloid songs.
+// Neither needs an account. Both ask clients to name themselves with a contact in the User-Agent and
+// to send at most about one request per second, which getJson() keeps to (per site, also when the
+// page asks for many songs at once); a busy answer (503) is retried a little later. Answers are
+// cached in scripts/.cache/song-lookup.json (not in git): found songs 30 days, nothing found 7 days.
+
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+
+const USER_AGENT = "mikubeam-listens/1.0 ( https://github.com/OctoMiku01/mikubeam.de )";
+const GAP_MS = { "vocadb.net": 1000, "musicbrainz.org": 1100 };
+const TIMEOUT_MS = 15_000;
+const ATTEMPTS = 3;
+const HIT_DAYS = 30;
+const MISS_DAYS = 7;
+const MAX_CANDIDATES = 3;
+const CACHE_DIR = new URL("../.cache/", import.meta.url);
+const CACHE_FILE = new URL("song-lookup.json", CACHE_DIR);
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const loose = (s) => String(s ?? "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
+// ---- cache ----
+let cache = null;
+function loadCache() {
+  if (cache) return cache;
+  try {
+    cache = new Map(Object.entries(JSON.parse(readFileSync(CACHE_FILE, "utf8"))));
+  } catch {
+    cache = new Map();
+  }
+  return cache;
+}
+function cached(url) {
+  const entry = loadCache().get(url);
+  if (!entry) return undefined;
+  const days = entry.data == null ? MISS_DAYS : HIT_DAYS;
+  return Date.now() - entry.at < days * 86_400_000 ? entry.data : undefined;
+}
+function remember(url, data) {
+  loadCache().set(url, { at: Date.now(), data });
+  try {
+    mkdirSync(CACHE_DIR, { recursive: true });
+    writeFileSync(CACHE_FILE, JSON.stringify(Object.fromEntries(cache)));
+  } catch {
+    // Without a cache file every lookup just asks again.
+  }
+}
+
+// ---- polite requests: one at a time per site, at least GAP_MS apart ----
+const queues = new Map();
+function inQueue(host, task) {
+  const run = (queues.get(host) ?? Promise.resolve()).then(task);
+  queues.set(host, run.then(() => sleep(GAP_MS[host] ?? 1000), () => sleep(GAP_MS[host] ?? 1000)));
+  return run;
+}
+
+// The parsed JSON answer, or null for "nothing there" (204/404 or an empty body).
+async function getJson(url) {
+  const hit = cached(url);
+  if (hit !== undefined) return hit;
+  const host = new URL(url).hostname;
+  for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
+    const res = await inQueue(host, () =>
+      fetch(url, { headers: { "user-agent": USER_AGENT, accept: "application/json" }, signal: AbortSignal.timeout(TIMEOUT_MS) }));
+    if (res.status === 204 || res.status === 404) {
+      remember(url, null);
+      return null;
+    }
+    if (res.ok) {
+      const text = await res.text();
+      const data = text.trim() && text.trim() !== "null" ? JSON.parse(text) : null;
+      remember(url, data);
+      return data;
+    }
+    if (res.status !== 429 && res.status < 500) throw new Error(`${host} answered HTTP ${res.status}`);
+    await sleep(2000 * attempt * attempt);
+  }
+  throw new Error(`${host} is busy, try again later`);
+}
+
+// ---- VocaDB ----
+const VOCADB = "https://vocadb.net/api/songs";
+const VOCADB_FIELDS = "fields=Artists,Names&lang=Default";
+// Versions counted under the original song.
+const FOLLOW_ORIGINAL = new Set(["MusicPV", "Cover"]);
+
+// The producer: the first credited producer (not a support role), else the part of "X feat. Y"
+// before "feat.".
+function producerOf(song) {
+  const producer = (song.artists ?? []).find((a) => /\bProducer\b/.test(a.categories ?? "") && !a.isSupport);
+  if (producer) return producer.artist?.name ?? producer.name;
+  return String(song.artistString ?? "").split(/\s+feat\.\s+/i)[0].split(/,\s*/)[0].trim() || null;
+}
+
+const allNames = (song) => [song.defaultName, song.name, ...(song.names ?? []).map((n) => n.value)].filter(Boolean);
+
+async function vocadbOriginal(song) {
+  for (let depth = 0; song && FOLLOW_ORIGINAL.has(song.songType) && song.originalVersionId && depth < 2; depth++) {
+    const original = await getJson(`${VOCADB}/${song.originalVersionId}?${VOCADB_FIELDS}`);
+    if (!original) break;
+    song = { ...original, followedFrom: song.songType };
+  }
+  return song;
+}
+
+// knownArtist: the artist already given to the song. If VocaDB credits them too (e.g. Ado as the
+// singer of a song composed by 中田ヤスタカ), they stay the artist and the producer is only noted.
+function vocadbCandidate(song, how, knownArtist = null) {
+  const producer = producerOf(song);
+  const credited = knownArtist && (song.artists ?? []).find((a) => [a.name, a.artist?.name].some((n) => n && loose(n) === loose(knownArtist)));
+  const artist = credited ? credited.artist?.name ?? credited.name : producer;
+  const title = song.defaultName ?? song.name;
+  if (!artist || !title) return null;
+  let english = (song.names ?? []).find((n) => n.language === "English")?.value ?? null;
+  if (english && loose(english) === loose(title)) english = null;
+  const notes = [];
+  if (song.followedFrom) notes.push(`original of the ${song.followedFrom === "MusicPV" ? "PV" : "cover"}`);
+  if (credited && producer && loose(producer) !== loose(artist)) notes.push(`producer: ${producer}`);
+  if (english) notes.push(`English: ${english}`);
+  return { source: "VocaDB", how, artist, title, english, url: `https://vocadb.net/S/${song.id}`, note: notes.join(" · ") };
+}
+
+// ---- MusicBrainz ----
+const phrase = (s) => `"${String(s).replace(/["\\]/g, "\\$&")}"`;
+async function musicbrainz(title, artist) {
+  const query = `recording:${phrase(title)}${artist ? ` AND artist:${phrase(artist)}` : ""}`;
+  const data = await getJson(`https://musicbrainz.org/ws/2/recording?query=${encodeURIComponent(query)}&fmt=json&limit=5`);
+  return (data?.recordings ?? [])
+    .filter((r) => r.score >= 80 && r["artist-credit"]?.length)
+    .map((r) => ({
+      source: "MusicBrainz",
+      how: artist ? "title + artist" : "title",
+      artist: r["artist-credit"][0].name,
+      title: r.title,
+      url: `https://musicbrainz.org/recording/${r.id}`,
+      note: r.releases?.[0]?.title ? `on “${r.releases[0].title}”` : "",
+      fit: (loose(r.title) === loose(title) ? 2 : 0) + (r.score >= 95 ? 1 : 0),
+    }));
+}
+
+// ---- ranking of search results ----
+// 2 = a name is the title, 1 = a name contains it (or the other way round), 0 = neither.
+function titleFit(names, title) {
+  const t = loose(title);
+  if (!t) return 0;
+  let best = 0;
+  for (const name of names.map(loose)) {
+    if (name === t) return 2;
+    if (name && (name.includes(t) || (name.length >= 3 && t.includes(name)))) best = 1;
+  }
+  return best;
+}
+const artistFit = (candidateArtist, artistString, artist) =>
+  artist && (loose(candidateArtist) === loose(artist) || loose(artistString).includes(loose(artist))) ? 2 : 0;
+
+function dedupe(candidates) {
+  const seen = new Set();
+  return candidates.filter((c) => {
+    const key = `${loose(c.artist)}\u001f${loose(c.title)}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+// The ways a stored title may be written on VocaDB: as is, without the part in brackets, the part in
+// brackets ("Rolling Girl (ローリンガール)" → "Rolling Girl", "ローリンガール"), and each side of " / ".
+function titleVariants(titles) {
+  const out = [];
+  for (const t of titles) {
+    const title = String(t ?? "").trim();
+    if (!title) continue;
+    out.push(title);
+    const outside = title.replace(/\s*[(（【\[][^)）】\]]*[)）】\]]\s*/g, " ").trim();
+    if (outside) out.push(outside);
+    for (const m of title.matchAll(/[(（【\[]([^)）】\]]+)[)）】\]]/g)) out.push(m[1].trim());
+    out.push(...title.split(/\s+[/／]\s+/).map((p) => p.trim()));
+  }
+  const seen = new Set();
+  return out.filter((t) => t.length >= 2 && !seen.has(loose(t)) && seen.add(loose(t)));
+}
+
+// Suggestions for a song: { candidates: [{ source, how, artist, title, url, note }], errors }.
+//   titles: titles to search for, best first (e.g. the suggested fix, then the stored title)
+//   artist: the artist if known (helps ranking and MusicBrainz), else null
+//   videos: YouTube video ids the song was played from, latest first
+export async function lookupSong({ titles = [], artist = null, videos = [] }) {
+  const errors = [];
+  const attempt = async (task) => {
+    try {
+      return await task();
+    } catch (err) {
+      if (!errors.includes(err.message)) errors.push(err.message);
+      return null;
+    }
+  };
+
+  // 1. By video: exact, so it is the only suggestion.
+  for (const id of videos.slice(0, 2)) {
+    const song = await attempt(() => getJson(`${VOCADB}/byPv?pvService=Youtube&pvId=${encodeURIComponent(id)}&${VOCADB_FIELDS}`));
+    const candidate = song && vocadbCandidate(await attempt(() => vocadbOriginal(song)) ?? song, "video", artist);
+    if (candidate) return { candidates: [candidate], errors };
+  }
+
+  const wanted = titleVariants(titles).slice(0, 4);
+  // 2. VocaDB by title.
+  const found = [];
+  for (const title of wanted) {
+    const params = `query=${encodeURIComponent(title)}&maxResults=10&nameMatchMode=Auto&sort=RatingScore&${VOCADB_FIELDS}`;
+    const data = await attempt(() => getJson(`${VOCADB}?${params}`));
+    const fitting = (data?.items ?? []).map((raw, rank) => ({ raw, rank, fitTitle: titleFit(allNames(raw), title) })).filter((r) => r.fitTitle);
+    // Covers and PVs are versions of a song that is usually among the results itself; only when
+    // none is, the first two lead to their original (one more request each).
+    const originals = fitting.filter((r) => !FOLLOW_ORIGINAL.has(r.raw.songType));
+    for (const { raw, rank, fitTitle } of originals.length ? originals : fitting.slice(0, 2)) {
+      const song = FOLLOW_ORIGINAL.has(raw.songType) ? (await attempt(() => vocadbOriginal(raw))) ?? raw : raw;
+      const candidate = vocadbCandidate(song, "title", artist);
+      if (!candidate) continue;
+      const byArtist = artistFit(candidate.artist, raw.artistString, artist);
+      found.push({ ...candidate, byArtist, byTitle: fitTitle, fit: fitTitle + byArtist + (song.songType === "Original" ? 0.5 : 0) - rank / 100 });
+    }
+    if (found.some((c) => c.fit >= 2)) break;
+  }
+  // With an exact title, songs that only contain it (remixes, "… 風林火山編") are noise; with one
+  // that fits the known artist, songs of the same name by others are.
+  const keep = (test) => found.some(test) && found.splice(0, found.length, ...found.filter(test));
+  keep((c) => c.byTitle === 2);
+  keep((c) => c.byArtist);
+  // 3. MusicBrainz, only when VocaDB had nothing fitting.
+  if (!found.length) {
+    for (const title of wanted.slice(0, 2)) {
+      let results = artist ? await attempt(() => musicbrainz(title, artist)) : null;
+      if (!results?.length) results = await attempt(() => musicbrainz(title, null));
+      found.push(...(results ?? []));
+      if (found.length) break;
+    }
+  }
+  const candidates = dedupe(found.sort((a, b) => b.fit - a.fit)).slice(0, MAX_CANDIDATES).map(({ fit, byArtist, byTitle, ...c }) => c);
+  return { candidates, errors };
+}

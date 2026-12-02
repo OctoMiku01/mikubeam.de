@@ -18,8 +18,9 @@ import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import {
   UNKNOWN_ARTIST, applyClean, createClient, deleteListens, matchListens, planClean, planCleanFor, removeAlias,
-  setArtistAlias, setSongAlias, suggestion, suspiciousSongs,
+  setArtistAlias, setSongAlias, songsOf, suggestion, suspiciousSongs,
 } from "./lib/listens-core.mjs";
+import { lookupSong } from "./lib/song-lookup.mjs";
 
 const argv = process.argv.slice(2);
 const flags = new Map();
@@ -81,10 +82,17 @@ async function cleanNow() {
   return { ...planSummary(plan), done };
 }
 
+// The stored songs of the latest load (for the videos a lookup needs), by artist + title.
+let knownSongs = new Map();
+function rememberSongs(listens) {
+  knownSongs = new Map(songsOf(listens).map((s) => [songKey(s.artist, s.track), s]));
+  return listens;
+}
+
 const ENDPOINTS = {
   // listens.mjs suspicious [--all], without the songs hidden in this session.
   async suspicious({ all }) {
-    const { found, songs } = suspiciousSongs(await client.allListens());
+    const { found, songs } = suspiciousSongs(rememberSongs(await client.allListens()));
     const visible = found.filter((s) => !hidden.has(songKey(s.artist, s.track)));
     const shown = all ? visible : visible.slice(0, SHOWN);
     return {
@@ -149,7 +157,7 @@ const ENDPOINTS = {
   async find({ text }) {
     const needle = str(text);
     if (!needle) throw new UserError("Type something to search for.");
-    const found = matchListens(await client.allListens(), needle);
+    const found = matchListens(rememberSongs(await client.allListens()), needle);
     const songs = new Map();
     for (const l of found) {
       const label = `${l.artist}\u001f${l.track}`; // as listens.mjs: exact stored names
@@ -174,6 +182,22 @@ const ENDPOINTS = {
       .map(({ played, artist, track }) => ({ played, artist, track }));
     if (!doomed.length) throw new UserError("No listens given.");
     return exclusive(async () => ({ deleted: await deleteListens(client, doomed) }));
+  },
+
+  // Suggestions from VocaDB / MusicBrainz (scripts/lib/song-lookup.mjs) for a stored song; the form's
+  // current values (title, newArtist) are the search terms, so an edited field searches for that.
+  async lookup(body) {
+    const artist = str(body.artist);
+    const track = str(body.track);
+    if (!artist || !track) throw new UserError("artist and track are needed");
+    if (!knownSongs.has(songKey(artist, track))) rememberSongs(await client.allListens());
+    const song = knownSongs.get(songKey(artist, track));
+    const newArtist = str(body.newArtist);
+    return lookupSong({
+      titles: [str(body.title), track],
+      artist: newArtist && newArtist !== UNKNOWN_ARTIST ? newArtist : null,
+      videos: song?.videos ?? [],
+    });
   },
 
   async aliases() {
@@ -359,6 +383,15 @@ label.check { display: inline-flex; align-items: center; gap: 6px; color: var(--
 .form label { font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 2px; }
 .form .wide { grid-column: 1 / -1; }
 .form label.check { flex-direction: row; align-items: center; font-size: 13px; }
+.hints { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
+.hints:empty { display: none; }
+.hint { display: inline-block; border: 1px solid var(--accent); border-radius: 12px; padding: 2px 4px 2px 10px; background: var(--accent-soft); line-height: 1.9; }
+.hint > * { margin-right: 6px; vertical-align: middle; }
+.hint > :last-child { margin-right: 0; }
+.hint button { padding: 1px 9px; font-size: 12px; border-radius: 999px; white-space: nowrap; line-height: 1.5; }
+.hint .src { color: var(--muted); font-size: 12px; }
+.hint a { color: var(--accent); font-size: 12px; white-space: nowrap; }
+.hints .none { color: var(--muted); }
 .actions { display: flex; flex-direction: column; gap: 6px; min-width: 110px; }
 .status { font-size: 13px; grid-column: 1 / -1; min-height: 0; overflow-wrap: anywhere; }
 .status:empty { display: none; }
@@ -405,9 +438,10 @@ td.count { width: 1%; white-space: nowrap; color: var(--muted); font-variant-num
       <button id="reload-suspicious">Reload</button>
       <label class="check"><input type="checkbox" id="show-all"> Show all (not only the 40 most played)</label>
       <button id="unhide" hidden>Show skipped again</button>
+      <button id="lookup-all" title="Ask VocaDB and MusicBrainz about every song shown (about one request per second)">Look up all</button>
       <span class="summary" id="suspicious-summary">Loading…</span>
     </div>
-    <p class="note">Songs the scrobblers probably split wrongly from a YouTube video title. The fields hold the suggested fix; an orange field means the real artist is unknown and has to be filled in. Saving sets a correction (also for future scrobbles) and applies it to the whole history, like <code>listens.mjs rename-song</code>.</p>
+    <p class="note">Songs the scrobblers probably split wrongly from a YouTube video title. The fields hold the suggested fix; an orange field means the real artist is unknown and has to be filled in. Saving sets a correction (also for future scrobbles) and applies it to the whole history, like <code>listens.mjs rename-song</code>. “Look up” asks VocaDB (by the YouTube video, else by title) and MusicBrainz; a suggestion fills the fields with “Use”.</p>
     <div class="list" id="suspicious-list"></div>
   </section>
 
@@ -522,6 +556,38 @@ function renameForm(song, start, onSaved) {
   const every = el("input", { type: "checkbox", checked: Boolean(start.everySong) });
   const status = el("div", { class: "status" });
   const save = el("button", { class: "primary" }, "Save");
+  const lookup = el("button", { title: "Suggestions from VocaDB / MusicBrainz" }, "Look up");
+  const hints = el("div", { class: "hints" });
+  const runLookup = async () => {
+    lookup.disabled = true;
+    hints.replaceChildren(el("span", { class: "none" }, "Asking VocaDB / MusicBrainz…"));
+    try {
+      const result = await call("lookup", { artist: song.artist, track: song.track, title: title.value, newArtist: artist.value });
+      hints.replaceChildren(...result.candidates.map((c) => {
+        const fill = (newTitle) => () => {
+          artist.value = c.artist;
+          title.value = newTitle;
+          every.checked = false;
+          syncEvery();
+          artist.classList.remove("unknown");
+        };
+        const use = el("button", { class: "primary", onclick: fill(c.title) }, "Use");
+        const useEnglish = c.english ? el("button", { title: c.english, onclick: fill(c.english) }, "Use English title") : null;
+        return el("span", { class: "hint" },
+          el("span", { class: "src" }, c.source + " · " + c.how),
+          el("b", {}, c.artist + " – " + c.title),
+          c.note ? el("span", { class: "src" }, c.note) : null,
+          el("a", { href: c.url, target: "_blank", rel: "noopener noreferrer" }, "open"),
+          use, useEnglish);
+      }));
+      if (!result.candidates.length) hints.append(el("span", { class: "none" }, "VocaDB / MusicBrainz: nothing found" + (result.errors.length ? " (" + result.errors.join("; ") + ")" : "") + "."));
+    } catch (err) {
+      hints.replaceChildren(el("span", { class: "none" }, "Lookup failed: " + err.message));
+    } finally {
+      lookup.disabled = false;
+    }
+  };
+  lookup.addEventListener("click", runLookup);
   artist.addEventListener("input", () => artist.classList.toggle("unknown", start.unknownArtist && !artist.value.trim()));
   const syncEvery = () => { title.disabled = every.checked; };
   every.addEventListener("change", syncEvery);
@@ -545,8 +611,9 @@ function renameForm(song, start, onSaved) {
   const form = el("div", { class: "form" },
     el("label", {}, "New artist", artist),
     el("label", {}, "New title", title),
-    el("label", { class: "check wide" }, every, "Rename the artist for every song (rename-artist)"));
-  return { form, save, status };
+    el("label", { class: "check wide" }, every, "Rename the artist for every song (rename-artist)"),
+    hints);
+  return { form, save, status, lookup, runLookup };
 }
 
 // ---- 1. suspicious songs ----
@@ -568,7 +635,7 @@ async function loadSuspicious() {
 
 function suspiciousCard(s) {
   const card = el("div", { class: "card song" });
-  const { form, save, status } = renameForm(s, s.suggestion, () => {
+  const { form, save, status, lookup, runLookup } = renameForm(s, s.suggestion, () => {
     card.classList.add("saved");
     skip.disabled = true;
     setTimeout(() => card.remove(), 2500);
@@ -592,11 +659,25 @@ function suspiciousCard(s) {
       el("div", { class: "reasons" }, s.reasons.map((r) => el("span", { class: "reason" }, r))),
       s.sent.length ? el("div", { class: "sent" }, "Sent as: ", s.sent.map(([a, t], i) => [i ? " · " : "", a + " – " + t])) : null),
     form,
-    el("div", { class: "actions" }, save, skip),
+    el("div", { class: "actions" }, save, lookup, skip),
     status);
+  card.runLookup = runLookup;
   return card;
 }
 
+// One song after the other: the server asks VocaDB / MusicBrainz at most about once a second anyway.
+$("lookup-all").addEventListener("click", async () => {
+  const button = $("lookup-all");
+  const cards = [...$("suspicious-list").children].filter((c) => c.runLookup);
+  button.disabled = true;
+  for (const [i, card] of cards.entries()) {
+    if (!card.isConnected) continue;
+    button.textContent = "Looking up " + (i + 1) + "/" + cards.length + "…";
+    await card.runLookup();
+  }
+  button.textContent = "Look up all";
+  button.disabled = false;
+});
 $("reload-suspicious").addEventListener("click", loadSuspicious);
 $("show-all").addEventListener("change", loadSuspicious);
 $("unhide").addEventListener("click", async () => {
@@ -624,7 +705,7 @@ $("search-form").addEventListener("submit", async (e) => {
 
 function searchCard(s) {
   const card = el("div", { class: "card song" });
-  const { form, save, status } = renameForm(s, { artist: s.artist, title: s.track }, () => card.classList.add("saved"));
+  const { form, save, status, lookup } = renameForm(s, { artist: s.artist, title: s.track }, () => card.classList.add("saved"));
   const rows = s.listens.map((l) => {
     const del = el("button", { class: "danger" }, "Delete");
     const row = el("div", { class: "listen" },
@@ -652,7 +733,7 @@ function searchCard(s) {
       songName(s.artist, s.track),
       el("div", { class: "meta" }, el("b", {}, s.count + "×"), s.listens.length ? " · last " + when(s.listens[0].played) : "")),
     form,
-    el("div", { class: "actions" }, save),
+    el("div", { class: "actions" }, save, lookup),
     status,
     el("details", { class: "listens wide", style: "grid-column: 1 / -1" },
       el("summary", {}, plural(s.count, "listen") + (s.more ? " (latest 100 shown)" : "") + " – delete single ones"),

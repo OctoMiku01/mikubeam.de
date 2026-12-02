@@ -18,7 +18,7 @@ Jedes Skript nimmt `--url <Server>`, um statt mikubeam.de einen anderen Server z
 | `node scripts/fix-ui.mjs --port 5200` | Startet die Seite auf einem anderen Port |
 | `node scripts/fix-ui.mjs --no-open` | Startet sie, ohne den Browser zu öffnen |
 
-Beenden mit `Strg+C` im Terminal.
+Auf der Seite holt „Look up“ (pro Song) bzw. „Look up all“ Vorschläge aus VocaDB und MusicBrainz; „Use“ füllt die Felder, gespeichert wird erst mit „Save“. Beenden mit `Strg+C` im Terminal.
 
 ### Im Terminal (`scripts/listens.mjs`)
 
@@ -26,6 +26,8 @@ Beenden mit `Strg+C` im Terminal.
 |---|---|
 | `node scripts/listens.mjs suspicious` | Zeigt Songs, die beim Zerlegen eines Videotitels wohl falsch aufgeteilt wurden (höchstens 40, die meistgehörten zuerst), jeweils mit fertigem Korrekturbefehl |
 | `node scripts/listens.mjs suspicious --all` | Dasselbe für alle Songs |
+| `node scripts/listens.mjs suspicious --lookup` | Dazu Vorschläge aus VocaDB und MusicBrainz, jeweils mit fertigem Befehl (auch mit `--all` kombinierbar) |
+| `node scripts/listens.mjs lookup "<Künstler>" "<Titel>"` | Schlägt einen einzelnen Song in VocaDB und MusicBrainz nach |
 | `node scripts/listens.mjs find <Text>` | Sucht Plays, deren Künstler oder Titel `<Text>` enthält, mit ID |
 | `node scripts/listens.mjs rename-song "<Künstler>" "<Titel>" "<neuer Titel>"` | Benennt einen Song um, auch für künftige Scrobbles |
 | `node scripts/listens.mjs rename-song "<Künstler>" "<Titel>" "<neuer Titel>" --artist "<neuer Künstler>"` | Ändert Titel und Künstler zugleich |
