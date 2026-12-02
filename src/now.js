@@ -3,7 +3,7 @@
 // briefly in the Cloudflare cache; a source without credentials is simply skipped.
 
 import { getGames, getTopGames as topGamesFromDb } from "./presence.js";
-import { getMusic, getMusicStats, getRecentListens, getTopListens, RANGES, videoId } from "./music.js";
+import { getMusic, getMusicStats, getRecentListens, getTopListens, getYearReview, RANGES, videoId } from "./music.js";
 import { blockYoutube, songKey, storedCover, storedCovers, storeCover, youtubeBlocked } from "./covers.js";
 
 const CACHE = "https://cache.mikubeam.internal/now/";
@@ -243,6 +243,25 @@ const STATS_TTL_S = { week: 300, month: 600, year: 1800, all: 3600 };
 const MAX_SEARCHES_PER_VIEW = 6;
 const RECENT_COUNT = 30;
 
+// Covers for the songs of a page: all stored ones in one query; missing ones are searched only
+// where asked (search = true), and at most MAX_SEARCHES_PER_VIEW per view.
+// cover(song, search) → path or null; withCover(list, search, pick) adds .cover to each item.
+async function pageCovers(env, ctx, songs) {
+  const stored = await storedCovers(env, songs.map((s) => songKey(s.artist, s.name))).catch(() => new Map());
+  let searches = 0;
+  const cover = async (song, search) => {
+    const known = stored.get(songKey(song.artist, song.name));
+    const video = videoId(song.url);
+    if (known?.url) return coverPath(known.url);
+    const thumbnail = video ? `https://i.ytimg.com/vi/${video}/mqdefault.jpg` : null;
+    if (known || !search || searches >= MAX_SEARCHES_PER_VIEW) return coverPath(thumbnail);
+    searches++;
+    return coverPath(await coverFor(song.artist, song.name, song.url, env, ctx));
+  };
+  const withCover = (list, search, pick = (x) => x) => Promise.all(list.map(async (x) => ({ ...x, cover: await cover(pick(x), search) })));
+  return { cover, withCover };
+}
+
 // { range, stats, recent, nowPlaying } for the /music page, with covers; null if not set up.
 export async function getMusicPage(config, env, ctx, rangeName) {
   if (!config.now?.music || !env.DB) return null;
@@ -255,23 +274,10 @@ export async function getMusicPage(config, env, ctx, rangeName) {
     ]);
     if (!stats) return null;
     const nowPlaying = current?.playing ? current : null;
-    const songs = [
+    const { cover, withCover } = await pageCovers(env, ctx, [
       ...stats.topSongs, ...stats.topArtists.map((a) => a.coverSong), ...recent,
       ...(nowPlaying ? [{ artist: nowPlaying.artist, name: nowPlaying.name, url: nowPlaying.url }] : []),
-    ];
-    // All stored covers in one query; only the missing ones of the top lists are searched.
-    const stored = await storedCovers(env, songs.map((s) => songKey(s.artist, s.name))).catch(() => new Map());
-    let searches = 0;
-    const cover = async (song, search) => {
-      const known = stored.get(songKey(song.artist, song.name));
-      const video = videoId(song.url);
-      if (known?.url) return coverPath(known.url);
-      const thumbnail = video ? `https://i.ytimg.com/vi/${video}/mqdefault.jpg` : null;
-      if (known || !search || searches >= MAX_SEARCHES_PER_VIEW) return coverPath(thumbnail);
-      searches++;
-      return coverPath(await coverFor(song.artist, song.name, song.url, env, ctx));
-    };
-    const withCover = (list, search, pick = (x) => x) => Promise.all(list.map(async (x) => ({ ...x, cover: await cover(pick(x), search) })));
+    ]);
     const [topSongs, topArtists, recentList, nowCover] = await Promise.all([
       withCover(stats.topSongs, true),
       withCover(stats.topArtists, true, (a) => a.coverSong),
@@ -286,6 +292,33 @@ export async function getMusicPage(config, env, ctx, rangeName) {
     };
   } catch (err) {
     console.warn(`Music page: ${err.message}`);
+    return null;
+  }
+}
+
+// /music/<year>: the year in review with covers (see getYearReview); null if not set up.
+// A past year no longer changes much, so it is kept a day; the current year an hour.
+export async function getYearPage(config, env, ctx, year) {
+  if (!config.now?.music || !env.DB) return null;
+  try {
+    const current = year === new Date(Date.now() + 3_600_000).getUTCFullYear();
+    const review = await cached(`music-year-${year}`, current ? 3600 : 86_400, () => getYearReview(env, year));
+    if (!review) return null;
+    const single = (x) => (x ? [x] : []);
+    const { withCover } = await pageCovers(env, ctx, [
+      ...review.topSongs, ...review.topArtists.map((a) => a.coverSong), ...review.monthSongs,
+      ...single(review.onRepeat), ...single(review.first),
+    ]);
+    const [topSongs, topArtists, monthSongs, onRepeat, first] = await Promise.all([
+      withCover(review.topSongs, true),
+      withCover(review.topArtists, true, (a) => a.coverSong),
+      withCover(review.monthSongs, true),
+      withCover(single(review.onRepeat), true),
+      withCover(single(review.first), false),
+    ]);
+    return { ...review, current, topSongs, topArtists, monthSongs, onRepeat: onRepeat[0] ?? null, first: first[0] ?? null };
+  } catch (err) {
+    console.warn(`Year in review: ${err.message}`);
     return null;
   }
 }

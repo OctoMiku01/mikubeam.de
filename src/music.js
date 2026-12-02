@@ -280,18 +280,19 @@ const STATS_HOURS = `SELECT CAST((${LOCAL} % 86400000) / 3600000 AS INTEGER) AS 
 const RECENT = "SELECT artist, track, url, played FROM listens ORDER BY played DESC LIMIT ?1";
 
 // Everything /music shows for a range, in one round trip to D1 (no covers yet, see now.js):
-// { totals, topSongs, topArtists, chart: { unit, buckets: [{ key, plays }] }, hours: [24 numbers] }
+// { totals, topSongs, topArtists, chart: { unit, buckets: [{ key, plays }] }, hours: [24 numbers], firstEver }
 export async function getMusicStats(env, rangeName, limit = 10) {
   if (!env.DB) return null;
   const range = RANGES[rangeName] ?? RANGES.week;
   const since = range.ms ? Date.now() - range.ms : 0;
   const db = env.DB;
-  const [totals, songs, artists, chart, hours] = await withTables(db, () => db.batch([
+  const [totals, songs, artists, chart, hours, ever] = await withTables(db, () => db.batch([
     db.prepare(STATS_TOTALS).bind(since),
     db.prepare(TOP).bind(since, limit),
     db.prepare(STATS_ARTISTS).bind(since, limit),
     db.prepare(range.chart === "day" ? STATS_DAYS : STATS_MONTHS).bind(since),
     db.prepare(STATS_HOURS).bind(since),
+    db.prepare(FIRST_EVER),
   ]));
   const t = totals.results[0] ?? {};
   const untimed = (t.plays ?? 0) - (t.timed ?? 0);
@@ -316,6 +317,8 @@ export async function getMusicStats(env, rangeName, limit = 10) {
     })),
     chart: { unit: range.chart, buckets: chart.results.map((r) => ({ key: r.bucket, plays: r.plays })) },
     hours: byHour,
+    // The very first scrobble, for the links to each year in review.
+    firstEver: ever.results[0]?.first ?? null,
   };
 }
 
@@ -324,4 +327,103 @@ export async function getRecentListens(env, limit = 50) {
   if (!env.DB) return [];
   const { results } = await withTables(env.DB, () => env.DB.prepare(RECENT).bind(limit).all());
   return results.map((r) => ({ name: r.track, artist: r.artist, url: songUrl(r.artist, r.track, r.url), played: r.played }));
+}
+
+// ---------- Year in review for /music/<year> ----------
+
+// Local (Berlin) midnight on 1 January as UTC milliseconds: winter time, UTC+1.
+export const yearStart = (year) => Date.UTC(year, 0, 1) - 3_600_000;
+const IN_YEAR = "played >= ?1 AND played < ?2";
+const DAY = `CAST(${LOCAL} / 86400000 AS INTEGER)`;
+const YEAR_TOTALS = `SELECT COUNT(*) AS plays, COALESCE(SUM(duration), 0) AS ms, COUNT(duration) AS timed, COUNT(DISTINCT lower(artist) || char(31) || lower(track)) AS songs, COUNT(DISTINCT lower(artist)) AS artists FROM listens WHERE ${IN_YEAR}`;
+const YEAR_TOP = `SELECT artist, track, url, COUNT(*) AS plays, MAX(played) AS last FROM listens WHERE ${IN_YEAR} GROUP BY lower(artist), lower(track) ORDER BY plays DESC, last DESC LIMIT ?3`;
+const YEAR_ARTISTS = STATS_ARTISTS.replace("WHERE played >= ?1", `WHERE ${IN_YEAR}`).replace("LIMIT ?2", "LIMIT ?3");
+const YEAR_DAYS = `SELECT ${DAY} AS day, COUNT(*) AS plays FROM listens WHERE ${IN_YEAR} GROUP BY day ORDER BY day`;
+const YEAR_HOURS = `SELECT CAST((${LOCAL} % 86400000) / 3600000 AS INTEGER) AS hour, COUNT(*) AS plays FROM listens WHERE ${IN_YEAR} GROUP BY hour`;
+// The song played most often on a single day.
+const YEAR_REPEAT = `SELECT artist, track, url, ${DAY} AS day, COUNT(*) AS plays, MAX(played) AS last FROM listens WHERE ${IN_YEAR} GROUP BY day, lower(artist), lower(track) ORDER BY plays DESC, last DESC LIMIT 1`;
+// Each month's most played song.
+const YEAR_MONTH_SONGS = `WITH songs AS (
+    SELECT CAST(strftime('%m', ${LOCAL} / 1000, 'unixepoch') AS INTEGER) AS month, artist, track, url, COUNT(*) AS plays, MAX(played) AS last
+    FROM listens WHERE ${IN_YEAR} GROUP BY month, lower(artist), lower(track)
+  ), ranked AS (
+    SELECT month, artist, track, url, plays, ROW_NUMBER() OVER (PARTITION BY month ORDER BY plays DESC, last DESC) AS rn FROM songs
+  )
+  SELECT month, artist, track, url, plays FROM ranked WHERE rn = 1 ORDER BY month`;
+const YEAR_FIRST = `SELECT artist, track, url, played FROM listens WHERE ${IN_YEAR} ORDER BY played LIMIT 1`;
+const FIRST_EVER = "SELECT MIN(played) AS first FROM listens";
+
+// Everything /music/<year> shows, in one round trip to D1 (covers are added in now.js):
+// { year, since, totals, topSongs, topArtists, months: [12], weekdays: [7, Mon first], hours: [24],
+//   days: { active, span, streak: { length, from, to }, busiest: { day, plays } | null },
+//   onRepeat, first, monthSongs: [{ month (1–12), name, artist, url, plays }] }
+// "since" is the very first scrobble; days are counted from local midnight (day number since 1970).
+export async function getYearReview(env, year, limit = 10) {
+  if (!env.DB) return null;
+  const from = yearStart(year);
+  const to = yearStart(year + 1);
+  const db = env.DB;
+  const [totals, songs, artists, days, hours, repeat, monthSongs, first, ever] = await withTables(db, () => db.batch([
+    db.prepare(YEAR_TOTALS).bind(from, to),
+    db.prepare(YEAR_TOP).bind(from, to, limit),
+    db.prepare(YEAR_ARTISTS).bind(from, to, limit),
+    db.prepare(YEAR_DAYS).bind(from, to),
+    db.prepare(YEAR_HOURS).bind(from, to),
+    db.prepare(YEAR_REPEAT).bind(from, to),
+    db.prepare(YEAR_MONTH_SONGS).bind(from, to),
+    db.prepare(YEAR_FIRST).bind(from, to),
+    db.prepare(FIRST_EVER),
+  ]));
+  const t = totals.results[0] ?? {};
+  const untimed = (t.plays ?? 0) - (t.timed ?? 0);
+  const average = t.timed ? t.ms / t.timed : DEFAULT_LENGTH_MS;
+  const since = ever.results[0]?.first ?? null;
+
+  const months = new Array(12).fill(0);
+  const weekdays = new Array(7).fill(0);
+  let busiest = null;
+  let streak = { length: 0, from: null, to: null };
+  let run = 0;
+  let prev = null;
+  for (const { day, plays } of days.results) {
+    const d = new Date(day * 86_400_000);
+    months[d.getUTCMonth()] += plays;
+    weekdays[(d.getUTCDay() + 6) % 7] += plays;
+    if (!busiest || plays > busiest.plays) busiest = { day, plays };
+    run = prev !== null && day === prev + 1 ? run + 1 : 1;
+    if (run > streak.length) streak = { length: run, from: day - run + 1, to: day };
+    prev = day;
+  }
+  const byHour = new Array(24).fill(0);
+  for (const r of hours.results) if (r.hour >= 0 && r.hour < 24) byHour[r.hour] = r.plays;
+  // Days the year has had so far, counted from the first scrobble if that came later.
+  const localDay = (ms) => Math.floor((ms + localOffset(ms)) / 86_400_000);
+  const startDay = localDay(Math.max(from, since ?? from));
+  const endDay = localDay(Math.min(to - 1, Date.now()));
+  const song = (r) => r && { name: r.track, artist: r.artist, url: songUrl(r.artist, r.track, r.url) };
+
+  return {
+    year,
+    since,
+    totals: {
+      plays: t.plays ?? 0,
+      ms: Math.round((t.ms ?? 0) + untimed * average),
+      estimated: untimed > 0,
+      songs: t.songs ?? 0,
+      artists: t.artists ?? 0,
+    },
+    topSongs: songs.results.map((r) => ({ ...song(r), plays: r.plays })),
+    topArtists: artists.results.map((r) => ({
+      name: r.artist, plays: r.total, songs: r.songs,
+      url: `https://www.youtube.com/results?search_query=${encodeURIComponent(r.artist)}`,
+      coverSong: song(r),
+    })),
+    months,
+    weekdays,
+    hours: byHour,
+    days: { active: days.results.length, span: Math.max(0, endDay - startDay + 1), streak, busiest },
+    onRepeat: repeat.results[0] ? { ...song(repeat.results[0]), day: repeat.results[0].day, plays: repeat.results[0].plays } : null,
+    first: first.results[0] ? { ...song(first.results[0]), played: first.results[0].played } : null,
+    monthSongs: monthSongs.results.map((r) => ({ month: r.month, ...song(r), plays: r.plays })),
+  };
 }

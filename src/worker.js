@@ -6,11 +6,11 @@ import assets from "./generated/assets.json";
 const AVATAR = assets.avatar || config.avatar;
 import { getAllStats, linkRepo } from "./github.js";
 import { countVisit } from "./counter.js";
-import { getMusicPage, getNow, getTopGames, getTopSongs, lookupCover, serveCover } from "./now.js";
+import { getMusicPage, getNow, getTopGames, getTopSongs, getYearPage, lookupCover, serveCover } from "./now.js";
 import { renderMarkdown } from "./markdown.js";
 import { privacyContent } from "./privacy.js";
 import { fromDesktopProgram, savePresence } from "./presence.js";
-import { getMusic, listenBrainz, localOffset, RANGES, videoId } from "./music.js";
+import { getMusic, listenBrainz, localOffset, RANGES, videoId, yearStart } from "./music.js";
 
 // Date shown under the privacy policy; update it whenever src/privacy.js changes.
 const PRIVACY_UPDATED = "1. Dezember 2026";
@@ -32,6 +32,9 @@ export default {
     if (request.method !== "GET" && request.method !== "HEAD") {
       return new Response("Method Not Allowed", { status: 405 });
     }
+    // /music/2026: the year in review, for any year from 2002 (Last.fm's start) up to now.
+    const reviewYear = Number(/^\/music\/(\d{4})\/?$/.exec(pathname)?.[1]);
+    const isReviewYear = reviewYear >= 2002 && reviewYear <= new Date(Date.now() + 3_600_000).getUTCFullYear();
     const page = pathname === "/" || pathname === "/index.html"
       ? homePage
       : pathname === "/mods" || pathname === "/mods/"
@@ -40,21 +43,25 @@ export default {
           ? privacyPage
           : pathname === "/music" || pathname === "/music/"
             ? musicPage
-            : null;
+            : isReviewYear
+              ? yearPage
+              : null;
     if (page) {
       // Only the start page counts visitors and shows the "right now" box; all lookups run at once.
       const isHome = page === homePage;
+      const isMusic = page === musicPage || page === yearPage;
       const [stats, visitors, now, topSongs, topGames, music] = await Promise.all([
         // Only /mods needs the release notes; leaving them out keeps the other pages light.
         // /music shows no links, so it needs no GitHub data at all.
-        page === musicPage ? {} : getAllStats(config.links ?? [], env, ctx, { notes: page === modsPage }),
+        isMusic ? {} : getAllStats(config.links ?? [], env, ctx, { notes: page === modsPage }),
         isHome && config.counter ? countVisit(request, env, ctx) : null,
         isHome && config.now ? getNow(config, env, ctx) : null,
         isHome && config.now ? getTopSongs(config, env, ctx) : null,
         isHome && config.now ? getTopGames(config, env) : null,
-        page === musicPage ? getMusicPage(config, env, ctx, searchParams.get("range")) : null,
+        page === musicPage ? getMusicPage(config, env, ctx, searchParams.get("range"))
+          : page === yearPage ? getYearPage(config, env, ctx, reviewYear) : null,
       ]);
-      return new Response(renderPage(config, origin, page(config, stats, { visitors, now, topSongs, topGames, music })), {
+      return new Response(renderPage(config, origin, page(config, stats, { visitors, now, topSongs, topGames, music, year: reviewYear })), {
         headers: {
           "content-type": "text/html; charset=utf-8",
           "cache-control": "public, max-age=300",
@@ -748,7 +755,123 @@ function musicPage(c, _stats, { music } = {}) {
     <a class="back" href="/"${anim()}>${renderIcon("arrow-left")}${esc(name)}</a>
     <h1${anim()}>Music</h1>
     <p class="bio"${anim()}>What I've been listening to, counted from my own scrobbles.</p>
-    ${music ? renderMusic(music, anim) : `<p class="empty-note"${anim()}>The music statistics aren't available right now.</p>`}
+    ${music ? `${renderYearLinks(music.stats.firstEver, anim)}
+    ${renderMusic(music, anim)}` : `<p class="empty-note"${anim()}>The music statistics aren't available right now.</p>`}
+    ${renderFooter(c, anim)}`,
+  };
+}
+
+// ---------- /music/<year>: the year in review ----------
+
+const WEEKDAYS_MON_FIRST = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const LONG_WEEKDAYS_MON_FIRST = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const LONG_MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+// A local day number (days since 1970, Berlin time) as "23 Nov".
+function dayLabel(day) {
+  const d = new Date(day * 86_400_000);
+  return `${d.getUTCDate()} ${MONTH_NAMES[d.getUTCMonth()]}`;
+}
+
+// A moment as a local date, "5 Nov 2026".
+function dateLabel(ms) {
+  const d = new Date(ms + localOffset(ms));
+  return `${d.getUTCDate()} ${MONTH_NAMES[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+}
+
+const localYear = (ms) => new Date(ms + localOffset(ms)).getUTCFullYear();
+
+function musicTile(value, label, title = "") {
+  return `<div class="tile"${title ? ` title="${esc(title)}"` : ""}><strong>${esc(value)}</strong><span>${esc(label)}</span></div>`;
+}
+
+// Links to the year in review, one per year since the first scrobble, newest first.
+// On /music they read "2026 in review"; on a year page they switch between the years.
+function renderYearLinks(firstEver, anim, active = null) {
+  const now = Date.now();
+  const last = localYear(now);
+  const first = firstEver ? Math.min(last, localYear(firstEver)) : last;
+  const years = [];
+  for (let y = last; y >= first; y--) years.push(y);
+  if (active && years.length < 2) return "";
+  return `<nav class="tabs${active ? "" : " review-links"}" aria-label="Year in review"${anim()}>
+      ${years.map((y) => `<a href="/music/${y}"${y === active ? ' aria-current="page"' : ""}>${active ? y : `✦ ${y} in review`}</a>`).join("")}
+    </nav>`;
+}
+
+function renderYear(r, anim) {
+  const { year, totals: t } = r;
+  if (!t.plays) {
+    return `<p class="empty-note"${anim()}>No scrobbles in ${year}${r.current ? " yet" : ""}.</p>`;
+  }
+  // The history starts during this year (e.g. the Last.fm import from November 2026).
+  const lateStart = r.since && r.since > yearStart(year) && localYear(r.since) === year;
+  const note = lateStart
+    ? `<p class="empty-note"${anim()}>My scrobbles here start on ${esc(dateLabel(r.since))}, so ${year} only counts from then.</p>`
+    : "";
+  const peak = (list) => list.reduce((best, v, i) => (v > list[best] ? i : best), 0);
+  const month = peak(r.months);
+  const hour = peak(r.hours);
+  const weekday = peak(r.weekdays);
+  const { streak, busiest, active, span } = r.days;
+  const plays = (n) => `${compactNumber(n)} ${n === 1 ? "play" : "plays"}`;
+  const highlights = [
+    musicTile(MONTH_NAMES[month], `Busiest month · ${plays(r.months[month])}`, `${LONG_MONTH_NAMES[month]} ${year}`),
+    busiest ? musicTile(dayLabel(busiest.day), `Busiest day · ${plays(busiest.plays)}`) : "",
+    musicTile(`${streak.length} ${streak.length === 1 ? "day" : "days"}`, "Longest streak",
+      streak.length ? `Music every day from ${dayLabel(streak.from)} to ${dayLabel(streak.to)}` : ""),
+    musicTile(`${active} / ${span}`, "Days with music", lateStart ? `Days since ${dateLabel(r.since)}` : `Days of ${year}${r.current ? " so far" : ""}`),
+    musicTile(`${String(hour).padStart(2, "0")}:00`, "Favourite hour", `Most plays between ${hour}:00 and ${hour + 1}:00`),
+    musicTile(LONG_WEEKDAYS_MON_FIRST[weekday], "Favourite day"),
+  ].join("");
+  const single = (song, meta, metaTitle) => song
+    ? renderRankList([{ url: song.url, cover: song.cover, title: song.name, sub: song.artist, meta, metaTitle }], anim, { ranked: false })
+    : "";
+  const playsWord = (n) => `${n}×`;
+  return `${note}
+    <div class="tiles"${anim()}>
+      ${musicTile(compactNumber(t.plays), "Plays")}
+      ${musicTile(`${t.estimated ? "≈ " : ""}${listenTime(t.ms)}`, "Listening time", t.estimated ? "Estimated for songs without a known length" : "")}
+      ${musicTile(compactNumber(t.songs), "Songs")}
+      ${musicTile(compactNumber(t.artists), "Artists")}
+    </div>
+    <h2 class="section"${anim()}>Highlights</h2>
+    <div class="tiles highlights"${anim()}>${highlights}</div>
+    <div class="top-grid">
+      <section><h2 class="section"${anim()}>On repeat</h2>
+      ${single(r.onRepeat, r.onRepeat && `${playsWord(r.onRepeat.plays)} · ${dayLabel(r.onRepeat.day)}`, "Most plays of one song on a single day")}</section>
+      <section><h2 class="section"${anim()}>${lateStart ? "First scrobble" : `First song of ${year}`}</h2>
+      ${single(r.first, r.first && dateLabel(r.first.played), r.first && localDateTime(r.first.played))}</section>
+    </div>
+    <h2 class="section"${anim()}>Plays per month</h2>
+    ${renderBars(r.months.map((n, i) => ({ plays: n, label: MONTH_NAMES[i], title: `${MONTH_NAMES[i]} ${year}` })), "Plays per month", anim)}
+    <h2 class="section"${anim()}>Day of the week</h2>
+    ${renderBars(r.weekdays.map((n, i) => ({ plays: n, label: WEEKDAYS_MON_FIRST[i], title: LONG_WEEKDAYS_MON_FIRST[i] })), "Plays by day of the week", anim)}
+    <div class="top-grid">
+      <section><h2 class="section"${anim()}>Top songs</h2>
+      ${renderRankList(r.topSongs.map((s) => ({ url: s.url, cover: s.cover, title: s.name, sub: s.artist, meta: playsWord(s.plays), metaTitle: `Plays in ${year}` })), anim)}</section>
+      <section><h2 class="section"${anim()}>Top artists</h2>
+      ${renderRankList(r.topArtists.map((a) => ({ url: a.url, cover: a.cover, title: a.name, sub: `${a.songs} ${a.songs === 1 ? "song" : "songs"}`, meta: playsWord(a.plays), metaTitle: `Plays in ${year}` })), anim)}</section>
+    </div>
+    <h2 class="section"${anim()}>Song of the month</h2>
+    ${renderRankList(r.monthSongs.map((s) => ({ url: s.url, cover: s.cover, title: s.name, sub: s.artist, meta: `${MONTH_NAMES[s.month - 1]} · ${playsWord(s.plays)}`, metaTitle: `Most played in ${LONG_MONTH_NAMES[s.month - 1]} (${plays(s.plays)})` })), anim, { ranked: false, className: "recent" })}`;
+}
+
+// /music/<year>: the year in music – totals, highlights, charts and the top songs and artists.
+function yearPage(c, _stats, { music, year } = {}) {
+  const name = c.meta?.title || c.name;
+  const current = year === localYear(Date.now());
+  return {
+    path: `/music/${year}`,
+    title: `${year} in music · ${name}`,
+    description: `${name}'s year in music ${year}: top songs, top artists and highlights.`,
+    wide: true,
+    content: (anim) => `
+    <a class="back" href="/music"${anim()}>${renderIcon("arrow-left")}Music</a>
+    <h1${anim()}>${year} in music</h1>
+    <p class="bio"${anim()}>${current ? "My year in music so far" : "My year in music"}, counted from my own scrobbles.</p>
+    ${music ? `${renderYearLinks(music.since, anim, year)}
+    ${renderYear(music, anim)}` : `<p class="empty-note"${anim()}>The year in review isn't available right now.</p>`}
     ${renderFooter(c, anim)}`,
   };
 }
@@ -1340,6 +1463,14 @@ function renderPage(c, origin, page) {
     @media (min-width: 640px) { .top-grid { grid-template-columns: 1fr 1fr; } }
     .top-grid .top-songs, .recent { width: 100%; }
     .empty-note { margin-top: 20px; opacity: .75; }
+    /* /music: links to the year in review, outlined in the accent colour */
+    .review-links a { border-color: var(--accent); font-weight: 600; }
+    .review-links a:hover, .review-links a:focus-visible { background: var(--accent); color: var(--accent-ink); }
+    .review-links + .tabs { margin-top: 10px; }
+    /* /music/<year>: highlight tiles carry words ("Nov", "Sunday") rather than big numbers */
+    .highlights strong { font-size: 1.25rem; }
+    /* six of them: 3 × 2 on wide screens (instead of 5 + 1), 2 × 3 on phones */
+    @media (min-width: 640px) { .highlights { grid-template-columns: repeat(3, 1fr); } }
     /* "All music stats" as the last row of the top songs box, set off by a line */
     .top-songs li.more { margin-top: 4px; padding-top: 4px; border-top: 1px solid rgba(255, 255, 255, .14); }
     .top-songs li.more a { justify-content: center; padding: 8px 10px; font-size: .85rem; font-weight: 600; opacity: .85; }
