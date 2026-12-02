@@ -4,6 +4,7 @@
 
 import { getGames, getTopGames as topGamesFromDb } from "./presence.js";
 import { getListeningStreak, getMusic, getMusicStats, getRecentListens, getRecentSongs, getTopListens, getYearReview, RANGES, videoId } from "./music.js";
+import { getArtist } from "./music.js";
 import { blockYoutube, songKey, storedCover, storedCovers, storeCover, youtubeBlocked } from "./covers.js";
 
 const CACHE = "https://cache.mikubeam.internal/now/";
@@ -396,6 +397,26 @@ export async function getYearPage(config, env, ctx, year) {
     return { ...review, current, topSongs, topArtists, monthSongs, onRepeat: onRepeat[0] ?? null, first: first[0] ?? null };
   } catch (err) {
     console.warn(`Year in review: ${err.message}`);
+    return null;
+  }
+}
+
+// /music/artist/<name>: one artist's numbers with covers (see getArtist), kept an hour.
+// { found: false } if the artist was never scrobbled (cached too, so probing random names doesn't
+// hit D1 every time); null if music isn't set up or the lookup failed.
+// The cache key uses the name lower-cased like SQLite's lower() (ASCII only), so every spelling
+// that finds the same listens shares one entry.
+export async function getArtistPage(config, env, ctx, name) {
+  if (!config.now?.music || !env.DB) return null;
+  try {
+    const key = name.replace(/[A-Z]+/g, (s) => s.toLowerCase());
+    const artist = await cached(`music-artist1-${encodeURIComponent(key).slice(0, 400)}`, 3600, async () => (await getArtist(env, name)) ?? { found: false });
+    if (artist.found === false) return artist;
+    const { withCover } = await pageCovers(env, ctx, [...artist.songs, ...artist.recent]);
+    const [songs, recent] = await Promise.all([withCover(artist.songs, true), withCover(artist.recent, false)]);
+    return { ...artist, songs, recent };
+  } catch (err) {
+    console.warn(`Artist page: ${err.message}`);
     return null;
   }
 }
