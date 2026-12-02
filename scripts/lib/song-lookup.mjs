@@ -260,16 +260,22 @@ export async function lookupSong({ titles = [], artist = null, videos = [] }) {
 // Voice synthesizers, by VocaDB's artist types; human singers (Utaite, OtherVocalist …) don't count
 // as a "voice" here, nor do chorus parts (isSupport).
 const SYNTH_TYPE = /^(?:Vocaloid|UTAU|CeVIO|SynthesizerV|NewType|VoiSona|Voiceroid|VOICEVOX|ACEVirtualSinger|AIVOICE|NEUTRINO|OtherVoiceSynthesizer)$/i;
-// Voicebank editions count as one voice: "Kasane Teto SV", "Adachi Rei AI", "Hatsune Miku V4X",
-// "Hatsune Miku Append (Dark)", "Hatsune Miku NT (Unknown)" → the plain name.
-const EDITION = /\s+(?:V\d\w*|SV|AI|NT|NEO|X|Append|English|EN|Original|Soft|Sweet|Dark|Light|Solid|Vivid|Whisper|Power|Natural|Cute|Lovely|Calm|Unknown)\b.*$|\s*[(（][^)）]*[)）]\s*$/i;
+// Voicebank editions count as one voice: "Kasane Teto SV2", "Adachi Rei AI", "Hatsune Miku V4X",
+// "Hatsune Miku Append (Dark)", "Hatsune Miku NT (Unknown)" → the plain name. The edition can also
+// come first: "Synthesizer V 2 AI Otomachi Una", "V3 GUMI (English)", "v4 flower".
+const EDITION = /\s+(?:V\d\w*|SV\d*|AI\d*|NT\d*|NEO|X|Append|English|EN|Original|Soft|Sweet|Dark|Light|Solid|Vivid|Whisper|Power|Natural|Cute|Lovely|Calm|Unknown)\b.*$|\s*[(（][^)）]*[)）]\s*$/i;
+const EDITION_FIRST = /^(?:Synthesizer\s+V(?:\s+\d+)?(?:\s+(?:AI|Studio))?|AI|v\d*x?)\s+/i;
+// The same voice under another name.
+const SAME_VOICE = new Map([["megpoid", "GUMI"], ["初音ミク", "Hatsune Miku"], ["重音テト", "Kasane Teto"], ["鏡音リン", "Kagamine Rin"], ["鏡音レン", "Kagamine Len"], ["巡音ルカ", "Megurine Luka"]]);
 export const voiceName = (name) => {
-  let plain = String(name ?? "").trim();
+  const original = String(name ?? "").trim();
+  let plain = original;
   for (let previous; previous !== plain; ) {
     previous = plain;
-    plain = plain.replace(EDITION, "").trim();
+    plain = plain.replace(EDITION_FIRST, "").replace(EDITION, "").trim();
   }
-  return plain || String(name ?? "").trim();
+  plain ||= original;
+  return SAME_VOICE.get(plain.toLowerCase()) ?? plain;
 };
 const voicesOf = (song) => [...new Set((song?.artists ?? [])
   .filter((a) => /\bVocalist\b/.test(a.categories ?? "") && !a.isSupport && SYNTH_TYPE.test(a.artist?.artistType ?? ""))
