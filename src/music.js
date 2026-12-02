@@ -610,3 +610,25 @@ export async function getRecentSongs(env, since, limit) {
   const { results } = await withTables(env.DB, () => env.DB.prepare(RECENT_SONGS).bind(since, limit).all());
   return results.map((r) => ({ artist: r.artist, name: r.track, url: r.url }));
 }
+
+// ---------- Listening streak for the start page ----------
+
+const STREAK_DAYS = `SELECT DISTINCT CAST(${LOCAL} / 86400000 AS INTEGER) AS day FROM listens WHERE played >= ?1 ORDER BY day DESC`;
+
+// Days in a row with music, counted back from today – or from yesterday while nothing was played
+// today yet, so the streak doesn't drop to 0 every morning: { days, since } (since = local day
+// number of its first day), or { days: 0 }. Looks back at most a year.
+export async function getListeningStreak(env) {
+  if (!env.DB) return { days: 0 };
+  const now = Date.now();
+  const { results } = await withTables(env.DB, () => env.DB.prepare(STREAK_DAYS).bind(now - 366 * 86_400_000).all());
+  const today = Math.floor((now + localOffset(now)) / 86_400_000);
+  let expected = results[0]?.day === today ? today : today - 1;
+  let days = 0;
+  for (const { day } of results) {
+    if (day !== expected) break;
+    days++;
+    expected--;
+  }
+  return days ? { days, since: expected + 1 } : { days: 0 };
+}

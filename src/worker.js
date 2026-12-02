@@ -6,19 +6,22 @@ import assets from "./generated/assets.json";
 const AVATAR = assets.avatar || config.avatar;
 import { getAllStats, linkRepo } from "./github.js";
 import { countVisit } from "./counter.js";
-import { catchUpCovers, getMusicPage, getNow, getTopGames, getTopSongs, getYearPage, lookupCover, rememberCover, serveCover } from "./now.js";
+import { catchUpCovers, getMusicPage, getNow, getStreak, getTopGames, getTopSongs, getYearPage, lookupCover, rememberCover, serveCover } from "./now.js";
 import { renderMarkdown } from "./markdown.js";
 import { privacyContent } from "./privacy.js";
 import { fromDesktopProgram, savePresence } from "./presence.js";
+import { checkScrobbles } from "./watchdog.js";
 import { getMusic, listenBrainz, localOffset, RANGES, videoId, yearStart } from "./music.js";
 
 // Date shown under the privacy policy; update it whenever src/privacy.js changes.
 const PRIVACY_UPDATED = "1. Dezember 2026";
 
 export default {
-  // Cron trigger (wrangler.jsonc): looks up covers whose search failed earlier.
+  // Cron trigger (wrangler.jsonc): looks up covers whose search failed earlier, and warns on
+  // Discord when no scrobbles have come in for two days (watchdog.js).
   async scheduled(_event, env, ctx) {
     ctx.waitUntil(catchUpCovers(env).catch((err) => console.warn(`Cover catch-up: ${err.message}`)));
+    ctx.waitUntil(checkScrobbles(env));
   },
 
   async fetch(request, env, ctx) {
@@ -69,7 +72,7 @@ export default {
       // Only the start page counts visitors and shows the "right now" box; all lookups run at once.
       const isHome = page === homePage;
       const isMusic = page === musicPage || page === yearPage;
-      const [stats, visitors, now, topSongs, topGames, music] = await Promise.all([
+      const [stats, visitors, now, topSongs, topGames, music, streak] = await Promise.all([
         // Only /mods needs the release notes; leaving them out keeps the other pages light.
         // /music shows no links, so it needs no GitHub data at all.
         isMusic ? {} : getAllStats(config.links ?? [], env, ctx, { notes: page === modsPage }),
@@ -79,8 +82,9 @@ export default {
         isHome && config.now ? getTopGames(config, env) : null,
         page === musicPage ? getMusicPage(config, env, ctx, searchParams.get("range"))
           : page === yearPage ? getYearPage(config, env, ctx, reviewYear) : null,
+        isHome && config.now ? getStreak(config, env) : null,
       ]);
-      return new Response(renderPage(config, origin, page(config, stats, { visitors, now, topSongs, topGames, music, year: reviewYear })), {
+      return new Response(renderPage(config, origin, page(config, stats, { visitors, now, topSongs, topGames, music, year: reviewYear, streak })), {
         headers: {
           "content-type": "text/html; charset=utf-8",
           "cache-control": "public, max-age=300",
@@ -488,9 +492,14 @@ function renderNow(now) {
 }
 
 // "Top songs this week": rank, cover, title, artist and play count, linked to YouTube.
-function renderTopSongs(songs, anim) {
+function renderTopSongs(songs, anim, streak) {
   if (!songs?.length) return "";
+  // "🔥 13 days in a row" from 2 days on; the tooltip says since when.
+  const streakLine = streak?.days >= 2
+    ? `<p class="streak"${anim()} title="${esc(`Music every day since ${dayLabel(streak.since)}`)}">🔥 ${streak.days} days in a row</p>`
+    : "";
   return `<h2 class="section"${anim()}>Top songs this week</h2>
+    ${streakLine}
     <ol class="top-songs"${anim()}>
       ${songs.map((s, i) => `<li><a href="${esc(safeUrl(s.url))}" target="_blank" rel="noopener noreferrer">
         <span class="rank">${i + 1}</span>
@@ -524,7 +533,7 @@ function renderTopGames(games, anim) {
     </ol>`;
 }
 
-function homePage(c, stats, { visitors, now, topSongs, topGames } = {}) {
+function homePage(c, stats, { visitors, now, topSongs, topGames, streak } = {}) {
   const bio = esc(c.bio).replace(/\n/g, "<br>");
   return {
     path: "/",
@@ -538,7 +547,7 @@ function homePage(c, stats, { visitors, now, topSongs, topGames } = {}) {
       ${c.socials.map((s) => renderSocial(s, anim)).join("\n      ")}
     </nav>` : ""}
     ${c.now ? `<div class="now" aria-live="polite"${anim()}>${renderNow(now)}</div>` : ""}
-    ${topSongs?.length || topGames?.length ? `<div class="top-wrap">${renderTopSongs(topSongs, anim)}${renderTopGames(topGames, anim)}</div>` : ""}
+    ${topSongs?.length || topGames?.length ? `<div class="top-wrap">${renderTopSongs(topSongs, anim, streak)}${renderTopGames(topGames, anim)}</div>` : ""}
     <div class="links">
       ${(c.links ?? []).map((l) => renderLink(l, anim, stats)).join("\n      ")}
     </div>
@@ -1544,6 +1553,8 @@ function renderPage(c, origin, page) {
     .heat-grid > span:nth-last-child(-n + 8) { grid-column: span 3; font-size: .7rem; opacity: .65; text-align: left; margin-top: 4px; font-variant-numeric: tabular-nums; }
     .heat-legend { display: flex; align-items: center; justify-content: flex-end; gap: 3px; margin-top: 8px; font-size: .7rem; opacity: .75; }
     .heat-legend i { width: 10px; }
+    /* "🔥 13 days in a row" under "Top songs this week" */
+    .streak { margin-top: 4px; font-size: .85rem; font-weight: 600; opacity: .85; }
     /* "All music stats" as the last row of the top songs box, set off by a line */
     .top-songs li.more { margin-top: 4px; padding-top: 4px; border-top: 1px solid rgba(255, 255, 255, .14); }
     .top-songs li.more a { justify-content: center; padding: 8px 10px; font-size: .85rem; font-weight: 600; opacity: .85; }

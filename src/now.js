@@ -3,7 +3,7 @@
 // briefly in the Cloudflare cache; a source without credentials is simply skipped.
 
 import { getGames, getTopGames as topGamesFromDb } from "./presence.js";
-import { getMusic, getMusicStats, getRecentListens, getRecentSongs, getTopListens, getYearReview, RANGES, videoId } from "./music.js";
+import { getListeningStreak, getMusic, getMusicStats, getRecentListens, getRecentSongs, getTopListens, getYearReview, RANGES, videoId } from "./music.js";
 import { blockYoutube, songKey, storedCover, storedCovers, storeCover, youtubeBlocked } from "./covers.js";
 
 const CACHE = "https://cache.mikubeam.internal/now/";
@@ -302,6 +302,13 @@ export async function getTopSongs(config, env, ctx) {
     console.warn(`Top songs: ${err.message}`);
     return null;
   }
+}
+
+// Days in a row with music for the start page ({ days, since }), cached for 10 minutes; null if
+// music isn't set up or the lookup fails.
+export async function getStreak(config, env) {
+  if (!config.now?.music || !env.DB) return null;
+  return safe(cached("music-streak", 600, () => getListeningStreak(env)), "Streak");
 }
 
 // ---------- /music ----------
