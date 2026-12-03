@@ -18,8 +18,9 @@ import { getMusic, listenBrainz, localOffset, RANGES, videoId, yearStart } from 
 const PRIVACY_UPDATED = "1. Dezember 2026";
 
 export default {
-  // Cron trigger (wrangler.jsonc): looks up covers whose search failed earlier, and warns on
-  // Discord when no scrobbles have come in for two days (watchdog.js).
+  // Cron trigger (wrangler.jsonc): looks up covers whose search failed earlier, warns on Discord
+  // when no scrobbles have come in for two days (watchdog.js), and sends the weekly recap on Sunday
+  // evening (weekly.js) and the monthly one on the 1st (monthly.js).
   async scheduled(_event, env, ctx) {
     ctx.waitUntil(catchUpCovers(env).catch((err) => console.warn(`Cover catch-up: ${err.message}`)));
     ctx.waitUntil(checkScrobbles(env));

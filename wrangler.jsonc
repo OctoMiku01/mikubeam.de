@@ -18,7 +18,8 @@
     }
   ],
   // Every 5 minutes: covers whose search failed earlier are looked up again (catchUpCovers in now.js),
-  // the scrobble watchdog (watchdog.js) and, on Sunday evening, the weekly recap (weekly.js).
+  // the scrobble watchdog (watchdog.js), on Sunday evening the weekly recap (weekly.js) and on the
+  // 1st of a month the monthly recap (monthly.js).
   "triggers": {
     "crons": ["*/5 * * * *"]
   },
