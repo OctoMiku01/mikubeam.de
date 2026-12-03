@@ -3,7 +3,10 @@
 // channel as the scrobble watchdog (secret DISCORD_WEBHOOK_URL, see watchdog.js); without the
 // secret nothing is sent. In the first week of a year it also links the finished year in review.
 // "🔍 To check" says how many of the week's new songs look split wrongly from a video title, as a
-// hint to open the correction page (scripts/fix-ui.mjs).
+// hint to open the correction page (scripts/fix-ui.mjs). "🎤 Top voice" names the week's most
+// played voice synthesizers (table song_voices, filled by the VocaDB sync); it is left out while
+// nothing is known, and a missing table only costs that field.
+// The monthly recap (monthly.js) builds on the queries and helpers exported here.
 //
 // The cron trigger runs every 5 minutes and calls sendWeeklyRecap(). Outside Sunday from 19:50
 // (Berlin time) on it returns without touching D1. On Sunday evening it reads one flag
@@ -26,29 +29,35 @@ const CHECK_FLAG = "weekly-check:"; // + local day number of the Monday
 const DAY_MS = 86_400_000;
 const WEEK_MS = 7 * DAY_MS;
 const DEFAULT_LENGTH_MS = 210_000; // as in music.js, for songs sent without a length
-const SITE = "https://mikubeam.de";
-const COLOR = 0x39c5bb;
+export const SITE = "https://mikubeam.de";
+export const COLOR = 0x39c5bb;
 const TOP = 3;
 const MAX_CHECKED = 300; // new songs checked at most (CPU), far more than a usual week has
 
 const SETUP_FLAGS = "CREATE TABLE IF NOT EXISTS flags (name TEXT PRIMARY KEY, until INTEGER NOT NULL)";
 const READ_FLAG = "SELECT until FROM flags WHERE name = ?1";
-const WRITE_FLAG = "INSERT INTO flags (name, until) VALUES (?1, ?2) ON CONFLICT(name) DO UPDATE SET until = excluded.until";
+export const WRITE_FLAG = "INSERT INTO flags (name, until) VALUES (?1, ?2) ON CONFLICT(name) DO UPDATE SET until = excluded.until";
 // Earlier weeks' check flags (one row per week otherwise).
 const CLEAR_OLD_CHECKS = "DELETE FROM flags WHERE name LIKE 'weekly-check:%' AND name <> ?1";
 
+// Shared with the monthly recap: ?1 / ?2 = range (ms), ?3 = how many top entries.
 const IN_RANGE = "played >= ?1 AND played < ?2";
-const TOTALS = `SELECT COUNT(*) AS plays, COALESCE(SUM(duration), 0) AS ms, COUNT(duration) AS timed,
+export const TOTALS = `SELECT COUNT(*) AS plays, COALESCE(SUM(duration), 0) AS ms, COUNT(duration) AS timed,
   COUNT(DISTINCT lower(artist) || char(31) || lower(track)) AS songs, COUNT(DISTINCT lower(artist)) AS artists
   FROM listens WHERE ${IN_RANGE}`;
-const TOP_SONGS = `SELECT artist, track, COUNT(*) AS plays, MAX(played) AS last FROM listens WHERE ${IN_RANGE}
-  GROUP BY lower(artist), lower(track) ORDER BY plays DESC, last DESC LIMIT ${TOP}`;
-const TOP_ARTISTS = `SELECT artist, COUNT(*) AS plays, MAX(played) AS last FROM listens WHERE ${IN_RANGE}
-  GROUP BY lower(artist) ORDER BY plays DESC, last DESC LIMIT ${TOP}`;
-// Songs / artists whose very first listen falls into the week (the songs with their names, for the
+export const TOP_SONGS = `SELECT artist, track, COUNT(*) AS plays, MAX(played) AS last FROM listens WHERE ${IN_RANGE}
+  GROUP BY lower(artist), lower(track) ORDER BY plays DESC, last DESC LIMIT ?3`;
+export const TOP_ARTISTS = `SELECT artist, COUNT(*) AS plays, MAX(played) AS last FROM listens WHERE ${IN_RANGE}
+  GROUP BY lower(artist) ORDER BY plays DESC, last DESC LIMIT ?3`;
+// Songs / artists whose very first listen falls into the range (the songs with their names, for the
 // check below).
 const NEW_SONGS = `SELECT artist, track FROM (SELECT artist, track, MIN(played) AS first FROM listens GROUP BY lower(artist), lower(track)) WHERE first >= ?1 AND first < ?2`;
-const NEW_ARTISTS = `SELECT COUNT(*) AS n FROM (SELECT MIN(played) AS first FROM listens GROUP BY lower(artist)) WHERE first >= ?1 AND first < ?2`;
+export const NEW_ARTISTS = `SELECT COUNT(*) AS n FROM (SELECT MIN(played) AS first FROM listens GROUP BY lower(artist)) WHERE first >= ?1 AND first < ?2`;
+// Plays per voice synthesizer, counted like on /music (music.js): song_voices holds lower() of the
+// stored names, and a duet counts for each of its voices.
+const TOP_VOICES = `SELECT v.voice, COUNT(*) AS plays, MAX(l.played) AS last FROM listens l
+  JOIN song_voices v ON v.artist = lower(l.artist) AND v.track = lower(l.track)
+  WHERE l.played >= ?1 AND l.played < ?2 GROUP BY v.voice ORDER BY plays DESC, last DESC LIMIT ${TOP}`;
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -67,13 +76,13 @@ export function recapWeek(now, fromMinute = SEND_HOUR * 60) {
 }
 
 // Estimated listening time: known lengths, plus the average length for songs sent without one.
-function listeningMs(t) {
+export function listeningMs(t) {
   const untimed = (t.plays ?? 0) - (t.timed ?? 0);
   const average = t.timed ? t.ms / t.timed : DEFAULT_LENGTH_MS;
   return { ms: Math.round((t.ms ?? 0) + untimed * average), estimated: untimed > 0 };
 }
 
-const hoursText = (ms) => {
+export const hoursText = (ms) => {
   const minutes = Math.round(ms / 60_000);
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 };
@@ -97,12 +106,54 @@ function finishedYear(monday, sunday) {
 
 // Song and artist names come from video titles: keep them short and make Discord show them as
 // typed instead of reading * _ ~ ` | [ ] as formatting.
-const name = (s) => {
+export const name = (s) => {
   const text = String(s ?? "").trim();
   const short = text.length > 80 ? `${text.slice(0, 79)}…` : text;
   return short.replace(/[\\*_~`|[\]]/g, "\\$&");
 };
-const plays = (n) => `${n} play${n === 1 ? "" : "s"}`;
+export const plays = (n) => `${n} play${n === 1 ? "" : "s"}`;
+const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+// The first lines of a recap: plays, listening time, songs, artists, and the change against the
+// period before (`than`: "last week" / "last month"), when that had any plays.
+export function overview(totals, previous, than) {
+  const time = listeningMs(totals);
+  const lines = [
+    `**${plays(totals.plays)}** · ${time.estimated ? "≈ " : ""}${hoursText(time.ms)} · ${count(totals.songs, "song")} · ${count(totals.artists, "artist")}`,
+  ];
+  if (previous.plays) {
+    const change = Math.round(((totals.plays - previous.plays) / previous.plays) * 100);
+    lines.push(change > 0 ? `▲ ${change} % more than ${than}` : change < 0 ? `▼ ${-change} % less than ${than}` : `Same as ${than}`);
+  }
+  return lines;
+}
+
+// Embed fields shared by the weekly and the monthly recap.
+export const topSongsField = (songs) => ({
+  name: "Top songs",
+  value: songs.map((s, i) => `${i + 1}. **${name(s.track)}** – ${name(s.artist)} (${s.plays})`).join("\n"),
+});
+export const topArtistsField = (artists) => ({
+  name: "Top artists",
+  value: artists.map((a, i) => `${i + 1}. **${name(a.artist)}** (${a.plays})`).join("\n"),
+  inline: true,
+});
+export function newFindsField(newSongs, newArtists) {
+  if (!newSongs && !newArtists) return null;
+  const parts = [];
+  if (newSongs) parts.push(count(newSongs, "new song"));
+  if (newArtists) parts.push(count(newArtists, "new artist"));
+  return { name: "New finds", value: parts.join("\n"), inline: true };
+}
+// "🎤 Top voice": "**Kasane Teto** (42 plays)", or with more voices "**Kasane Teto** 42 · Hatsune
+// Miku 30 · GUMI 9"; null while no voice is known.
+export function voicesField(voices) {
+  if (!voices?.length) return null;
+  const value = voices.length === 1
+    ? `**${name(voices[0].voice)}** (${plays(voices[0].plays)})`
+    : voices.map((v, i) => (i ? `${name(v.voice)} ${v.plays}` : `**${name(v.voice)}** ${v.plays}`)).join(" · ");
+  return { name: voices.length === 1 ? "🎤 Top voice" : "🎤 Top voices", value };
+}
 
 // The Discord message (embed) for a week's numbers; pure, so it can be tested without D1.
 export function recapMessage(week, stats) {
@@ -121,26 +172,14 @@ export function recapMessage(week, stats) {
     if (review) embed.fields = [review];
     return { embeds: [embed] };
   }
-  const time = listeningMs(totals);
-  const lines = [
-    `**${plays(totals.plays)}** · ${time.estimated ? "≈ " : ""}${hoursText(time.ms)} · ${totals.songs} song${totals.songs === 1 ? "" : "s"} · ${totals.artists} artist${totals.artists === 1 ? "" : "s"}`,
-  ];
-  if (previous.plays) {
-    const change = Math.round(((totals.plays - previous.plays) / previous.plays) * 100);
-    lines.push(change > 0 ? `▲ ${change} % more than last week` : change < 0 ? `▼ ${-change} % less than last week` : "Same as last week");
-  }
+  const lines = overview(totals, previous, "last week");
   if (streak >= 2) lines.push(`🔥 ${streak} days in a row`);
   embed.description = lines.join("\n");
-  embed.fields = [
-    { name: "Top songs", value: topSongs.map((s, i) => `${i + 1}. **${name(s.track)}** – ${name(s.artist)} (${s.plays})`).join("\n") },
-    { name: "Top artists", value: topArtists.map((a, i) => `${i + 1}. **${name(a.artist)}** (${a.plays})`).join("\n"), inline: true },
-  ];
-  if (newSongs || newArtists) {
-    const parts = [];
-    if (newSongs) parts.push(`${newSongs} new song${newSongs === 1 ? "" : "s"}`);
-    if (newArtists) parts.push(`${newArtists} new artist${newArtists === 1 ? "" : "s"}`);
-    embed.fields.push({ name: "New finds", value: parts.join("\n"), inline: true });
-  }
+  embed.fields = [topSongsField(topSongs), topArtistsField(topArtists)];
+  const finds = newFindsField(newSongs, newArtists);
+  if (finds) embed.fields.push(finds);
+  const voices = voicesField(stats.voices);
+  if (voices) embed.fields.push(voices);
   if (stats.toCheck) {
     const n = stats.toCheck;
     embed.fields.push({ name: "🔍 To check", value: `${n} new song${n === 1 ? "" : "s"} look${n === 1 ? "s" : ""} split wrongly from a video title – \`node scripts/fix-ui.mjs\`` });
@@ -150,10 +189,10 @@ export function recapMessage(week, stats) {
 }
 
 // A flag's value (FLAG: the Monday the last recap was sent for), or null; creates the flags table
-// on first use.
-async function readFlag(db, name) {
+// on first use. Also used by the monthly recap.
+export async function readFlag(db, flag) {
   try {
-    return (await db.prepare(READ_FLAG).bind(name).first())?.until ?? null;
+    return (await db.prepare(READ_FLAG).bind(flag).first())?.until ?? null;
   } catch (err) {
     if (!/no such table/i.test(err.message)) throw err;
     await db.prepare(SETUP_FLAGS).run();
@@ -170,8 +209,8 @@ async function weekStats(env, week) {
     rows = await db.batch([
       db.prepare(TOTALS).bind(...range),
       db.prepare(TOTALS).bind(week.start - WEEK_MS, week.start),
-      db.prepare(TOP_SONGS).bind(...range),
-      db.prepare(TOP_ARTISTS).bind(...range),
+      db.prepare(TOP_SONGS).bind(...range, TOP),
+      db.prepare(TOP_ARTISTS).bind(...range, TOP),
       db.prepare(NEW_SONGS).bind(...range),
       db.prepare(NEW_ARTISTS).bind(...range),
     ]);
@@ -180,7 +219,8 @@ async function weekStats(env, week) {
     throw err;
   }
   const [totals, previous, topSongs, topArtists, newSongs, newArtists] = rows.map((r) => r.results);
-  const streak = totals[0]?.plays ? (await getListeningStreak(env)).days : 0;
+  const played = Boolean(totals[0]?.plays);
+  const streak = played ? (await getListeningStreak(env)).days : 0;
   return {
     totals: totals[0] ?? { plays: 0 },
     previous: previous[0] ?? { plays: 0 },
@@ -189,7 +229,20 @@ async function weekStats(env, week) {
     newSongs: newSongs.length,
     newArtists: newArtists[0]?.n ?? 0,
     streak,
+    voices: played ? await topVoices(db, ...range) : [],
   };
+}
+
+// The range's most played voices ({ voice, plays }, most first), or [] when none is known. A query
+// of its own, outside the recap's batch: song_voices is written by the VocaDB sync and may not
+// exist yet, which must only cost the field, never the recap.
+export async function topVoices(db, from, to) {
+  try {
+    return (await db.prepare(TOP_VOICES).bind(from, to).all()).results ?? [];
+  } catch (err) {
+    if (!/no such table/i.test(err.message)) console.warn(`Top voices: ${err.message}`);
+    return [];
+  }
 }
 
 // How many of the week's new songs look split wrongly from a video title (src/suspicious.js, as
