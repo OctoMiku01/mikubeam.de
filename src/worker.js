@@ -12,6 +12,7 @@ import { privacyContent } from "./privacy.js";
 import { fromDesktopProgram, savePresence } from "./presence.js";
 import { checkScrobbles } from "./watchdog.js";
 import { sendWeeklyRecap } from "./weekly.js";
+import { sendMonthlyRecap } from "./monthly.js";
 import { getMusic, listenBrainz, localOffset, RANGES, videoId, yearStart } from "./music.js";
 // Date shown under the privacy policy; update it whenever src/privacy.js changes.
 const PRIVACY_UPDATED = "1. Dezember 2026";
@@ -23,6 +24,7 @@ export default {
     ctx.waitUntil(catchUpCovers(env).catch((err) => console.warn(`Cover catch-up: ${err.message}`)));
     ctx.waitUntil(checkScrobbles(env));
     ctx.waitUntil(sendWeeklyRecap(env));
+    ctx.waitUntil(sendMonthlyRecap(env));
   },
 
   async fetch(request, env, ctx) {
