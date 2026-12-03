@@ -742,22 +742,51 @@ function renderHeatmap(grid, anim) {
 // VocaDB facts scripts/vocadb-sync.mjs stores; plus how many of the plays have a known voice. Left
 // out while nothing is known (before the first sync, or a cached page from before).
 function renderVoices(voices, totalPlays, anim) {
-  if (!voices?.list?.length) return "";
-  const max = Math.max(1, ...voices.list.map((v) => v.plays));
-  const share = totalPlays ? Math.round((voices.plays / totalPlays) * 100) : 0;
-  const rows = voices.list.map((v) => {
-    const pct = voices.plays ? Math.round((v.plays / voices.plays) * 100) : 0;
-    return `<li title="${esc(`${v.name}: ${v.plays} ${v.plays === 1 ? "play" : "plays"} (${pct} % of the plays with a known voice)`)}">
+  return renderShares("Voices", "voice", voices, totalPlays, anim);
+}
+
+// "Genres": the same for the songs' genres (VocaDB tags, two per song at most).
+function renderGenres(genres, totalPlays, anim) {
+  return renderShares("Genres", "genre", genres, totalPlays, anim);
+}
+
+// Horizontal bars of plays per name ({ list: [{ name, plays }], plays: plays with any name known }).
+function renderShares(heading, noun, data, totalPlays, anim) {
+  if (!data?.list?.length) return "";
+  const max = Math.max(1, ...data.list.map((v) => v.plays));
+  const share = totalPlays ? Math.round((data.plays / totalPlays) * 100) : 0;
+  const rows = data.list.map((v) => {
+    const pct = data.plays ? Math.round((v.plays / data.plays) * 100) : 0;
+    return `<li title="${esc(`${v.name}: ${v.plays} ${v.plays === 1 ? "play" : "plays"} (${pct} % of the plays with a known ${noun})`)}">
         <span class="voice-name">${esc(v.name)}</span>
         <span class="voice-bar" aria-hidden="true"><i style="--w:${((v.plays / max) * 100).toFixed(1)}%"></i></span>
         <span class="voice-plays">${compactNumber(v.plays)}</span>
       </li>`;
   }).join("");
-  return `<h2 class="section"${anim()}>Voices</h2>
+  const Noun = noun[0].toUpperCase() + noun.slice(1);
+  return `<h2 class="section"${anim()}>${heading}</h2>
     <figure class="chart voices"${anim()}>
       <ol class="voice-list">${rows}</ol>
-      <figcaption class="voice-note">Voice known for ${share} % of the plays · from <a href="https://vocadb.net" target="_blank" rel="noopener noreferrer">VocaDB</a></figcaption>
+      <figcaption class="voice-note">${Noun} known for ${share} % of the plays · from <a href="https://vocadb.net" target="_blank" rel="noopener noreferrer">VocaDB</a></figcaption>
     </figure>`;
+}
+
+// "Release years": plays by the year the songs came out (every year from the oldest to the newest,
+// empty ones included), and the oldest song played. Left out while no year is known.
+function renderReleaseYears(releases, anim) {
+  if (!releases?.years?.length) return "";
+  const plays = new Map(releases.years.map((y) => [y.year, y.plays]));
+  const first = releases.years[0].year;
+  const last = releases.years.at(-1).year;
+  const bars = [];
+  for (let year = first; year <= last; year++) bars.push({ plays: plays.get(year) ?? 0, label: String(year), title: `Songs from ${year}` });
+  const o = releases.oldest;
+  const oldest = o
+    ? `<p class="oldest-song"${anim()}>Oldest song: <a href="${esc(safeUrl(o.url))}"${isExternal(o.url) ? ' target="_blank" rel="noopener noreferrer"' : ""}>${esc(o.name)}</a> – ${esc(o.artist)} (${o.year})</p>`
+    : "";
+  return `<h2 class="section"${anim()}>Release years</h2>
+    ${renderBars(bars, "Plays by release year", anim)}
+    ${oldest}`;
 }
 
 // A ranked list like "Top songs this week": [{ url, cover, title, sub, meta, metaTitle }].
@@ -824,6 +853,8 @@ function renderMusic(m, anim) {
     <h2 class="section"${anim()}>Day and hour</h2>
     ${stats.heatmap ? renderHeatmap(stats.heatmap, anim) : ""}
     ${renderVoices(stats.voices, t.plays, anim)}
+    ${renderGenres(stats.genres, t.plays, anim)}
+    ${renderReleaseYears(stats.releases, anim)}
     <div class="top-grid">
       <section><h2 class="section"${anim()}>Top songs</h2>
       ${renderRankList(stats.topSongs.map((s) => ({ url: s.url, cover: s.cover, title: s.name, sub: s.artist, meta: playsWord(s.plays), metaTitle: `Plays (${period})`, trend: trendBadge(s.trend, period.toLowerCase()) })), anim)}</section>
@@ -945,6 +976,8 @@ function renderYear(r, anim) {
     <h2 class="section"${anim()}>Day and hour</h2>
     ${r.heatmap ? renderHeatmap(r.heatmap, anim) : ""}
     ${renderVoices(r.voices, r.totals.plays, anim)}
+    ${renderGenres(r.genres, r.totals.plays, anim)}
+    ${renderReleaseYears(r.releases, anim)}
     <div class="top-grid">
       <section><h2 class="section"${anim()}>Top songs</h2>
       ${renderRankList(r.topSongs.map((s) => ({ url: s.url, cover: s.cover, title: s.name, sub: s.artist, meta: playsWord(s.plays), metaTitle: `Plays in ${year}` })), anim)}</section>
@@ -1701,6 +1734,10 @@ function renderPage(c, origin, page) {
     .voice-plays { font-variant-numeric: tabular-nums; opacity: .75; font-size: .85rem; min-width: 3ch; text-align: right; }
     .voice-note { margin-top: 10px; font-size: .75rem; opacity: .65; text-align: right; }
     .voice-note a { color: inherit; }
+    /* under the release years chart */
+    .oldest-song { margin-top: 8px; font-size: .85rem; opacity: .8; }
+    .oldest-song a { color: inherit; font-weight: 600; }
+    .oldest-song a:hover, .oldest-song a:focus-visible { color: var(--accent); }
     /* "🔥 13 days in a row" under "Top songs this week" */
     .streak { margin-top: 4px; font-size: .85rem; font-weight: 600; opacity: .85; }
     /* "All music stats" as the last row of the top songs box, set off by a line */

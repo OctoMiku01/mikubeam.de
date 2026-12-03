@@ -293,19 +293,48 @@ function artistIdOf(song, artist) {
 // that very upload – a cover sung by another voice counts for that voice; the original's when the
 // upload names none), or by title only when a title of the entry is exactly the stored one AND the
 // stored artist is credited on it.
+// The year a song came out (VocaDB's publish date; of the original for a cover), or null.
+const releaseYear = (song) => {
+  const year = Number(String(song?.publishDate ?? "").slice(0, 4));
+  return year >= 1950 && year <= new Date().getFullYear() + 1 ? year : null;
+};
+
+// The song's genres: VocaDB's tags of the category "Genres", the GENRES most voted for ("rock",
+// "J-rock" for Rollin' Girl). One more request per song found, as search results carry no tags.
+const GENRES = 2;
+async function genresOf(id) {
+  const song = await getJson(`${VOCADB}/${id}?fields=Tags&lang=English`);
+  return (song?.tags ?? [])
+    .filter((t) => t.tag?.categoryName === "Genres" && t.tag.name && t.count > 0)
+    .sort((a, b) => b.count - a.count)
+    .slice(0, GENRES)
+    .map((t) => t.tag.name);
+}
+
 export async function vocadbFacts({ artist, track, videos = [] }) {
+  const facts = async (song, original, how) => {
+    const voices = voicesOf(song).length ? voicesOf(song) : voicesOf(original);
+    const id = original.id ?? song.id;
+    return {
+      vocadbId: id,
+      artistId: artistIdOf(original, artist) ?? artistIdOf(song, artist),
+      voices,
+      year: releaseYear(original) ?? releaseYear(song),
+      genres: await genresOf(id),
+      how,
+    };
+  };
   for (const id of videos.slice(0, 2)) {
     const song = await getJson(`${VOCADB}/byPv?pvService=Youtube&pvId=${encodeURIComponent(id)}&${VOCADB_FIELDS}`);
     if (!song) continue;
     const original = FOLLOW_ORIGINAL.has(song.songType) ? (await vocadbOriginal(song)) ?? song : song;
-    const voices = voicesOf(song).length ? voicesOf(song) : voicesOf(original);
-    return { vocadbId: original.id ?? song.id, artistId: artistIdOf(original, artist) ?? artistIdOf(song, artist), voices, how: "video" };
+    return facts(song, original, "video");
   }
   for (const title of titleVariants([track]).slice(0, 2)) {
     const params = `query=${encodeURIComponent(title)}&maxResults=10&nameMatchMode=Auto&sort=RatingScore&${VOCADB_FIELDS}`;
     const data = await getJson(`${VOCADB}?${params}`);
     const hit = (data?.items ?? []).find((s) => titleFit(allNames(s), title) === 2 && artistIdOf(s, artist));
-    if (hit) return { vocadbId: hit.id, artistId: artistIdOf(hit, artist), voices: voicesOf(hit), how: "title" };
+    if (hit) return facts(hit, hit, "title");
   }
   return null;
 }

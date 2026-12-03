@@ -37,9 +37,13 @@ const SETUP = [
   // its song id and the VocaDB id of the artist (both NULL = not found there), when it was looked
   // up, and the voice synthesizers singing it. artist/track are lower(…) of the stored names, so
   // they join with listens directly.
-  "CREATE TABLE IF NOT EXISTS song_meta (artist TEXT NOT NULL, track TEXT NOT NULL, vocadb_id INTEGER, artist_id INTEGER, checked INTEGER NOT NULL, PRIMARY KEY (artist, track))",
+  "CREATE TABLE IF NOT EXISTS song_meta (artist TEXT NOT NULL, track TEXT NOT NULL, vocadb_id INTEGER, artist_id INTEGER, checked INTEGER NOT NULL, year INTEGER, PRIMARY KEY (artist, track))",
   "CREATE TABLE IF NOT EXISTS song_voices (artist TEXT NOT NULL, track TEXT NOT NULL, voice TEXT NOT NULL, PRIMARY KEY (artist, track, voice))",
+  // Genres per song (VocaDB tags of the category "Genres", the most voted ones).
+  "CREATE TABLE IF NOT EXISTS song_genres (artist TEXT NOT NULL, track TEXT NOT NULL, genre TEXT NOT NULL, PRIMARY KEY (artist, track, genre))",
 ];
+// song_meta tables from before the release year get the column on first use.
+const ADD_YEAR = "ALTER TABLE song_meta ADD COLUMN year INTEGER";
 // listens tables from before the cleaned-up names get the columns for the names as sent.
 const ADD_RAW = ["ALTER TABLE listens ADD COLUMN raw_artist TEXT", "ALTER TABLE listens ADD COLUMN raw_track TEXT"];
 const READ_NOW = "SELECT artist, track, album, duration, url, started FROM nowplaying WHERE id = 1";
@@ -54,19 +58,25 @@ const LAST_LISTEN = "SELECT artist, track, album, duration, url, played FROM lis
 // listen (SQLite takes bare columns from the row that MAX() picked).
 const TOP = "SELECT artist, track, url, COUNT(*) AS plays, MAX(played) AS last FROM listens WHERE played >= ?1 GROUP BY lower(artist), lower(track) ORDER BY plays DESC, last DESC LIMIT ?2";
 
+// Runs a query; if a table or a newer column is missing, creates it and tries again. Up to three
+// fixes in a row, as one query can hit several (a new table and a column added to an old one).
 async function withTables(db, query) {
-  try {
-    return await query();
-  } catch (err) {
-    if (/no such table/i.test(err.message)) {
-      await db.batch(SETUP.map((sql) => db.prepare(sql)));
-    } else if (/raw_(artist|track)/i.test(err.message)) {
-      // One ALTER at a time: the other column may already be there.
-      for (const sql of ADD_RAW) await db.prepare(sql).run().catch(() => {});
-    } else {
-      throw err;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await query();
+    } catch (err) {
+      if (attempt >= 3) throw err;
+      if (/no such table/i.test(err.message)) {
+        await db.batch(SETUP.map((sql) => db.prepare(sql)));
+      } else if (/raw_(artist|track)/i.test(err.message)) {
+        // One ALTER at a time: the other column may already be there.
+        for (const sql of ADD_RAW) await db.prepare(sql).run().catch(() => {});
+      } else if (/no such column: (?:m\.)?year\b|has no column named year\b/i.test(err.message)) {
+        await db.prepare(ADD_YEAR).run().catch(() => {});
+      } else {
+        throw err;
+      }
     }
-    return query();
   }
 }
 
@@ -264,8 +274,8 @@ async function readListens(request, env) {
 //        remove: [{ artist, track }] } (track "" = every song of the artist)
 //   GET  reviewed – songs marked as right; POST reviewed { set: [{ artist, track }], remove: […] }
 //   GET  meta – [{ artist, track, vocadb_id, checked }] of the songs looked up on VocaDB;
-//   POST meta { set: [{ artist, track, vocadbId, artistId, voices: [names] }] } (at most 50 songs,
-//        8 voices each) – replaces what is stored for those songs
+//   POST meta { set: [{ artist, track, vocadbId, artistId, voices: [names], year, genres: [names] }] }
+//        (at most 50 songs, 8 voices / 5 genres each) – replaces what is stored for those songs
 const ADMIN_MAX = 100;
 const ADMIN_LIST = "SELECT played, artist, track, raw_artist, raw_track, url FROM listens WHERE (played, artist, track) > (?1, ?2, ?3) ORDER BY played, artist, track LIMIT ?4";
 const ADMIN_UPDATE = `UPDATE OR REPLACE listens SET artist = ?4, track = ?5,
@@ -279,12 +289,16 @@ export const READ_REVIEWED = "SELECT artist, track FROM reviewed";
 const REVIEWED_SET = "INSERT OR IGNORE INTO reviewed (artist, track) VALUES (?1, ?2)";
 const REVIEWED_REMOVE = "DELETE FROM reviewed WHERE artist = ?1 AND track = ?2";
 const READ_META = "SELECT artist, track, vocadb_id, checked FROM song_meta";
-const META_SET = `INSERT INTO song_meta (artist, track, vocadb_id, artist_id, checked) VALUES (lower(?1), lower(?2), ?3, ?4, ?5)
-  ON CONFLICT(artist, track) DO UPDATE SET vocadb_id = excluded.vocadb_id, artist_id = excluded.artist_id, checked = excluded.checked`;
+const META_SET = `INSERT INTO song_meta (artist, track, vocadb_id, artist_id, checked, year) VALUES (lower(?1), lower(?2), ?3, ?4, ?5, ?6)
+  ON CONFLICT(artist, track) DO UPDATE SET vocadb_id = excluded.vocadb_id, artist_id = excluded.artist_id, checked = excluded.checked, year = excluded.year`;
 const VOICES_CLEAR = "DELETE FROM song_voices WHERE artist = lower(?1) AND track = lower(?2)";
 const VOICE_ADD = "INSERT OR IGNORE INTO song_voices (artist, track, voice) VALUES (lower(?1), lower(?2), ?3)";
+const GENRES_CLEAR = "DELETE FROM song_genres WHERE artist = lower(?1) AND track = lower(?2)";
+const GENRE_ADD = "INSERT OR IGNORE INTO song_genres (artist, track, genre) VALUES (lower(?1), lower(?2), ?3)";
 const META_MAX = 50;
 const VOICES_MAX = 8;
+const GENRES_MAX = 5;
+const releaseYear = (v) => (Number.isInteger(v) && v >= 1950 && v <= new Date().getUTCFullYear() + 1 ? v : null);
 const optionalId = (v) => (Number.isSafeInteger(v) && v > 0 ? v : null);
 
 async function admin(request, env, action) {
@@ -346,10 +360,13 @@ async function admin(request, env, action) {
       const artist = text(m?.artist);
       const track = text(m?.track);
       if (!artist || !track) continue;
-      statements.push(db.prepare(META_SET).bind(artist, track, optionalId(m.vocadbId), optionalId(m.artistId), now));
+      statements.push(db.prepare(META_SET).bind(artist, track, optionalId(m.vocadbId), optionalId(m.artistId), now, releaseYear(m.year)));
       statements.push(db.prepare(VOICES_CLEAR).bind(artist, track));
       const voices = new Set((Array.isArray(m.voices) ? m.voices : []).map((v) => text(v, 80)).filter(Boolean));
       for (const voice of [...voices].slice(0, VOICES_MAX)) statements.push(db.prepare(VOICE_ADD).bind(artist, track, voice));
+      statements.push(db.prepare(GENRES_CLEAR).bind(artist, track));
+      const genres = new Set((Array.isArray(m.genres) ? m.genres : []).map((g) => text(g, 60)).filter(Boolean));
+      for (const genre of [...genres].slice(0, GENRES_MAX)) statements.push(db.prepare(GENRE_ADD).bind(artist, track, genre));
     }
   } else if (action === "reviewed") {
     // Kept in lower case (JavaScript's, which also knows letters beyond ASCII), as songs are.
@@ -500,6 +517,31 @@ const VOICED = (where) => `SELECT COUNT(*) AS plays FROM listens l WHERE ${where
 const STATS_VOICES = VOICES("l.played >= ?1");
 const STATS_VOICED = VOICED("l.played >= ?1");
 const voiceStats = (voices, voiced) => ({ list: voices.results.map((r) => ({ name: r.voice, plays: r.plays })), plays: voiced.results[0]?.plays ?? 0 });
+// The same for genres (song_genres): a song with two genres counts for both.
+const GENRES = (where) => `SELECT g.genre, COUNT(*) AS plays FROM listens l
+  JOIN song_genres g ON g.artist = lower(l.artist) AND g.track = lower(l.track)
+  WHERE ${where} GROUP BY g.genre ORDER BY plays DESC LIMIT 8`;
+const GENRED = (where) => `SELECT COUNT(*) AS plays FROM listens l WHERE ${where}
+  AND EXISTS (SELECT 1 FROM song_genres g WHERE g.artist = lower(l.artist) AND g.track = lower(l.track))`;
+const genreStats = (genres, genred) => ({ list: genres.results.map((r) => ({ name: r.genre, plays: r.plays })), plays: genred.results[0]?.plays ?? 0 });
+// Plays by the year the songs came out (song_meta.year from VocaDB), and the oldest song played.
+const RELEASE_YEARS = (where) => `SELECT m.year, COUNT(*) AS plays FROM listens l
+  JOIN song_meta m ON m.artist = lower(l.artist) AND m.track = lower(l.track)
+  WHERE ${where} AND m.year IS NOT NULL GROUP BY m.year ORDER BY m.year`;
+const OLDEST_SONG = (where) => `SELECT l.artist, l.track, l.url, m.year, COUNT(*) AS plays FROM listens l
+  JOIN song_meta m ON m.artist = lower(l.artist) AND m.track = lower(l.track)
+  WHERE ${where} AND m.year IS NOT NULL GROUP BY lower(l.artist), lower(l.track) ORDER BY m.year, plays DESC LIMIT 1`;
+const releaseStats = (years, oldest) => {
+  const o = oldest.results[0];
+  return {
+    years: years.results.map((r) => ({ year: r.year, plays: r.plays })),
+    oldest: o ? { name: o.track, artist: o.artist, url: songUrl(o.artist, o.track, o.url), year: o.year, plays: o.plays } : null,
+  };
+};
+const STATS_GENRES = GENRES("l.played >= ?1");
+const STATS_GENRED = GENRED("l.played >= ?1");
+const STATS_RELEASE_YEARS = RELEASE_YEARS("l.played >= ?1");
+const STATS_OLDEST = OLDEST_SONG("l.played >= ?1");
 
 // Everything /music shows for a range, in one round trip to D1 (no covers yet, see now.js):
 // { totals, topSongs, topArtists, chart: { unit, buckets: [{ key, plays }] }, hours: [24 numbers],
@@ -510,7 +552,7 @@ export async function getMusicStats(env, rangeName, limit = 10) {
   const since = range.ms ? Date.now() - range.ms : 0;
   const db = env.DB;
   const previous = range.ms ? since - range.ms : 0;
-  const [totals, songs, artists, chart, hours, ever, prevSongs, prevArtists, voices, voiced] = await withTables(db, () => db.batch([
+  const [totals, songs, artists, chart, hours, ever, prevSongs, prevArtists, voices, voiced, genres, genred, releaseYears, oldest] = await withTables(db, () => db.batch([
     db.prepare(STATS_TOTALS).bind(since),
     db.prepare(STATS_TOP_SONGS).bind(since, limit),
     db.prepare(STATS_TOP_ARTISTS).bind(since, limit),
@@ -521,6 +563,10 @@ export async function getMusicStats(env, rangeName, limit = 10) {
     db.prepare(PREV_ARTISTS).bind(previous, since),
     db.prepare(STATS_VOICES).bind(since),
     db.prepare(STATS_VOICED).bind(since),
+    db.prepare(STATS_GENRES).bind(since),
+    db.prepare(STATS_GENRED).bind(since),
+    db.prepare(STATS_RELEASE_YEARS).bind(since),
+    db.prepare(STATS_OLDEST).bind(since),
   ]));
   // Trends only when the history covers the whole previous period (otherwise everything is "new").
   const firstEver = ever.results[0]?.first ?? null;
@@ -555,6 +601,8 @@ export async function getMusicStats(env, rangeName, limit = 10) {
     hours: byHour,
     heatmap,
     voices: voiceStats(voices, voiced),
+    genres: genreStats(genres, genred),
+    releases: releaseStats(releaseYears, oldest),
     // The very first scrobble, for the links to each year in review.
     firstEver,
   };
@@ -592,6 +640,10 @@ const YEAR_FIRST = `SELECT artist, track, url, played FROM listens WHERE ${IN_YE
 const FIRST_EVER = "SELECT MIN(played) AS first FROM listens";
 const YEAR_VOICES = VOICES("l.played >= ?1 AND l.played < ?2");
 const YEAR_VOICED = VOICED("l.played >= ?1 AND l.played < ?2");
+const YEAR_GENRES = GENRES("l.played >= ?1 AND l.played < ?2");
+const YEAR_GENRED = GENRED("l.played >= ?1 AND l.played < ?2");
+const YEAR_RELEASE_YEARS = RELEASE_YEARS("l.played >= ?1 AND l.played < ?2");
+const YEAR_OLDEST = OLDEST_SONG("l.played >= ?1 AND l.played < ?2");
 
 // Everything /music/<year> shows, in one round trip to D1 (covers are added in now.js):
 // { year, since, totals, topSongs, topArtists, months: [12], weekdays: [7, Mon first], hours: [24], heatmap: [7 × 24],
@@ -603,7 +655,7 @@ export async function getYearReview(env, year, limit = 10) {
   const from = yearStart(year);
   const to = yearStart(year + 1);
   const db = env.DB;
-  const [totals, songs, artists, days, hours, repeat, monthSongs, first, ever, voices, voiced] = await withTables(db, () => db.batch([
+  const [totals, songs, artists, days, hours, repeat, monthSongs, first, ever, voices, voiced, genres, genred, releaseYears, oldest] = await withTables(db, () => db.batch([
     db.prepare(YEAR_TOTALS).bind(from, to),
     db.prepare(YEAR_TOP).bind(from, to, limit),
     db.prepare(YEAR_ARTISTS).bind(from, to, limit),
@@ -615,6 +667,10 @@ export async function getYearReview(env, year, limit = 10) {
     db.prepare(FIRST_EVER),
     db.prepare(YEAR_VOICES).bind(from, to),
     db.prepare(YEAR_VOICED).bind(from, to),
+    db.prepare(YEAR_GENRES).bind(from, to),
+    db.prepare(YEAR_GENRED).bind(from, to),
+    db.prepare(YEAR_RELEASE_YEARS).bind(from, to),
+    db.prepare(YEAR_OLDEST).bind(from, to),
   ]));
   const t = totals.results[0] ?? {};
   const untimed = (t.plays ?? 0) - (t.timed ?? 0);
@@ -668,6 +724,8 @@ export async function getYearReview(env, year, limit = 10) {
     first: first.results[0] ? { ...song(first.results[0]), played: first.results[0].played } : null,
     monthSongs: monthSongs.results.map((r) => ({ month: r.month, ...song(r), plays: r.plays })),
     voices: voiceStats(voices, voiced),
+    genres: genreStats(genres, genred),
+    releases: releaseStats(releaseYears, oldest),
   };
 }
 

@@ -1,7 +1,8 @@
 // Looks the songs of the listening history up on VocaDB and stores what the statistics need in the
-// website's database (tables song_meta + song_voices, through POST /1/admin/meta): the VocaDB song,
-// the VocaDB artist (for the link on the artist page) and the voice synthesizers singing it (the
-// "Voices" section on /music and the year in review). The worker itself never asks VocaDB.
+// website's database (tables song_meta, song_voices, song_genres, through POST /1/admin/meta): the
+// VocaDB song, the VocaDB artist (for the link on the artist page), the voice synthesizers singing
+// it ("Voices" on /music and the year in review), the year it came out ("Release years") and its
+// genres ("Genres"). The worker itself never asks VocaDB.
 //
 //   $env:SCROBBLE_TOKEN = "…"          (PowerShell; the same token as in the scrobbler apps)
 //   node scripts/vocadb-sync.mjs [--max 200] [--refresh] [--dry-run] [--url https://mikubeam.de]
@@ -11,8 +12,8 @@
 // now). --refresh looks every song up again. Matching is strict (scripts/lib/song-lookup.mjs,
 // vocadbFacts()): by the YouTube video it was played from, or by an exact title with the stored
 // artist credited – a song that doesn't fit counts as "not found" rather than getting wrong voices.
-// VocaDB asks for no more than a few thousand requests a day without asking first; a song takes 1–4
-// requests at about one per second, so the first sync of a long history is spread over a few runs
+// VocaDB asks for no more than a few thousand requests a day without asking first; a song takes 1–5
+// requests (one of them for the genres of a song found) at about one per second, so the first sync of a long history is spread over a few runs
 // (or days). Answers are cached in scripts/.cache for 30 days.
 
 import { createClient, songsOf } from "./lib/listens-core.mjs";
@@ -84,9 +85,14 @@ for (const [i, s] of todo.entries()) {
     if (facts.voices.length) voiced++;
     for (const v of facts.voices) voiceCount.set(v, (voiceCount.get(v) ?? 0) + s.listens);
   }
-  const label = facts ? `${facts.how === "video" ? "video" : "title"}: ${facts.voices.join(", ") || "no voice synthesizer"}` : "not found";
+  const label = facts
+    ? `${facts.how === "video" ? "video" : "title"}: ${facts.voices.join(", ") || "no voice synthesizer"}${facts.year ? ` · ${facts.year}` : ""}${facts.genres.length ? ` · ${facts.genres.join(", ")}` : ""}`
+    : "not found";
   console.log(`  ${String(i + 1).padStart(String(todo.length).length)}/${todo.length}  ${s.artist} – ${s.track}  →  ${label}`);
-  pending.push({ artist: s.artist, track: s.track, vocadbId: facts?.vocadbId ?? null, artistId: facts?.artistId ?? null, voices: facts?.voices ?? [] });
+  pending.push({
+    artist: s.artist, track: s.track, vocadbId: facts?.vocadbId ?? null, artistId: facts?.artistId ?? null,
+    voices: facts?.voices ?? [], year: facts?.year ?? null, genres: facts?.genres ?? [],
+  });
   if (pending.length >= BATCH) await flush();
 }
 await flush();

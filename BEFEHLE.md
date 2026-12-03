@@ -75,7 +75,7 @@ Die Website zeigt Änderungen, sobald ihr Cache abläuft. Das dauert bis zu eine
 | `node scripts/vocadb-sync.mjs` | Schlägt bis zu 200 noch unbekannte Songs (meistgehörte zuerst) auf VocaDB nach und speichert Stimmen und Künstler-ID für die Seiten |
 | `node scripts/vocadb-sync.mjs --max 50` | Dasselbe für höchstens 50 Songs |
 | `node scripts/vocadb-sync.mjs --dry-run` | Zeigt nur, was gefunden würde, speichert nichts |
-| `node scripts/vocadb-sync.mjs --refresh` | Schlägt alle Songs neu nach (z. B. nach vielen Korrekturen) |
+| `node scripts/vocadb-sync.mjs --refresh` | Schlägt alle Songs neu nach (z. B. nach vielen Korrekturen oder wenn neue Angaben wie Genres dazukommen); mit `--max 400` die 400 meistgehörten |
 
 Neue Songs kommen beim nächsten Lauf dazu; einfach ab und zu (etwa wöchentlich) ausführen.
 
