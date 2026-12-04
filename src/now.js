@@ -352,18 +352,19 @@ export async function getMusicPage(config, env, ctx, rangeName) {
     if (!stats) return null;
     const nowPlaying = current?.playing ? current : null;
     const { cover, withCover } = await pageCovers(env, ctx, [
-      ...stats.topSongs, ...stats.topArtists.map((a) => a.coverSong), ...recent,
+      ...stats.topSongs, ...stats.topArtists.map((a) => a.coverSong), ...recent, ...(stats.yearAgo?.songs ?? []),
       ...(nowPlaying ? [{ artist: nowPlaying.artist, name: nowPlaying.name, url: nowPlaying.url }] : []),
     ]);
-    const [topSongs, topArtists, recentList, nowCover] = await Promise.all([
+    const [topSongs, topArtists, recentList, nowCover, agoSongs] = await Promise.all([
       withCover(stats.topSongs, true),
       withCover(stats.topArtists, true, (a) => a.coverSong),
       withCover(recent, false),
       nowPlaying ? cover({ artist: nowPlaying.artist, name: nowPlaying.name, url: nowPlaying.url }, true) : null,
+      stats.yearAgo ? withCover(stats.yearAgo.songs, true) : null, // "A year ago" (yearago.js)
     ]);
     return {
       range,
-      stats: { ...stats, topSongs, topArtists },
+      stats: { ...stats, topSongs, topArtists, yearAgo: stats.yearAgo && { ...stats.yearAgo, songs: agoSongs } },
       recent: recentList,
       nowPlaying: nowPlaying && { ...nowPlaying, cover: nowCover },
     };

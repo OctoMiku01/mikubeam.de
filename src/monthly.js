@@ -1,8 +1,10 @@
 // Monthly recap: on the 1st of every month one Discord message sums up the previous calendar month
 // (Berlin time): plays, listening time, songs, artists, the change against the month before, top 5
 // songs and artists, new finds, the top voices, the days with music and the longest streak in the
-// month, with a link to /music. In January it also links the finished year in review. Same channel
-// and secret as the weekly recap (weekly.js), whose queries and helpers it reuses.
+// month, with a link to /music. In January it also links the finished year in review. "📅 A year
+// ago" shows the top songs and plays of the same month a year earlier (yearago.js), left out
+// without plays then. Same channel and secret as the weekly recap (weekly.js), whose queries and
+// helpers it reuses.
 //
 // The cron trigger runs every 5 minutes and calls sendMonthlyRecap(). Outside the 1st from 10:00
 // (Berlin time) on it returns after a date check, without touching D1. On the 1st it reads one flag
@@ -15,12 +17,14 @@ import { localOffset } from "./music.js";
 import { postToDiscord, webhookUrl } from "./watchdog.js";
 import {
   COLOR, NEW_ARTISTS, SITE, TOP_ARTISTS, TOP_SONGS, TOTALS, WRITE_FLAG, newFindsField, overview,
-  readFlag, topArtistsField, topSongsField, topVoices, voicesField,
+  name, plays, readFlag, topArtistsField, topSongsField, topVoices, voicesField,
 } from "./weekly.js";
+import { monthAgo, yearAgoField, yearAgoResult, yearAgoStatement } from "./yearago.js";
 
 export const SEND_HOUR = 10;
 const FLAG = "monthly-recap";
 const TOP = 5;
+const AGO_TOP = 3; // "A year ago" stays short, as in the weekly recap
 const DAY_MS = 86_400_000;
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
@@ -87,9 +91,11 @@ export function monthMessage(m, stats) {
   };
   // In January the month just summed up is December: its year is finished.
   const review = m.month === 11 && { name: `✦ ${m.year} in review`, value: `${SITE}/music/${m.year}` };
+  const ago = yearAgoField(stats.yearAgo, { name, plays });
   if (!totals.plays) {
     embed.description = "No music this month. 😴";
-    if (review) embed.fields = [review];
+    const fields = [ago, review].filter(Boolean);
+    if (fields.length) embed.fields = fields;
     return { embeds: [embed] };
   }
   const lines = overview(totals, previous, "last month");
@@ -103,6 +109,7 @@ export function monthMessage(m, stats) {
   if (finds) embed.fields.push(finds);
   const voices = voicesField(stats.voices);
   if (voices) embed.fields.push(voices);
+  if (ago) embed.fields.push(ago);
   if (review) embed.fields.push(review);
   return { embeds: [embed] };
 }
@@ -110,6 +117,7 @@ export function monthMessage(m, stats) {
 // The month's numbers in one D1 batch, or null while there is no listens table yet.
 async function monthStats(db, m) {
   const range = [m.start, m.end];
+  const ago = monthAgo(m);
   let rows;
   try {
     rows = await db.batch([
@@ -120,6 +128,7 @@ async function monthStats(db, m) {
       db.prepare(NEW_SONGS).bind(...range),
       db.prepare(NEW_ARTISTS).bind(...range),
       db.prepare(ACTIVE_DAYS).bind(...range),
+      yearAgoStatement(db, ago, AGO_TOP),
     ]);
   } catch (err) {
     if (/no such table/i.test(err.message)) return null;
@@ -140,6 +149,7 @@ async function monthStats(db, m) {
     activeDays: dayNumbers.length,
     streak: longestStreak(dayNumbers),
     voices: played ? await topVoices(db, ...range) : [],
+    yearAgo: yearAgoResult(rows[7], ago),
   };
 }
 

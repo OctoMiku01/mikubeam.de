@@ -813,6 +813,15 @@ function renderReleaseYears(releases, anim) {
     ${oldest}`;
 }
 
+// "A year ago this week / month": the top songs of the same window 52 weeks earlier (yearago.js),
+// only on the 7- and 30-day ranges and only when there were plays then.
+function renderYearAgo(ago, range, anim) {
+  if (!ago?.songs?.length) return "";
+  return `<h2 class="section"${anim()}>A year ago this ${range === "month" ? "month" : "week"}</h2>
+    <p class="year-ago-note"${anim()}>${esc(ago.label)} · ${compactNumber(ago.plays)} ${ago.plays === 1 ? "play" : "plays"}</p>
+    ${renderRankList(ago.songs.map((s) => ({ url: s.url, cover: s.cover, title: s.name, sub: s.artist, meta: `${s.plays}×`, metaTitle: `Plays (${ago.label})` })), anim, { className: "year-ago" })}`;
+}
+
 // A ranked list like "Top songs this week": [{ url, cover, title, sub, meta, metaTitle }].
 function renderRankList(items, anim, { ranked = true, className = "" } = {}) {
   return `<ol class="top-songs${className ? ` ${className}` : ""}"${anim()}>
@@ -885,6 +894,7 @@ function renderMusic(m, anim) {
       <section><h2 class="section"${anim()}>Top artists</h2>
       ${renderRankList(stats.topArtists.map((a) => ({ url: artistPath(a.name), cover: a.cover, title: a.name, sub: `${a.songs} ${a.songs === 1 ? "song" : "songs"}`, meta: playsWord(a.plays), metaTitle: `Plays (${period})`, trend: trendBadge(a.trend, period.toLowerCase()) })), anim)}</section>
     </div>
+    ${renderYearAgo(stats.yearAgo, range, anim)}
     ${recentHtml}`;
 }
 
@@ -1901,6 +1911,9 @@ function renderPage(c, origin, page) {
     .oldest-song { margin-top: 8px; font-size: .85rem; opacity: .8; }
     .oldest-song a { color: inherit; font-weight: 600; }
     .oldest-song a:hover, .oldest-song a:focus-visible { color: var(--accent); }
+    /* "A year ago this week": date range and plays under the heading, list as wide as the others */
+    .year-ago-note { margin: 2px 0 6px; font-size: .8rem; opacity: .7; }
+    .top-songs.year-ago { width: 100%; }
     /* "🔥 13 days in a row" under "Top songs this week" */
     .streak { margin-top: 4px; font-size: .85rem; font-weight: 600; opacity: .85; }
     /* "All music stats" as the last row of the top songs box, set off by a line */

@@ -14,6 +14,7 @@
 import { sameSecret } from "./presence.js";
 import { aliasKey, aliasMap, cleanSong } from "./normalize.js";
 import { songKey } from "./covers.js";
+import { rangeAgo, yearAgoResult, yearAgoStatement } from "./yearago.js";
 
 const MAX_BODY = 64 * 1024;
 const MAX_LISTENS = 100;
@@ -545,14 +546,15 @@ const STATS_OLDEST = OLDEST_SONG("l.played >= ?1");
 
 // Everything /music shows for a range, in one round trip to D1 (no covers yet, see now.js):
 // { totals, topSongs, topArtists, chart: { unit, buckets: [{ key, plays }] }, hours: [24 numbers],
-// heatmap: [7 rows, Monday first, × 24 hours], firstEver }
+// heatmap: [7 rows, Monday first, × 24 hours], firstEver, yearAgo (7 / 30 days, see yearago.js) }
 export async function getMusicStats(env, rangeName, limit = 10) {
   if (!env.DB) return null;
   const range = RANGES[rangeName] ?? RANGES.week;
   const since = range.ms ? Date.now() - range.ms : 0;
   const db = env.DB;
   const previous = range.ms ? since - range.ms : 0;
-  const [totals, songs, artists, chart, hours, ever, prevSongs, prevArtists, voices, voiced, genres, genred, releaseYears, oldest] = await withTables(db, () => db.batch([
+  const ago = rangeAgo(RANGES[rangeName] ? rangeName : "week", since, since + range.ms);
+  const [totals, songs, artists, chart, hours, ever, prevSongs, prevArtists, voices, voiced, genres, genred, releaseYears, oldest, agoSongs] = await withTables(db, () => db.batch([
     db.prepare(STATS_TOTALS).bind(since),
     db.prepare(STATS_TOP_SONGS).bind(since, limit),
     db.prepare(STATS_TOP_ARTISTS).bind(since, limit),
@@ -567,6 +569,7 @@ export async function getMusicStats(env, rangeName, limit = 10) {
     db.prepare(STATS_GENRED).bind(since),
     db.prepare(STATS_RELEASE_YEARS).bind(since),
     db.prepare(STATS_OLDEST).bind(since),
+    ...(ago ? [yearAgoStatement(db, ago, 5)] : []),
   ]));
   // Trends only when the history covers the whole previous period (otherwise everything is "new").
   const firstEver = ever.results[0]?.first ?? null;
@@ -605,6 +608,7 @@ export async function getMusicStats(env, rangeName, limit = 10) {
     releases: releaseStats(releaseYears, oldest),
     // The very first scrobble, for the links to each year in review.
     firstEver,
+    yearAgo: ago && yearAgoResult(agoSongs, ago),
   };
 }
 
