@@ -3,7 +3,7 @@
 // briefly in the Cloudflare cache; a source without credentials is simply skipped.
 
 import { getGames, getTopGames as topGamesFromDb } from "./presence.js";
-import { getArtist, getListeningStreak, getMusic, getMusicStats, getRecentListens, getRecentSongs, getTopListens, getYearReview, RANGES, videoId } from "./music.js";
+import { getArtist, getListeningStreak, getMusic, getMusicStats, getRecentListens, getRecentSongs, getSong, getTopListens, getVoice, getYearReview, RANGES, videoId } from "./music.js";
 import { blockYoutube, songKey, storedCover, storedCovers, storeCover, youtubeBlocked } from "./covers.js";
 
 const CACHE = "https://cache.mikubeam.internal/now/";
@@ -416,6 +416,41 @@ export async function getArtistPage(config, env, ctx, name) {
     return { ...artist, songs, recent };
   } catch (err) {
     console.warn(`Artist page: ${err.message}`);
+    return null;
+  }
+}
+
+// The same lower-casing as SQLite's lower() (ASCII only), for cache keys.
+const asciiLower = (s) => s.replace(/[A-Z]+/g, (x) => x.toLowerCase());
+
+// /music/song/<artist>/<track>: one song's numbers with its cover (see getSong), kept an hour.
+// { found: false } for a song never scrobbled (cached as well); null if not set up or failed.
+export async function getSongPage(config, env, ctx, artist, track) {
+  if (!config.now?.music || !env.DB) return null;
+  try {
+    const key = encodeURIComponent(`${asciiLower(artist)}|${asciiLower(track)}`).slice(0, 400);
+    const song = await cached(`music-song-${key}`, 3600, async () => (await getSong(env, artist, track)) ?? { found: false });
+    if (song.found === false) return song;
+    const { cover } = await pageCovers(env, ctx, [song]);
+    return { ...song, cover: await cover(song, true) };
+  } catch (err) {
+    console.warn(`Song page: ${err.message}`);
+    return null;
+  }
+}
+
+// /music/voice/<name>: the songs and artists of one voice synthesizer with covers (see getVoice),
+// kept an hour. { found: false } and null as for the song pages.
+export async function getVoicePage(config, env, ctx, name) {
+  if (!config.now?.music || !env.DB) return null;
+  try {
+    const voice = await cached(`music-voice-${encodeURIComponent(asciiLower(name)).slice(0, 400)}`, 3600, async () => (await getVoice(env, name)) ?? { found: false });
+    if (voice.found === false) return voice;
+    const { withCover } = await pageCovers(env, ctx, [...voice.songs, ...voice.artists.map((a) => a.coverSong)]);
+    const [songs, artists] = await Promise.all([withCover(voice.songs, true), withCover(voice.artists, true, (a) => a.coverSong)]);
+    return { ...voice, songs, artists };
+  } catch (err) {
+    console.warn(`Voice page: ${err.message}`);
     return null;
   }
 }

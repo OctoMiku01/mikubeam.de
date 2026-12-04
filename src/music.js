@@ -835,3 +835,131 @@ export async function getArtist(env, name, { songs: songLimit = 50, recent: rece
     voices: voiceStats(voices, voiced),
   };
 }
+
+// Estimated listening time of a totals row: known lengths plus the average for the rest.
+function estimatedMs(t) {
+  const untimed = t.plays - (t.timed ?? 0);
+  const average = t.timed ? t.ms / t.timed : DEFAULT_LENGTH_MS;
+  return { ms: Math.round((t.ms ?? 0) + untimed * average), estimated: untimed > 0 };
+}
+
+// ---------- Song pages for /music/song/<artist>/<track> ----------
+
+// Matched like the artist pages: lower() on both sides, as everywhere else.
+const BY_SONG = "lower(artist) = lower(?1) AND lower(track) = lower(?2)";
+const SONG_TOTALS = `SELECT COUNT(*) AS plays, COALESCE(SUM(duration), 0) AS ms, COUNT(duration) AS timed, MIN(played) AS first, MAX(played) AS last FROM listens WHERE ${BY_SONG}`;
+const SONG_MONTHS = `SELECT strftime('%Y-%m', ${LOCAL} / 1000, 'unixepoch') AS bucket, COUNT(*) AS plays FROM listens WHERE ${BY_SONG} GROUP BY bucket`;
+const SONG_HEAT = HEAT(BY_SONG);
+// The latest plays: the spelling of the newest one, and the newest video link.
+const SONG_RECENT = `SELECT artist, track, url, played FROM listens WHERE ${BY_SONG} ORDER BY played DESC LIMIT 20`;
+// Place among all songs by plays (ties share the better place).
+const SONG_RANK = `SELECT COUNT(*) + 1 AS rank FROM (SELECT COUNT(*) AS plays FROM listens GROUP BY lower(artist), lower(track))
+  WHERE plays > (SELECT COUNT(*) FROM listens WHERE ${BY_SONG})`;
+// What the VocaDB sync stored (keys are lower() of the stored names, like ?1 / ?2 after lower()).
+const SONG_META = "SELECT vocadb_id, year FROM song_meta WHERE artist = lower(?1) AND track = lower(?2)";
+const SONG_VOICES = "SELECT voice FROM song_voices WHERE artist = lower(?1) AND track = lower(?2) ORDER BY voice";
+const SONG_GENRES = "SELECT genre FROM song_genres WHERE artist = lower(?1) AND track = lower(?2) ORDER BY genre";
+
+// { vocadbId, year, voices, genres } of a song; an error here only costs these, not the page.
+async function songFacts(db, artist, track) {
+  try {
+    const [meta, voices, genres] = await withTables(db, () => db.batch([
+      db.prepare(SONG_META).bind(artist, track),
+      db.prepare(SONG_VOICES).bind(artist, track),
+      db.prepare(SONG_GENRES).bind(artist, track),
+    ]));
+    const m = meta.results[0] ?? {};
+    return {
+      vocadbId: Number.isInteger(m.vocadb_id) ? m.vocadb_id : null,
+      year: Number.isInteger(m.year) ? m.year : null,
+      voices: voices.results.map((r) => r.voice),
+      genres: genres.results.map((r) => r.genre),
+    };
+  } catch (err) {
+    console.warn(`Song facts: ${err.message}`);
+    return { vocadbId: null, year: null, voices: [], genres: [] };
+  }
+}
+
+// Everything /music/song/<artist>/<track> shows, in one round trip to D1 (plus the VocaDB facts):
+// { name, artist, url, rank, totals: { plays, ms, estimated, first, last }, chart, hours,
+//   vocadbId, year, voices, genres } – or null if the song was never scrobbled.
+export async function getSong(env, artist, track) {
+  if (!env.DB || !artist || !track) return null;
+  const db = env.DB;
+  const [[totals, months, hours, recent, rank], facts] = await Promise.all([
+    withTables(db, () => db.batch([
+      db.prepare(SONG_TOTALS).bind(artist, track),
+      db.prepare(SONG_MONTHS).bind(artist, track),
+      db.prepare(SONG_HEAT).bind(artist, track),
+      db.prepare(SONG_RECENT).bind(artist, track),
+      db.prepare(SONG_RANK).bind(artist, track),
+    ])),
+    songFacts(db, artist, track),
+  ]);
+  const t = totals.results[0] ?? {};
+  if (!t.plays) return null;
+  const latest = recent.results[0] ?? { artist, track };
+  const url = recent.results.find((r) => r.url)?.url ?? null;
+  return {
+    name: latest.track,
+    artist: latest.artist,
+    url: songUrl(latest.artist, latest.track, url),
+    video: url,
+    rank: rank.results[0]?.rank ?? null,
+    totals: { plays: t.plays, ...estimatedMs(t), first: t.first ?? null, last: t.last ?? null },
+    chart: { unit: "month", buckets: months.results.map((r) => ({ key: r.bucket, plays: r.plays })) },
+    hours: heat(hours.results).hours,
+    ...facts,
+  };
+}
+
+// ---------- Voice pages for /music/voice/<name> ----------
+
+// Plays of songs a voice sings (song_voices from the VocaDB sync), joined like VOICES above. The
+// name matches regardless of ASCII case.
+const VOICE_JOIN = "FROM listens l JOIN song_voices v ON v.artist = lower(l.artist) AND v.track = lower(l.track) WHERE v.voice = ?1 COLLATE NOCASE";
+const VOICE_TOTALS = `SELECT MIN(v.voice) AS voice, COUNT(*) AS plays, COALESCE(SUM(l.duration), 0) AS ms, COUNT(l.duration) AS timed,
+  COUNT(DISTINCT v.artist || char(31) || v.track) AS songs, COUNT(DISTINCT v.artist) AS artists, MIN(l.played) AS first, MAX(l.played) AS last ${VOICE_JOIN}`;
+const VOICE_SONGS = `SELECT l.artist, l.track, l.url, COUNT(*) AS plays, MAX(l.played) AS last ${VOICE_JOIN} GROUP BY v.artist, v.track ORDER BY plays DESC, last DESC LIMIT ?2`;
+// The artists with the voice's songs, each with its most played one (for the cover), like STATS_ARTISTS.
+const VOICE_ARTISTS = `WITH songs AS (
+    SELECT l.artist, l.track, l.url, v.artist AS a, COUNT(*) AS plays, MAX(l.played) AS last ${VOICE_JOIN} GROUP BY v.artist, v.track
+  ), ranked AS (
+    SELECT artist, track, url, SUM(plays) OVER w AS total, COUNT(*) OVER w AS songs, MAX(last) OVER w AS last,
+      ROW_NUMBER() OVER (PARTITION BY a ORDER BY plays DESC, last DESC) AS rn
+    FROM songs WINDOW w AS (PARTITION BY a)
+  )
+  SELECT artist, track, url, total, songs FROM ranked WHERE rn = 1 ORDER BY total DESC, last DESC LIMIT ?2`;
+const VOICE_MONTHS = `SELECT strftime('%Y-%m', ${LOCAL} / 1000, 'unixepoch') AS bucket, COUNT(*) AS plays ${VOICE_JOIN} GROUP BY bucket`;
+const VOICE_HEAT = `SELECT CAST(strftime('%w', ${LOCAL} / 1000, 'unixepoch') AS INTEGER) AS weekday, CAST((${LOCAL} % 86400000) / 3600000 AS INTEGER) AS hour, COUNT(*) AS plays ${VOICE_JOIN} GROUP BY weekday, hour`;
+// Other voices in the same songs (duets), by plays of the shared songs.
+const VOICE_PARTNERS = `SELECT p.voice, COUNT(*) AS plays ${VOICE_JOIN.replace("WHERE", "JOIN song_voices p ON p.artist = v.artist AND p.track = v.track AND p.voice <> v.voice WHERE")}
+  GROUP BY p.voice ORDER BY plays DESC LIMIT 8`;
+
+// Everything /music/voice/<name> shows, in one round trip to D1 (covers are added in now.js):
+// { name, totals: { plays, ms, estimated, songs, artists, first, last }, songs, artists, chart,
+//   hours, partners: { list, plays } } – or null if no played song is known to use the voice.
+export async function getVoice(env, name, { songs: songLimit = 20, artists: artistLimit = 10 } = {}) {
+  if (!env.DB || !name) return null;
+  const db = env.DB;
+  const [totals, songs, artists, months, hours, partners] = await withTables(db, () => db.batch([
+    db.prepare(VOICE_TOTALS).bind(name),
+    db.prepare(VOICE_SONGS).bind(name, songLimit),
+    db.prepare(VOICE_ARTISTS).bind(name, artistLimit),
+    db.prepare(VOICE_MONTHS).bind(name),
+    db.prepare(VOICE_HEAT).bind(name),
+    db.prepare(VOICE_PARTNERS).bind(name),
+  ]));
+  const t = totals.results[0] ?? {};
+  if (!t.plays) return null;
+  return {
+    name: t.voice ?? name,
+    totals: { plays: t.plays, ...estimatedMs(t), songs: t.songs ?? 0, artists: t.artists ?? 0, first: t.first ?? null, last: t.last ?? null },
+    songs: songs.results.map((r) => ({ name: r.track, artist: r.artist, url: songUrl(r.artist, r.track, r.url), plays: r.plays })),
+    artists: artists.results.map((r) => ({ name: r.artist, plays: r.total, songs: r.songs, coverSong: { artist: r.artist, name: r.track, url: songUrl(r.artist, r.track, r.url) } })),
+    chart: { unit: "month", buckets: months.results.map((r) => ({ key: r.bucket, plays: r.plays })) },
+    hours: heat(hours.results).hours,
+    partners: { list: partners.results.map((r) => ({ name: r.voice, plays: r.plays })), plays: t.plays },
+  };
+}

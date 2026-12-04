@@ -18,7 +18,7 @@ import {
   readFlag, topArtistsField, topSongsField, topVoices, voicesField,
 } from "./weekly.js";
 
-const SEND_HOUR = 10;
+export const SEND_HOUR = 10;
 const FLAG = "monthly-recap";
 const TOP = 5;
 const DAY_MS = 86_400_000;

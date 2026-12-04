@@ -22,8 +22,8 @@ import { getListeningStreak, localOffset, READ_REVIEWED } from "./music.js";
 import { findSuspicious } from "./suspicious.js";
 import { postToDiscord, webhookUrl } from "./watchdog.js";
 
-const SEND_HOUR = 20;
-const CHECK_MINUTE = SEND_HOUR * 60 - 10; // 19:50: the check gets the two runs before sending
+export const SEND_HOUR = 20;
+export const CHECK_MINUTE = SEND_HOUR * 60 - 10; // 19:50: the check gets the two runs before sending
 const FLAG = "weekly-recap";
 const CHECK_FLAG = "weekly-check:"; // + local day number of the Monday
 const DAY_MS = 86_400_000;
