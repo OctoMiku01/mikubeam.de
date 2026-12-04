@@ -819,7 +819,7 @@ function renderYearAgo(ago, range, anim) {
   if (!ago?.songs?.length) return "";
   return `<h2 class="section"${anim()}>A year ago this ${range === "month" ? "month" : "week"}</h2>
     <p class="year-ago-note"${anim()}>${esc(ago.label)} · ${compactNumber(ago.plays)} ${ago.plays === 1 ? "play" : "plays"}</p>
-    ${renderRankList(ago.songs.map((s) => ({ url: s.url, cover: s.cover, title: s.name, sub: s.artist, meta: `${s.plays}×`, metaTitle: `Plays (${ago.label})` })), anim, { className: "year-ago" })}`;
+    ${renderRankList(ago.songs.map((s) => ({ url: songPath(s.artist, s.name), cover: s.cover, title: s.name, sub: s.artist, meta: `${s.plays}×`, metaTitle: `Plays (${ago.label})` })), anim, { className: "year-ago" })}`;
 }
 
 // A ranked list like "Top songs this week": [{ url, cover, title, sub, meta, metaTitle }].

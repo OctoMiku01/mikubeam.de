@@ -27,7 +27,7 @@ Die häufigsten Werkzeuge als `.bat`-Dateien: im Explorer doppelklicken, das Fen
 
 | Aufgabe | Wann | Was |
 |---|---|---|
-| `listening-history backup` | sonntags 12:00 | Backup des Hörverlaufs (über `install-task.ps1` im Repo `listening-history` daneben) |
+| `listening-history backup` | sonntags 12:00 | Backup des Hörverlaufs, der Korrekturen und der „Looks right“-Markierungen (über `install-task.ps1` im Repo `listening-history` daneben) |
 | `mikubeam vocadb-sync` | sonntags 13:00 | VocaDB-Abgleich der neuen Songs (`tools\vocadb-sync-task.ps1`, Log in `tools\vocadb-sync.log`, Windows-Meldung bei Fehlern) |
 
 War der PC zu der Zeit aus, laufen sie, sobald er wieder an ist (nur angemeldet und mit Netz). `-List` zeigt Status, nächsten und letzten Lauf, `-Remove` entfernt beide. Sofort starten: `Start-ScheduledTask -TaskName "mikubeam vocadb-sync"`. Nach dem Verschieben der Repos einfach erneut ausführen.
@@ -103,6 +103,9 @@ Neue Songs kommen beim nächsten Lauf dazu; einfach ab und zu (etwa wöchentlich
 | `node scripts/restore-aliases.mjs aliases.json --dry-run` | Zeigt, welche Korrekturen zurückgespielt würden |
 | `node scripts/restore-aliases.mjs aliases.json` | Spielt die Korrekturen zurück. Danach im Website-Repo `node scripts/listens.mjs clean` ausführen |
 | `node scripts/backup-aliases.mjs --out aliases.json` | Sichert nur die Korrekturen |
+| `node scripts/restore-reviewed.mjs reviewed.json --dry-run` | Zeigt, welche als richtig markierten Songs auf der Website fehlen und zurückgespielt würden |
+| `node scripts/restore-reviewed.mjs reviewed.json` | Spielt fehlende „Looks right“-Markierungen zurück (entfernt keine) |
+| `node scripts/backup-reviewed.mjs --out reviewed.json` | Sichert nur die als richtig markierten Songs |
 | `node scripts/check-shrink.mjs <alt.json> <neu.json>` | Prüft, ob ein neues Backup zu viele Einträge verloren hat |
 | `git log -- listens.json` | Listet ältere Backup-Versionen auf |
 | `git show <Commit>:listens.json > alt.json` | Holt eine ältere Version als Datei |
