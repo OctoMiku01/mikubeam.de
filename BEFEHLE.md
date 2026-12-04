@@ -38,11 +38,11 @@ War der PC zu der Zeit aus, laufen sie, sobald er wieder an ist (nur angemeldet 
 
 | Befehl | Was er tut |
 |---|---|
-| `node scripts/fix-ui.mjs` | Öffnet die lokale Korrekturseite (`http://127.0.0.1:5178`) mit den Reitern Suspicious songs, Search, Corrections und Clean history |
+| `node scripts/fix-ui.mjs` | Öffnet die lokale Korrekturseite (`http://127.0.0.1:5178`) mit den Reitern Suspicious songs, Not on VocaDB, Search, Corrections und Clean history |
 | `node scripts/fix-ui.mjs --port 5200` | Startet die Seite auf einem anderen Port |
 | `node scripts/fix-ui.mjs --no-open` | Startet sie, ohne den Browser zu öffnen |
 
-Auf der Seite holt „Look up“ (pro Song) bzw. „Look up all“ Vorschläge aus VocaDB und MusicBrainz; „Use“ füllt die Felder, gespeichert wird erst mit „Save“. Beenden mit `Strg+C` im Terminal.
+Auf der Seite holt „Look up“ (pro Song) bzw. „Look up all“ Vorschläge aus VocaDB und MusicBrainz; „Use“ füllt die Felder, gespeichert wird erst mit „Save“. Der Reiter „Not on VocaDB“ (mit Anzahl) listet die Songs, die `vocadb-sync.mjs` nachgeschlagen, aber nicht gefunden hat, meistgehörte zuerst – oft falsch zerlegte Videotitel, die man dort wie unter Suspicious songs korrigiert; „Looks right“ blendet echte Nicht-VocaDB-Songs dauerhaft aus. Nach einer Korrektur schlägt der nächste `vocadb-sync`-Lauf den neuen Namen nach, oder sofort per „Look up on VocaDB again“. Beenden mit `Strg+C` im Terminal.
 
 ### Im Terminal (`scripts/listens.mjs`)
 

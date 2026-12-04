@@ -1,6 +1,7 @@
 // A local browser page for correcting the listening history, the same as scripts/listens.mjs but
-// with forms instead of copied commands: suspicious songs with their suggested fix, search with
-// rename and delete, the list of corrections, and cleaning the whole history.
+// with forms instead of copied commands: suspicious songs with their suggested fix, songs
+// scripts/vocadb-sync.mjs didn't find on VocaDB, search with rename and delete, the list of
+// corrections, and cleaning the whole history.
 //
 //   $env:SCROBBLE_TOKEN = "…"          (PowerShell; the same token as in the scrobbler apps)
 //   node scripts/fix-ui.mjs [--url https://mikubeam.de] [--port 5178] [--no-open]
@@ -17,10 +18,10 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import {
-  UNKNOWN_ARTIST, applyClean, createClient, deleteListens, matchListens, planClean, planCleanFor, removeAlias,
+  UNKNOWN_ARTIST, applyClean, createClient, deleteListens, matchListens, notFoundSongs, planClean, planCleanFor, removeAlias,
   markReviewed, setArtistAlias, setSongAlias, songsOf, suggestion, suspiciousSongs, unmarkReviewed,
 } from "./lib/listens-core.mjs";
-import { lookupSong } from "./lib/song-lookup.mjs";
+import { lookupSong, vocadbFacts } from "./lib/song-lookup.mjs";
 
 const argv = process.argv.slice(2);
 const flags = new Map();
@@ -57,9 +58,22 @@ const songKey = (artist, track) => `${artist}\u001f${track}`.toLowerCase();
 // cleans at once would work on the same listens.
 let writing = Promise.resolve();
 function exclusive(task) {
-  const run = writing.then(task);
+  const run = writing.then(task).finally(() => { historyLoad = null; });
   writing = run.catch(() => {});
   return run;
+}
+
+// Every listen, shared for a few seconds: the page loads the suspicious and the not-found songs at
+// the same time, and both need the whole history (one load instead of two). A change made here
+// starts anew (see exclusive()).
+const HISTORY_REUSE_MS = 5000;
+let historyLoad = null;
+function loadHistory() {
+  if (historyLoad && Date.now() - historyLoad.at < HISTORY_REUSE_MS) return historyLoad.promise;
+  const load = { at: Infinity, promise: client.allListens() }; // reused while it runs, too
+  historyLoad = load;
+  load.promise.then(() => { load.at = Date.now(); }, () => { if (historyLoad === load) historyLoad = null; });
+  return load.promise;
 }
 
 class UserError extends Error {}
@@ -92,7 +106,7 @@ function rememberSongs(listens) {
 const ENDPOINTS = {
   // listens.mjs suspicious [--all], without the songs hidden in this session.
   async suspicious({ all }) {
-    const [history, reviewedRows] = await Promise.all([client.allListens(), client.reviewedRows()]);
+    const [history, reviewedRows] = await Promise.all([loadHistory(), client.reviewedRows()]);
     const { found, songs, reviewed } = suspiciousSongs(rememberSongs(history), reviewedRows);
     const visible = found.filter((s) => !hidden.has(songKey(s.artist, s.track)));
     const shown = all ? visible : visible.slice(0, SHOWN);
@@ -113,6 +127,55 @@ const ENDPOINTS = {
         sent: s.sent.filter(([a, t]) => a !== s.artist || t !== s.track),
         suggestion: suggestion(s),
       })),
+    };
+  },
+
+  // Songs vocadb-sync.mjs looked up but VocaDB didn't know, most played first: often a video title
+  // split wrongly, else a song VocaDB has no entry for. Joined here from the listens and GET
+  // /1/admin/meta, so the worker only reads its rows.
+  async notFound({ all }) {
+    const [history, metaRows, reviewedRows] = await Promise.all([loadHistory(), client.metaRows(), client.reviewedRows()]);
+    const { found, looked, reviewed } = notFoundSongs(rememberSongs(history), metaRows, reviewedRows);
+    const shown = all ? found : found.slice(0, SHOWN);
+    return {
+      found: found.length,
+      listens: found.reduce((sum, s) => sum + s.listens, 0),
+      looked,
+      reviewed,
+      more: found.length - shown.length,
+      list: shown.map((s) => ({
+        artist: s.artist,
+        track: s.track,
+        listens: s.listens,
+        last: s.last.played,
+        checked: s.checked,
+        video: s.videos[0] ?? null,
+        sent: s.sent.filter(([a, t]) => a !== s.artist || t !== s.track),
+      })),
+    };
+  },
+
+  // vocadb-sync.mjs for one song (e.g. right after correcting its name): looks it up on VocaDB as
+  // strictly as the sync does and stores the result the same way (POST /1/admin/meta).
+  async vocadbAgain(body) {
+    const artist = str(body.artist);
+    const track = str(body.track);
+    if (!artist || !track) throw new UserError("artist and track are needed");
+    rememberSongs(await loadHistory());
+    const song = knownSongs.get(songKey(artist, track));
+    if (!song) throw new UserError(`"${artist} – ${track}" isn't in the history under this name; the next vocadb-sync run looks up whatever it is called now.`);
+    const facts = await vocadbFacts({ artist: song.artist, track: song.track, videos: song.videos });
+    await client.api("meta", {
+      set: [{
+        artist: song.artist, track: song.track, vocadbId: facts?.vocadbId ?? null, artistId: facts?.artistId ?? null,
+        voices: facts?.voices ?? [], year: facts?.year ?? null, genres: facts?.genres ?? [],
+      }],
+    });
+    return {
+      artist: song.artist,
+      track: song.track,
+      found: Boolean(facts),
+      ...(facts && { how: facts.how, voices: facts.voices, year: facts.year, genres: facts.genres, url: `https://vocadb.net/S/${facts.vocadbId}` }),
     };
   },
 
@@ -396,6 +459,8 @@ label.check { display: inline-flex; align-items: center; gap: 6px; color: var(--
 .current .name .sep { color: var(--muted); font-weight: 400; }
 .meta { color: var(--muted); font-size: 13px; }
 .meta b { color: var(--text); font-weight: 600; }
+.meta a, .status a { color: var(--accent); }
+nav .count { color: var(--muted); font-weight: 400; }
 .reasons { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .reason { font-size: 12px; background: var(--accent-soft); border-radius: 999px; padding: 1px 8px; }
 .sent { font-size: 13px; color: var(--muted); margin-top: 6px; overflow-wrap: anywhere; }
@@ -448,6 +513,7 @@ h2.sub { font-size: 16px; margin: 28px 0 4px; }
   <div class="bar"><h1>Listening history <span>fixes</span></h1><span class="site" id="site"></span></div>
   <nav role="tablist">
     <button role="tab" data-tab="suspicious" aria-selected="true">Suspicious songs</button>
+    <button role="tab" data-tab="notfound" aria-selected="false">Not on VocaDB <span class="count" id="notfound-count"></span></button>
     <button role="tab" data-tab="search" aria-selected="false">Search</button>
     <button role="tab" data-tab="aliases" aria-selected="false">Corrections</button>
     <button role="tab" data-tab="clean" aria-selected="false">Clean history</button>
@@ -464,6 +530,18 @@ h2.sub { font-size: 16px; margin: 28px 0 4px; }
     </div>
     <p class="note">Songs the scrobblers probably split wrongly from a YouTube video title. The fields hold the suggested fix; an orange field means the real artist is unknown and has to be filled in. Saving sets a correction (also for future scrobbles) and applies it to the whole history, like <code>listens.mjs rename-song</code>. “Look up” asks VocaDB (by the YouTube video, else by title) and MusicBrainz; a suggestion fills the fields with “Use”.</p>
     <div class="list" id="suspicious-list"></div>
+  </section>
+
+  <section id="tab-notfound" hidden>
+    <div class="toolbar">
+      <button id="reload-notfound">Reload</button>
+      <label class="check"><input type="checkbox" id="notfound-all"> Show all (not only the 40 most played)</label>
+      <button id="notfound-lookup-all" title="Ask VocaDB and MusicBrainz about every song shown (about one request per second)">Look up all</button>
+      <span class="summary" id="notfound-summary">Loading…</span>
+    </div>
+    <p class="note">Songs <code>vocadb-sync.mjs</code> looked up but didn't find on VocaDB, most played first: often a video title split wrongly (fix it as under Suspicious songs), else a song VocaDB doesn't know – “Looks right” leaves it out here and under Suspicious songs.</p>
+    <p class="note">After a correction is saved, the next vocadb-sync run looks the song up again under its new name.</p>
+    <div class="list" id="notfound-list"></div>
   </section>
 
   <section id="tab-search" hidden>
@@ -557,7 +635,7 @@ function setStatus(node, kind, text) {
 const cleanText = (c) => c ? " " + plural(c.done.renamed, "listen") + " renamed" + (c.done.removed ? ", " + plural(c.done.removed, "duplicate") + " removed" : "") + "." : "";
 
 // ---- tabs (the open one is kept in the URL hash, so a reload stays on it) ----
-const TABS = ["suspicious", "search", "aliases", "clean"];
+const TABS = ["suspicious", "notfound", "search", "aliases", "clean"];
 const loaded = new Set();
 function showTab(name) {
   if (!TABS.includes(name)) name = "suspicious";
@@ -573,7 +651,8 @@ function showTab(name) {
 for (const b of document.querySelectorAll("nav button")) b.addEventListener("click", () => showTab(b.dataset.tab));
 
 // ---- the rename form, used by suspicious songs and search results ----
-// song: { artist, track }; start: { artist, title, unknownArtist, everySong }; onSaved(result).
+// song: { artist, track }; start: { artist, title, unknownArtist, everySong };
+// onSaved(result, { artist, title }) with the name the song has now.
 function renameForm(song, start, onSaved) {
   const artist = el("input", { type: "text", value: start.artist, placeholder: start.unknownArtist ? "real artist?" : "", class: start.unknownArtist ? "unknown" : "", spellcheck: "false" });
   const title = el("input", { type: "text", value: start.title, spellcheck: "false" });
@@ -624,7 +703,7 @@ function renameForm(song, start, onSaved) {
     try {
       const result = await call("rename", { artist: song.artist, track: song.track, newArtist: artist.value, newTrack: title.value, everySong: every.checked });
       setStatus(status, "ok", "Saved: " + result.message + cleanText(result.clean));
-      onSaved?.(result);
+      onSaved?.(result, { artist: artist.value.trim(), title: every.checked ? song.track : title.value.trim() });
     } catch (err) {
       setStatus(status, "error", err.message);
       save.disabled = false;
@@ -676,21 +755,7 @@ function suspiciousCard(s) {
       skip.disabled = false;
     }
   });
-  // Stays left out (also in the weekly recap) until unmarked in the Corrections tab.
-  const ok = el("button", { title: "The names are right: leave this song out from now on (saved, unlike Skip)" }, "Looks right");
-  ok.addEventListener("click", async () => {
-    ok.disabled = true;
-    try {
-      await call("markOk", { artist: s.artist, track: s.track });
-      card.classList.add("saved");
-      setStatus(status, "ok", "Marked as right – left out from now on (undo under Corrections).");
-      setTimeout(() => card.remove(), 2000);
-      if (loaded.has("aliases")) loadReviewed();
-    } catch (err) {
-      setStatus(status, "error", err.message);
-      ok.disabled = false;
-    }
-  });
+  const ok = looksRight(s, card, status);
   card.append(
     el("div", { class: "current" },
       songName(s.artist, s.track),
@@ -704,19 +769,42 @@ function suspiciousCard(s) {
   return card;
 }
 
+// The "Looks right" button of a song card: the song stays left out (of suspicious songs, the songs
+// not on VocaDB and the weekly recap) until unmarked in the Corrections tab.
+function looksRight(s, card, status, onMarked) {
+  const ok = el("button", { title: "The names are right: leave this song out from now on (saved, unlike Skip)" }, "Looks right");
+  ok.addEventListener("click", async () => {
+    ok.disabled = true;
+    try {
+      await call("markOk", { artist: s.artist, track: s.track });
+      card.classList.add("saved");
+      setStatus(status, "ok", "Marked as right – left out from now on (undo under Corrections).");
+      setTimeout(() => card.remove(), 2000);
+      if (loaded.has("aliases")) loadReviewed();
+      onMarked?.();
+    } catch (err) {
+      setStatus(status, "error", err.message);
+      ok.disabled = false;
+    }
+  });
+  return ok;
+}
+
 // One song after the other: the server asks VocaDB / MusicBrainz at most about once a second anyway.
-$("lookup-all").addEventListener("click", async () => {
-  const button = $("lookup-all");
-  const cards = [...$("suspicious-list").children].filter((c) => c.runLookup);
-  button.disabled = true;
-  for (const [i, card] of cards.entries()) {
-    if (!card.isConnected) continue;
-    button.textContent = "Looking up " + (i + 1) + "/" + cards.length + "…";
-    await card.runLookup();
-  }
-  button.textContent = "Look up all";
-  button.disabled = false;
-});
+function lookupAll(button, list) {
+  button.addEventListener("click", async () => {
+    const cards = [...list.children].filter((c) => c.runLookup);
+    button.disabled = true;
+    for (const [i, card] of cards.entries()) {
+      if (!card.isConnected) continue;
+      button.textContent = "Looking up " + (i + 1) + "/" + cards.length + "…";
+      await card.runLookup();
+    }
+    button.textContent = "Look up all";
+    button.disabled = false;
+  });
+}
+lookupAll($("lookup-all"), $("suspicious-list"));
 $("reload-suspicious").addEventListener("click", loadSuspicious);
 $("show-all").addEventListener("change", loadSuspicious);
 $("unhide").addEventListener("click", async () => {
@@ -724,7 +812,76 @@ $("unhide").addEventListener("click", async () => {
   loadSuspicious();
 });
 
-// ---- 2. search ----
+// ---- 2. not on VocaDB ----
+let notFoundLeft = 0;
+const showNotFoundCount = () => { $("notfound-count").textContent = "(" + notFoundLeft + ")"; };
+async function loadNotFound() {
+  const list = $("notfound-list");
+  $("notfound-summary").textContent = "Loading…";
+  try {
+    const data = await call("notFound", { all: $("notfound-all").checked });
+    notFoundLeft = data.found;
+    showNotFoundCount();
+    $("notfound-summary").textContent = data.found + " of " + data.looked + " songs looked up (" + plural(data.listens, "listen") + ") not found on VocaDB"
+      + (data.reviewed ? " · " + data.reviewed + " marked as right" : "") + (data.more ? " · " + data.more + " more with “Show all”" : "");
+    list.replaceChildren(...data.list.map(notFoundCard));
+    if (!data.list.length) list.append(el("div", { class: "empty" }, data.looked ? "Every song looked up so far is on VocaDB (or marked as right)." : "No song looked up yet – run vocadb-sync.mjs first."));
+  } catch (err) {
+    $("notfound-count").textContent = "";
+    $("notfound-summary").textContent = "";
+    list.replaceChildren(el("div", { class: "status error" }, "Could not load: " + err.message));
+  }
+}
+
+function notFoundCard(s) {
+  const card = el("div", { class: "card song" });
+  const gone = () => { notFoundLeft--; showNotFoundCount(); };
+  const { form, save, status, lookup, runLookup } = renameForm(s, { artist: s.artist, title: s.track }, (result, now) => {
+    card.classList.add("saved");
+    ok.disabled = true;
+    gone();
+    // The new name has no VocaDB result yet: the next vocadb-sync run looks it up, or this button now.
+    const again = el("button", { title: "Look the new name up on VocaDB now and save the result, as vocadb-sync does" }, "Look up on VocaDB again");
+    again.addEventListener("click", async () => {
+      again.disabled = true;
+      setStatus(status, "busy", "Asking VocaDB about " + now.artist + " – " + now.title + "…");
+      try {
+        const r = await call("vocadbAgain", { artist: now.artist, track: now.title });
+        if (r.found) {
+          setStatus(status, "ok", "Found on VocaDB (by " + r.how + "): " + (r.voices.join(", ") || "no voice synthesizer")
+            + (r.year ? " · " + r.year : "") + (r.genres.length ? " · " + r.genres.join(", ") : "") + " – saved. ");
+          status.append(el("a", { href: r.url, target: "_blank", rel: "noopener noreferrer" }, "open"));
+        } else {
+          setStatus(status, "ok", "Still not on VocaDB as " + r.artist + " – " + r.track + " (saved; vocadb-sync tries again in 30 days).");
+        }
+      } catch (err) {
+        setStatus(status, "error", err.message);
+        again.disabled = false;
+      }
+    });
+    actions.append(again);
+  });
+  const ok = looksRight(s, card, status, gone);
+  const actions = el("div", { class: "actions" }, save, lookup, ok);
+  card.append(
+    el("div", { class: "current" },
+      songName(s.artist, s.track),
+      el("div", { class: "meta" }, el("b", {}, s.listens + "×"), " · last " + when(s.last),
+        s.video ? [" · ", el("a", { href: "https://www.youtube.com/watch?v=" + encodeURIComponent(s.video), target: "_blank", rel: "noopener noreferrer" }, "video")] : null),
+      el("div", { class: "meta" }, "Looked up " + when(s.checked)),
+      s.sent.length ? el("div", { class: "sent" }, "Sent as: ", s.sent.map(([a, t], i) => [i ? " · " : "", a + " – " + t])) : null),
+    form,
+    actions,
+    status);
+  card.runLookup = runLookup;
+  return card;
+}
+
+lookupAll($("notfound-lookup-all"), $("notfound-list"));
+$("reload-notfound").addEventListener("click", loadNotFound);
+$("notfound-all").addEventListener("change", loadNotFound);
+
+// ---- 3. search ----
 $("search-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const text = $("search-text").value.trim();
@@ -780,7 +937,7 @@ function searchCard(s) {
   return card;
 }
 
-// ---- 3. corrections ----
+// ---- 4. corrections ----
 let aliasRows = [];
 async function loadAliases() {
   $("alias-summary").textContent = "Loading…";
@@ -858,7 +1015,7 @@ async function loadReviewed() {
   }
 }
 
-// ---- 4. clean ----
+// ---- 5. clean ----
 function renderPlan(plan) {
   const parts = [];
   if (plan.renamed.length) {
@@ -912,6 +1069,7 @@ $("clean-run").addEventListener("click", async () => {
 
 $("site").textContent = SITE;
 loadSuspicious();
+loadNotFound(); // at once too, for the count in its tab (the server loads the history once for both)
 showTab(location.hash.slice(1));
 </script>
 </body>

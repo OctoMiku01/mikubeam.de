@@ -60,6 +60,9 @@ export function createClient({ site, token }) {
       throw err;
     }
   };
+  // What scripts/vocadb-sync.mjs stored: [{ artist, track, vocadb_id, checked }] (keys in SQLite's
+  // lower case, vocadb_id null = looked up but not found).
+  const metaRows = async () => (await api("meta")).meta;
 
   // Sends changes in packages the worker accepts (at most 100).
   async function inChunks(path, key, items) {
@@ -71,7 +74,7 @@ export function createClient({ site, token }) {
     return changed;
   }
 
-  return { site: base, api, allListens, aliasRows, reviewedRows, inChunks };
+  return { site: base, api, allListens, aliasRows, reviewedRows, metaRows, inChunks };
 }
 
 const pad = (n) => String(n).padStart(2, "0");
@@ -200,6 +203,31 @@ export function suspiciousSongs(listens, reviewedRows = []) {
   const all = findSuspicious(list).sort((a, b) => b.listens - a.listens || b.last.played - a.last.played);
   const found = all.filter((s) => !marked.has(`${s.artist}\u001f${s.track}`.toLowerCase()));
   return { found, songs: list.length, reviewed: all.length - found.length };
+}
+
+// ---------- Not found on VocaDB ----------
+// SQLite's lower() only knows A–Z; the keys in song_meta are made that way (as in vocadb-sync.mjs).
+const sqlLower = (s) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+
+// The songs scripts/vocadb-sync.mjs looked up but VocaDB didn't know (a song_meta row without
+// vocadb_id), most played first, without the ones marked as right: { found (songs as songsOf(),
+// plus checked: when they were looked up), looked (how many songs were looked up in all),
+// reviewed (how many were left out as marked) }. A song renamed since has no row under its new
+// name yet, so it waits for the next sync instead of showing up here.
+export function notFoundSongs(listens, metaRows, reviewedRows = []) {
+  const meta = new Map(metaRows.map((m) => [`${m.artist}\u001f${m.track}`, m]));
+  const marked = new Set(reviewedRows.map((r) => `${r.artist}\u001f${r.track}`));
+  let looked = 0;
+  const all = [];
+  for (const s of songsOf(listens)) {
+    const m = meta.get(sqlLower(`${s.artist}\u001f${s.track}`));
+    if (!m) continue;
+    looked++;
+    if (m.vocadb_id == null) all.push({ ...s, checked: m.checked });
+  }
+  all.sort((a, b) => b.listens - a.listens || b.last.played - a.last.played);
+  const found = all.filter((s) => !marked.has(`${s.artist}\u001f${s.track}`.toLowerCase()));
+  return { found, looked, reviewed: all.length - found.length };
 }
 
 // What the fix of a suspicious song means for a form: the new artist and title, whether the
