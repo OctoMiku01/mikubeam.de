@@ -5,7 +5,8 @@
 // "🔍 To check" says how many of the week's new songs look split wrongly from a video title, as a
 // hint to open the correction page (scripts/fix-ui.mjs). "🎤 Top voice" names the week's most
 // played voice synthesizers (table song_voices, filled by the VocaDB sync); it is left out while
-// nothing is known, and a missing table only costs that field.
+// nothing is known, and a missing table only costs that field. "📅 A year ago" shows the top songs
+// and plays of the same Monday–Sunday 52 weeks earlier (yearago.js), left out without plays then.
 // The monthly recap (monthly.js) builds on the queries and helpers exported here.
 //
 // The cron trigger runs every 5 minutes and calls sendWeeklyRecap(). Outside Sunday from 19:50
@@ -21,6 +22,7 @@
 import { getListeningStreak, localOffset, READ_REVIEWED } from "./music.js";
 import { findSuspicious } from "./suspicious.js";
 import { postToDiscord, webhookUrl } from "./watchdog.js";
+import { weekAgo, yearAgoField, yearAgoResult, yearAgoStatement } from "./yearago.js";
 
 const SEND_HOUR = 20;
 const CHECK_MINUTE = SEND_HOUR * 60 - 10; // 19:50: the check gets the two runs before sending
@@ -167,9 +169,11 @@ export function recapMessage(week, stats) {
   };
   const year = finishedYear(week.monday, week.sunday);
   const review = year && { name: `✦ ${year} in review`, value: `${SITE}/music/${year}` };
+  const ago = yearAgoField(stats.yearAgo, { name, plays });
   if (!totals.plays) {
     embed.description = "No music this week. 😴";
-    if (review) embed.fields = [review];
+    const fields = [ago, review].filter(Boolean);
+    if (fields.length) embed.fields = fields;
     return { embeds: [embed] };
   }
   const lines = overview(totals, previous, "last week");
@@ -180,6 +184,7 @@ export function recapMessage(week, stats) {
   if (finds) embed.fields.push(finds);
   const voices = voicesField(stats.voices);
   if (voices) embed.fields.push(voices);
+  if (ago) embed.fields.push(ago);
   if (stats.toCheck) {
     const n = stats.toCheck;
     embed.fields.push({ name: "🔍 To check", value: `${n} new song${n === 1 ? "" : "s"} look${n === 1 ? "s" : ""} split wrongly from a video title – \`node scripts/fix-ui.mjs\`` });
@@ -204,6 +209,7 @@ export async function readFlag(db, flag) {
 async function weekStats(env, week) {
   const db = env.DB;
   const range = [week.start, week.end];
+  const ago = weekAgo(week);
   let rows;
   try {
     rows = await db.batch([
@@ -213,6 +219,7 @@ async function weekStats(env, week) {
       db.prepare(TOP_ARTISTS).bind(...range, TOP),
       db.prepare(NEW_SONGS).bind(...range),
       db.prepare(NEW_ARTISTS).bind(...range),
+      yearAgoStatement(db, ago, TOP),
     ]);
   } catch (err) {
     if (/no such table/i.test(err.message)) return null;
@@ -230,6 +237,7 @@ async function weekStats(env, week) {
     newArtists: newArtists[0]?.n ?? 0,
     streak,
     voices: played ? await topVoices(db, ...range) : [],
+    yearAgo: yearAgoResult(rows[6], ago),
   };
 }
 
