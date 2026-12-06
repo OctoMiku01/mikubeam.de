@@ -3,7 +3,7 @@
 // briefly in the Cloudflare cache; a source without credentials is simply skipped.
 
 import { getGames, getTopGames as topGamesFromDb } from "./presence.js";
-import { getArtist, getListeningStreak, getMusic, getMusicStats, getRecentListens, getRecentSongs, getSong, getTopListens, getVoice, getYearReview, RANGES, videoId } from "./music.js";
+import { getArtist, getListeningStreak, getMusic, getMusicStats, getRecentListens, getRecentSongs, getSong, getSongPlays, getTopListens, getVoice, getYearReview, RANGES, songRank, videoId } from "./music.js";
 import { blockYoutube, songKey, storedCover, storedCovers, storeCover, youtubeBlocked } from "./covers.js";
 
 const CACHE = "https://cache.mikubeam.internal/now/";
@@ -286,13 +286,14 @@ async function musicTrack(env, ctx) {
   };
 }
 
-// Top songs of the last 7 days, counted from the listens in D1. Covers come from the same search
-// as the "right now" box (cached per song); a slow one shows up on a later visit.
+// Top songs of the last 7 days, counted from the listens in D1 (a week of listens, so kept 5 minutes
+// rather than read on every visit). Covers come from the same search as the "right now" box (cached
+// per song); a slow one shows up on a later visit.
 export async function getTopSongs(config, env, ctx) {
   const limit = Math.min(10, Math.max(0, Number(config.now?.topSongs ?? 0)));
   if (!config.now?.music || !limit) return null;
   try {
-    const list = await Promise.race([getTopListens(env, limit), timeout(TIMEOUT_MS)]);
+    const list = await Promise.race([cached(`music-top-${limit}`, 300, () => getTopListens(env, limit)), timeout(TIMEOUT_MS)]);
     if (!list) return null;
     return Promise.all(list.map(async (track) => ({
       ...track,
@@ -430,7 +431,13 @@ export async function getSongPage(config, env, ctx, artist, track) {
   if (!config.now?.music || !env.DB) return null;
   try {
     const key = encodeURIComponent(`${asciiLower(artist)}|${asciiLower(track)}`).slice(0, 400);
-    const song = await cached(`music-song-${key}`, 3600, async () => (await getSong(env, artist, track)) ?? { found: false });
+    const song = await cached(`music-song-${key}`, 3600, async () => {
+      const found = await getSong(env, artist, track);
+      if (!found) return { found: false };
+      // Every song's plays (all of listens) are read once an hour, not for each song page.
+      const allPlays = await cached("music-song-plays", 3600, () => getSongPlays(env)).catch(() => null);
+      return { ...found, rank: allPlays ? songRank(allPlays, found.totals.plays) : null };
+    });
     if (song.found === false) return song;
     const { cover } = await pageCovers(env, ctx, [song]);
     return { ...song, cover: await cover(song, true) };

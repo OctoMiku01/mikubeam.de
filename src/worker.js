@@ -13,7 +13,7 @@ import { fromDesktopProgram, savePresence } from "./presence.js";
 import { checkScrobbles } from "./watchdog.js";
 import { CHECK_MINUTE, SEND_HOUR as WEEKLY_HOUR, sendWeeklyRecap } from "./weekly.js";
 import { SEND_HOUR as MONTHLY_HOUR, sendMonthlyRecap } from "./monthly.js";
-import { getMusic, listenBrainz, localOffset, RANGES, videoId, yearStart } from "./music.js";
+import { ensureIndexes, getMusic, listenBrainz, localOffset, RANGES, videoId, yearStart } from "./music.js";
 // Whether a cron run at `ms` falls into a recap's busy window (Berlin time): Sunday from the weekly
 // check (19:50) to 10 minutes after sending (20:00), and the 1st of a month in the 10 minutes after
 // the monthly recap's hour. Two runs each besides the check, in case a run is late or fails.
@@ -34,6 +34,8 @@ export default {
   // All of a run shares the 10 ms CPU limit, so the cover catch-up pauses in the few runs where a
   // recap checks or sends (recapRun); it catches up 5 minutes later.
   async scheduled(event, env, ctx) {
+    // Indexes for the artist, song and voice pages (music.js); a no-op once they exist.
+    ctx.waitUntil(ensureIndexes(env).catch((err) => console.warn(`Indexes: ${err.message}`)));
     if (!recapRun(event.scheduledTime ?? Date.now())) {
       ctx.waitUntil(catchUpCovers(env).catch((err) => console.warn(`Cover catch-up: ${err.message}`)));
     }

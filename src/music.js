@@ -43,6 +43,26 @@ const SETUP = [
   // Genres per song (VocaDB tags of the category "Genres", the most voted ones).
   "CREATE TABLE IF NOT EXISTS song_genres (artist TEXT NOT NULL, track TEXT NOT NULL, genre TEXT NOT NULL, PRIMARY KEY (artist, track, genre))",
 ];
+// Indexes for the pages of one artist, song or voice. Without them every such query read all of
+// listens; with crawlers walking through the hundreds of song and artist pages that used up D1's
+// 5 million rows read per day (06.12.2026). COLLATE NOCASE folds only ASCII letters, exactly like
+// lower() everywhere else, so "artist = ?1 COLLATE NOCASE" finds the same listens as
+// "lower(artist) = lower(?1)". An index on lower(artist) would not do: SQLite then uses it for every
+// GROUP BY lower(artist), lower(track) and reads all listens instead of only the asked time range.
+const INDEXES = [
+  "CREATE INDEX IF NOT EXISTS listens_song ON listens (artist COLLATE NOCASE, track COLLATE NOCASE, played)",
+  "CREATE INDEX IF NOT EXISTS song_voices_voice ON song_voices (voice COLLATE NOCASE)",
+];
+
+// Creates missing tables and the indexes above; called by the cron job once per worker instance
+// (the indexes of an existing database are made there). Cheap when everything already exists.
+let indexesReady = false;
+export async function ensureIndexes(env) {
+  if (indexesReady || !env.DB) return;
+  const db = env.DB;
+  await db.batch([...SETUP, ...INDEXES].map((sql) => db.prepare(sql)));
+  indexesReady = true;
+}
 // song_meta tables from before the release year get the column on first use.
 const ADD_YEAR = "ALTER TABLE song_meta ADD COLUMN year INTEGER";
 // listens tables from before the cleaned-up names get the columns for the names as sent.
@@ -68,7 +88,7 @@ async function withTables(db, query) {
     } catch (err) {
       if (attempt >= 3) throw err;
       if (/no such table/i.test(err.message)) {
-        await db.batch(SETUP.map((sql) => db.prepare(sql)));
+        await db.batch([...SETUP, ...INDEXES].map((sql) => db.prepare(sql)));
       } else if (/raw_(artist|track)/i.test(err.message)) {
         // One ALTER at a time: the other column may already be there.
         for (const sql of ADD_RAW) await db.prepare(sql).run().catch(() => {});
@@ -473,10 +493,10 @@ const STATS_TOP_SONGS = `WITH top AS (
     GROUP BY lower(artist), lower(track) ORDER BY plays DESC, last DESC LIMIT ?2
   )
   SELECT artist, track, url, plays, lower(artist) AS a, lower(track) AS t,
-    NOT EXISTS (SELECT 1 FROM listens o WHERE o.played < ?1 AND lower(o.artist) = lower(top.artist) AND lower(o.track) = lower(top.track)) AS fresh
+    NOT EXISTS (SELECT 1 FROM listens o WHERE o.played < ?1 AND o.artist = top.artist COLLATE NOCASE AND o.track = top.track COLLATE NOCASE) AS fresh
   FROM top ORDER BY plays DESC, last DESC`;
 const STATS_TOP_ARTISTS = `SELECT r.*, lower(r.artist) AS a,
-    NOT EXISTS (SELECT 1 FROM listens o WHERE o.played < ?1 AND lower(o.artist) = lower(r.artist)) AS fresh
+    NOT EXISTS (SELECT 1 FROM listens o WHERE o.played < ?1 AND o.artist = r.artist COLLATE NOCASE) AS fresh
   FROM (${STATS_ARTISTS}) r`;
 // The order of the previous period (?1 to ?2), top 100, ranked the same way as the lists.
 const PREV_SONGS = "SELECT lower(artist) AS a, lower(track) AS t FROM listens WHERE played >= ?1 AND played < ?2 GROUP BY a, t ORDER BY COUNT(*) DESC, MAX(played) DESC LIMIT 100";
@@ -768,19 +788,19 @@ export async function getListeningStreak(env) {
 
 // ---------- Artist pages for /music/artist/<name> ----------
 
-// An artist is matched like everywhere else: lower(artist), which in SQLite only lower-cases
-// ASCII – so the name from the URL goes through the same lower() instead of JS toLowerCase().
-// Every query scans listens once (there is no index on lower(artist)); all aggregation happens in
-// SQL, so the worker only maps a few dozen rows.
-const BY_ARTIST = "lower(artist) = lower(?1)";
+// An artist is matched like everywhere else, regardless of ASCII case: COLLATE NOCASE compares like
+// lower() on both sides (lower() in SQLite only lower-cases ASCII), and it uses the index
+// listens_song, so a query reads only the artist's listens. All aggregation happens in SQL, so the
+// worker only maps a few dozen rows.
+const BY_ARTIST = "artist = ?1 COLLATE NOCASE";
 const ARTIST_TOTALS = `SELECT COUNT(*) AS plays, COALESCE(SUM(duration), 0) AS ms, COUNT(duration) AS timed, COUNT(DISTINCT lower(track)) AS songs, MIN(played) AS first, MAX(played) AS last FROM listens WHERE ${BY_ARTIST}`;
 const ARTIST_SONGS = `SELECT artist, track, url, COUNT(*) AS plays, MAX(played) AS last FROM listens WHERE ${BY_ARTIST} GROUP BY lower(track) ORDER BY plays DESC, last DESC LIMIT ?2`;
 const ARTIST_MONTHS = `SELECT strftime('%Y-%m', ${LOCAL} / 1000, 'unixepoch') AS bucket, COUNT(*) AS plays FROM listens WHERE ${BY_ARTIST} GROUP BY bucket`;
 const ARTIST_HEAT = HEAT(BY_ARTIST);
 const ARTIST_RECENT = `SELECT artist, track, url, played FROM listens WHERE ${BY_ARTIST} ORDER BY played DESC LIMIT ?2`;
 // The artist's voices (song_voices also has an artist column, hence l.artist).
-const ARTIST_VOICES = VOICES("lower(l.artist) = lower(?1)");
-const ARTIST_VOICED = VOICED("lower(l.artist) = lower(?1)");
+const ARTIST_VOICES = VOICES("l.artist = ?1 COLLATE NOCASE");
+const ARTIST_VOICED = VOICED("l.artist = ?1 COLLATE NOCASE");
 // The VocaDB artist the owner's sync script found for most of the artist's songs. song_meta holds
 // the names lower-cased the same way as lower() above.
 const ARTIST_VOCADB = "SELECT artist_id FROM song_meta WHERE artist = lower(?1) AND artist_id IS NOT NULL GROUP BY artist_id ORDER BY COUNT(*) DESC LIMIT 1";
@@ -849,16 +869,32 @@ function estimatedMs(t) {
 
 // ---------- Song pages for /music/song/<artist>/<track> ----------
 
-// Matched like the artist pages: lower() on both sides, as everywhere else.
-const BY_SONG = "lower(artist) = lower(?1) AND lower(track) = lower(?2)";
+// Matched like the artist pages (COLLATE NOCASE = lower() on both sides), through listens_song.
+const BY_SONG = "artist = ?1 COLLATE NOCASE AND track = ?2 COLLATE NOCASE";
 const SONG_TOTALS = `SELECT COUNT(*) AS plays, COALESCE(SUM(duration), 0) AS ms, COUNT(duration) AS timed, MIN(played) AS first, MAX(played) AS last FROM listens WHERE ${BY_SONG}`;
 const SONG_MONTHS = `SELECT strftime('%Y-%m', ${LOCAL} / 1000, 'unixepoch') AS bucket, COUNT(*) AS plays FROM listens WHERE ${BY_SONG} GROUP BY bucket`;
 const SONG_HEAT = HEAT(BY_SONG);
 // The latest plays: the spelling of the newest one, and the newest video link.
 const SONG_RECENT = `SELECT artist, track, url, played FROM listens WHERE ${BY_SONG} ORDER BY played DESC LIMIT 20`;
-// Place among all songs by plays (ties share the better place).
-const SONG_RANK = `SELECT COUNT(*) + 1 AS rank FROM (SELECT COUNT(*) AS plays FROM listens GROUP BY lower(artist), lower(track))
-  WHERE plays > (SELECT COUNT(*) FROM listens WHERE ${BY_SONG})`;
+// Plays of every song, most first: for a song's place among all songs (songRank). This reads all
+// listens, so now.js keeps the list an hour instead of asking for every song page.
+const SONG_PLAYS = "SELECT COUNT(*) AS plays FROM listens GROUP BY lower(artist), lower(track) ORDER BY plays DESC";
+
+export async function getSongPlays(env) {
+  if (!env.DB) return [];
+  const { results } = await withTables(env.DB, () => env.DB.prepare(SONG_PLAYS).all());
+  return results.map((r) => r.plays);
+}
+
+// Place of a song with `plays` plays in the list of getSongPlays (ties share the better place).
+export function songRank(allPlays, plays) {
+  let rank = 1;
+  for (const p of allPlays) {
+    if (p <= plays) break;
+    rank++;
+  }
+  return rank;
+}
 // What the VocaDB sync stored (keys are lower() of the stored names, like ?1 / ?2 after lower()).
 const SONG_META = "SELECT vocadb_id, year FROM song_meta WHERE artist = lower(?1) AND track = lower(?2)";
 const SONG_VOICES = "SELECT voice FROM song_voices WHERE artist = lower(?1) AND track = lower(?2) ORDER BY voice";
@@ -886,18 +922,18 @@ async function songFacts(db, artist, track) {
 }
 
 // Everything /music/song/<artist>/<track> shows, in one round trip to D1 (plus the VocaDB facts):
-// { name, artist, url, rank, totals: { plays, ms, estimated, first, last }, chart, hours,
+// { name, artist, url, totals: { plays, ms, estimated, first, last }, chart, hours,
 //   vocadbId, year, voices, genres } – or null if the song was never scrobbled.
+// The rank among all songs is added by now.js (songRank).
 export async function getSong(env, artist, track) {
   if (!env.DB || !artist || !track) return null;
   const db = env.DB;
-  const [[totals, months, hours, recent, rank], facts] = await Promise.all([
+  const [[totals, months, hours, recent], facts] = await Promise.all([
     withTables(db, () => db.batch([
       db.prepare(SONG_TOTALS).bind(artist, track),
       db.prepare(SONG_MONTHS).bind(artist, track),
       db.prepare(SONG_HEAT).bind(artist, track),
       db.prepare(SONG_RECENT).bind(artist, track),
-      db.prepare(SONG_RANK).bind(artist, track),
     ])),
     songFacts(db, artist, track),
   ]);
@@ -910,7 +946,6 @@ export async function getSong(env, artist, track) {
     artist: latest.artist,
     url: songUrl(latest.artist, latest.track, url),
     video: url,
-    rank: rank.results[0]?.rank ?? null,
     totals: { plays: t.plays, ...estimatedMs(t), first: t.first ?? null, last: t.last ?? null },
     chart: { unit: "month", buckets: months.results.map((r) => ({ key: r.bucket, plays: r.plays })) },
     hours: heat(hours.results).hours,
@@ -920,9 +955,10 @@ export async function getSong(env, artist, track) {
 
 // ---------- Voice pages for /music/voice/<name> ----------
 
-// Plays of songs a voice sings (song_voices from the VocaDB sync), joined like VOICES above. The
-// name matches regardless of ASCII case.
-const VOICE_JOIN = "FROM listens l JOIN song_voices v ON v.artist = lower(l.artist) AND v.track = lower(l.track) WHERE v.voice = ?1 COLLATE NOCASE";
+// Plays of songs a voice sings (song_voices from the VocaDB sync). The name matches regardless of
+// ASCII case. Starts from the voice's songs (index song_voices_voice) and finds their listens through
+// listens_song; song_voices holds lower() of the names, which NOCASE matches like the joins above.
+const VOICE_JOIN = "FROM song_voices v JOIN listens l ON l.artist = v.artist COLLATE NOCASE AND l.track = v.track COLLATE NOCASE WHERE v.voice = ?1 COLLATE NOCASE";
 const VOICE_TOTALS = `SELECT MIN(v.voice) AS voice, COUNT(*) AS plays, COALESCE(SUM(l.duration), 0) AS ms, COUNT(l.duration) AS timed,
   COUNT(DISTINCT v.artist || char(31) || v.track) AS songs, COUNT(DISTINCT v.artist) AS artists, MIN(l.played) AS first, MAX(l.played) AS last ${VOICE_JOIN}`;
 const VOICE_SONGS = `SELECT l.artist, l.track, l.url, COUNT(*) AS plays, MAX(l.played) AS last ${VOICE_JOIN} GROUP BY v.artist, v.track ORDER BY plays DESC, last DESC LIMIT ?2`;
