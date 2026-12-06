@@ -1,2 +1,14 @@
+# SEO crawlers that walked through every music page (Workers Logs, Dec 2026): not wanted at all.
+User-agent: AhrefsBot
+Disallow: /
+
+User-agent: BoehmBot
+Disallow: /
+
+# Everyone else: the start page, /mods, /music and the year reviews are fine; the hundreds of
+# pages for single songs, artists and voices are not worth crawling.
 User-agent: *
+Disallow: /music/song/
+Disallow: /music/artist/
+Disallow: /music/voice/
 Allow: /
