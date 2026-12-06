@@ -52,16 +52,94 @@ const SETUP = [
 const INDEXES = [
   "CREATE INDEX IF NOT EXISTS listens_song ON listens (artist COLLATE NOCASE, track COLLATE NOCASE, played)",
   "CREATE INDEX IF NOT EXISTS song_voices_voice ON song_voices (voice COLLATE NOCASE)",
+  "CREATE INDEX IF NOT EXISTS song_totals_plays ON song_totals (plays DESC, last DESC)",
+  "CREATE INDEX IF NOT EXISTS song_totals_first ON song_totals (first)",
 ];
 
-// Creates missing tables and the indexes above; called by the cron job once per worker instance
-// (the indexes of an existing database are made there). Cheap when everything already exists.
-let indexesReady = false;
-export async function ensureIndexes(env) {
-  if (indexesReady || !env.DB) return;
-  const db = env.DB;
-  await db.batch([...SETUP, ...INDEXES].map((sql) => db.prepare(sql)));
-  indexesReady = true;
+// Local time (Europe/Berlin) in SQL: UTC +1 h, +2 h from April to September. Summer time really
+// starts and ends in the last week of March and October; an hour off there doesn't matter here.
+// localOf(column) for any column or trigger value (NEW.played), LOCAL for listens.played.
+const localOf = (col) => `(${col} + 3600000 + CASE WHEN CAST(strftime('%m', ${col} / 1000, 'unixepoch') AS INTEGER) BETWEEN 4 AND 9 THEN 3600000 ELSE 0 END)`;
+const LOCAL = localOf("played");
+// Local hour number since 1970 (hour / 24 = local day number, hour % 24 = hour of the day).
+const hourOf = (col) => `CAST(${localOf(col)} / 3600000 AS INTEGER)`;
+
+// ---- Running totals, so the whole history never has to be read for one page ----
+// song_totals: one row per song (lower() of the names, like song_meta) with its plays, listening
+// time, first and latest play, and the spelling and link of the latest play (what the lists show).
+// play_hours: plays per local hour, for the all-time charts and the listening streak.
+// Both are kept right by triggers on listens, so every way of changing listens (scrobbles, imports,
+// the correction scripts through /1/admin/…) updates them without knowing about them. A trigger
+// counts the changed song and hour anew from listens (through listens_song and the primary key)
+// instead of adding ±1: that stays right even where SQLite deletes rows without firing a trigger
+// (UPDATE OR REPLACE), and a mistake heals with the next change.
+const TOTALS_TABLES = [
+  "CREATE TABLE IF NOT EXISTS song_totals (artist TEXT NOT NULL, track TEXT NOT NULL, plays INTEGER NOT NULL, ms INTEGER NOT NULL, timed INTEGER NOT NULL, first INTEGER NOT NULL, last INTEGER NOT NULL, name_artist TEXT NOT NULL, name_track TEXT NOT NULL, url TEXT, PRIMARY KEY (artist, track))",
+  "CREATE TABLE IF NOT EXISTS play_hours (hour INTEGER PRIMARY KEY, plays INTEGER NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS flags (name TEXT PRIMARY KEY, until INTEGER NOT NULL)",
+];
+const recountSong = (x) => `
+    DELETE FROM song_totals WHERE artist = lower(${x}.artist) AND track = lower(${x}.track);
+    INSERT INTO song_totals (artist, track, plays, ms, timed, first, last, name_artist, name_track, url)
+      SELECT lower(${x}.artist), lower(${x}.track), a.plays, a.ms, a.timed, a.first, a.last, l.artist, l.track, l.url
+      FROM (SELECT COUNT(*) AS plays, COALESCE(SUM(duration), 0) AS ms, COUNT(duration) AS timed, MIN(played) AS first, MAX(played) AS last
+            FROM listens WHERE artist = ${x}.artist COLLATE NOCASE AND track = ${x}.track COLLATE NOCASE) a
+      JOIN listens l ON l.played = a.last AND l.artist = ${x}.artist COLLATE NOCASE AND l.track = ${x}.track COLLATE NOCASE
+      WHERE a.plays > 0 LIMIT 1;`;
+// Listens of the same local hour lie within 2 hours of each other (the offset changes by an hour
+// between months), so the primary key narrows the count to a few rows.
+const recountHour = (x) => `
+    DELETE FROM play_hours WHERE hour = ${hourOf(`${x}.played`)};
+    INSERT INTO play_hours (hour, plays)
+      SELECT ${hourOf(`${x}.played`)}, COUNT(*) FROM listens
+      WHERE played BETWEEN ${x}.played - 7200000 AND ${x}.played + 7200000 AND ${hourOf("played")} = ${hourOf(`${x}.played`)}
+      HAVING COUNT(*) > 0;`;
+const TRIGGERS = [
+  `CREATE TRIGGER IF NOT EXISTS listens_totals_insert AFTER INSERT ON listens BEGIN${recountSong("NEW")}${recountHour("NEW")}
+  END`,
+  `CREATE TRIGGER IF NOT EXISTS listens_totals_delete AFTER DELETE ON listens BEGIN${recountSong("OLD")}${recountHour("OLD")}
+  END`,
+  `CREATE TRIGGER IF NOT EXISTS listens_totals_update AFTER UPDATE ON listens BEGIN${recountSong("OLD")}${recountSong("NEW")}${recountHour("OLD")}${recountHour("NEW")}
+  END`,
+];
+// Filling both tables once from the whole history (after the triggers exist, so nothing is missed).
+// Bump the flag's version when the tables or the triggers' counting change: they are filled anew.
+const TOTALS_FLAG = "totals-v1";
+const BACKFILL = [
+  "DELETE FROM song_totals",
+  `INSERT INTO song_totals (artist, track, plays, ms, timed, first, last, name_artist, name_track, url)
+    SELECT a, t, plays, ms, timed, first, last, artist, track, url FROM (
+      SELECT lower(artist) AS a, lower(track) AS t, artist, track, url,
+        COUNT(*) OVER w AS plays, COALESCE(SUM(duration) OVER w, 0) AS ms, COUNT(duration) OVER w AS timed,
+        MIN(played) OVER w AS first, MAX(played) OVER w AS last,
+        ROW_NUMBER() OVER (PARTITION BY lower(artist), lower(track) ORDER BY played DESC) AS rn
+      FROM listens WINDOW w AS (PARTITION BY lower(artist), lower(track))
+    ) WHERE rn = 1`,
+  "DELETE FROM play_hours",
+  `INSERT INTO play_hours (hour, plays) SELECT ${hourOf("played")} AS h, COUNT(*) FROM listens GROUP BY h`,
+];
+const READ_TOTALS_FLAG = "SELECT until FROM flags WHERE name = ?1";
+const WRITE_TOTALS_FLAG = "INSERT INTO flags (name, until) VALUES (?1, ?2) ON CONFLICT(name) DO UPDATE SET until = excluded.until";
+
+// Tables, indexes and triggers, and the running totals filled once. Called by the cron job before
+// anything else and by every request that reads the totals; once per worker instance it costs one
+// lookup of the flag (the full setup only runs while the flag is missing).
+let schemaReady = null;
+export function ensureSchema(env) {
+  if (!env.DB) return Promise.resolve();
+  schemaReady ??= setUpSchema(env.DB).catch((err) => {
+    schemaReady = null; // try again with the next call
+    throw err;
+  });
+  return schemaReady;
+}
+
+async function setUpSchema(db) {
+  const flag = await db.prepare(READ_TOTALS_FLAG).bind(TOTALS_FLAG).first().catch(() => null);
+  if (flag) return;
+  await db.batch([...SETUP, ...TOTALS_TABLES, ...INDEXES, ...TRIGGERS].map((sql) => db.prepare(sql)));
+  await db.batch([...BACKFILL.map((sql) => db.prepare(sql)), db.prepare(WRITE_TOTALS_FLAG).bind(TOTALS_FLAG, Date.now())]);
+  console.log("Running totals (song_totals, play_hours) filled from listens");
 }
 // song_meta tables from before the release year get the column on first use.
 const ADD_YEAR = "ALTER TABLE song_meta ADD COLUMN year INTEGER";
@@ -88,7 +166,7 @@ async function withTables(db, query) {
     } catch (err) {
       if (attempt >= 3) throw err;
       if (/no such table/i.test(err.message)) {
-        await db.batch([...SETUP, ...INDEXES].map((sql) => db.prepare(sql)));
+        await db.batch([...SETUP, ...TOTALS_TABLES, ...INDEXES, ...TRIGGERS].map((sql) => db.prepare(sql)));
       } else if (/raw_(artist|track)/i.test(err.message)) {
         // One ALTER at a time: the other column may already be there.
         for (const sql of ADD_RAW) await db.prepare(sql).run().catch(() => {});
@@ -467,9 +545,7 @@ export const RANGES = {
 // A song without a known length (imported history) counts with the average length.
 const DEFAULT_LENGTH_MS = 210_000;
 
-// Local time (Europe/Berlin) in SQL: UTC +1 h, +2 h from April to September. Summer time really
-// starts and ends in the last week of March and October; an hour off there doesn't matter here.
-const LOCAL = "(played + 3600000 + CASE WHEN CAST(strftime('%m', played / 1000, 'unixepoch') AS INTEGER) BETWEEN 4 AND 9 THEN 3600000 ELSE 0 END)";
+// The same local time offset as LOCAL (top of the file) in JS.
 export const localOffset = (ms) => {
   const month = new Date(ms).getUTCMonth() + 1;
   return (month >= 4 && month <= 9 ? 2 : 1) * 3_600_000;
@@ -564,6 +640,33 @@ const STATS_GENRED = GENRED("l.played >= ?1");
 const STATS_RELEASE_YEARS = RELEASE_YEARS("l.played >= ?1");
 const STATS_OLDEST = OLDEST_SONG("l.played >= ?1");
 
+// "All time" from the running totals (song_totals, play_hours) instead of the whole of listens: the
+// same columns as the STATS_… queries above, so getMusicStats maps both alike. No trends here.
+const ALL_TOTALS = "SELECT COALESCE(SUM(plays), 0) AS plays, COALESCE(SUM(ms), 0) AS ms, COALESCE(SUM(timed), 0) AS timed, COUNT(*) AS songs, COUNT(DISTINCT artist) AS artists, MIN(first) AS first FROM song_totals";
+const ALL_TOP_SONGS = "SELECT name_artist AS artist, name_track AS track, url, plays, artist AS a, track AS t, 0 AS fresh FROM song_totals ORDER BY plays DESC, last DESC LIMIT ?1";
+const ALL_TOP_ARTISTS = `WITH ranked AS (
+    SELECT name_artist AS artist, name_track AS track, url, artist AS a, SUM(plays) OVER w AS total, COUNT(*) OVER w AS songs, MAX(last) OVER w AS last,
+      ROW_NUMBER() OVER (PARTITION BY artist ORDER BY plays DESC, last DESC) AS rn
+    FROM song_totals WINDOW w AS (PARTITION BY artist)
+  )
+  SELECT artist, track, url, total, songs, a, 0 AS fresh FROM ranked WHERE rn = 1 ORDER BY total DESC, last DESC LIMIT ?1`;
+const ALL_MONTHS = "SELECT strftime('%Y-%m', hour * 3600, 'unixepoch') AS bucket, SUM(plays) AS plays FROM play_hours GROUP BY bucket";
+const ALL_HEAT = `SELECT weekday, hod AS hour, SUM(plays) AS plays FROM (
+    SELECT CAST(strftime('%w', hour * 3600, 'unixepoch') AS INTEGER) AS weekday, hour % 24 AS hod, plays FROM play_hours
+  ) GROUP BY weekday, hod`;
+const ALL_VOICES = `SELECT v.voice, SUM(s.plays) AS plays FROM song_totals s
+  JOIN song_voices v ON v.artist = s.artist AND v.track = s.track GROUP BY v.voice ORDER BY plays DESC LIMIT 8`;
+const ALL_VOICED = `SELECT COALESCE(SUM(s.plays), 0) AS plays FROM song_totals s
+  WHERE EXISTS (SELECT 1 FROM song_voices v WHERE v.artist = s.artist AND v.track = s.track)`;
+const ALL_GENRES = `SELECT g.genre, SUM(s.plays) AS plays FROM song_totals s
+  JOIN song_genres g ON g.artist = s.artist AND g.track = s.track GROUP BY g.genre ORDER BY plays DESC LIMIT 8`;
+const ALL_GENRED = `SELECT COALESCE(SUM(s.plays), 0) AS plays FROM song_totals s
+  WHERE EXISTS (SELECT 1 FROM song_genres g WHERE g.artist = s.artist AND g.track = s.track)`;
+const ALL_RELEASE_YEARS = `SELECT m.year, SUM(s.plays) AS plays FROM song_totals s
+  JOIN song_meta m ON m.artist = s.artist AND m.track = s.track WHERE m.year IS NOT NULL GROUP BY m.year ORDER BY m.year`;
+const ALL_OLDEST = `SELECT s.name_artist AS artist, s.name_track AS track, s.url, m.year, s.plays FROM song_totals s
+  JOIN song_meta m ON m.artist = s.artist AND m.track = s.track WHERE m.year IS NOT NULL ORDER BY m.year, s.plays DESC LIMIT 1`;
+
 // Everything /music shows for a range, in one round trip to D1 (no covers yet, see now.js):
 // { totals, topSongs, topArtists, chart: { unit, buckets: [{ key, plays }] }, hours: [24 numbers],
 // heatmap: [7 rows, Monday first, × 24 hours], firstEver, yearAgo (7 / 30 days, see yearago.js) }
@@ -574,7 +677,24 @@ export async function getMusicStats(env, rangeName, limit = 10) {
   const db = env.DB;
   const previous = range.ms ? since - range.ms : 0;
   const ago = rangeAgo(RANGES[rangeName] ? rangeName : "week", since, since + range.ms);
-  const [totals, songs, artists, chart, hours, ever, prevSongs, prevArtists, voices, voiced, genres, genred, releaseYears, oldest, agoSongs] = await withTables(db, () => db.batch([
+  // All time: from the running totals (one row per song / per hour instead of every listen).
+  if (!range.ms) await ensureSchema(env);
+  const statements = !range.ms ? [
+    db.prepare(ALL_TOTALS),
+    db.prepare(ALL_TOP_SONGS).bind(limit),
+    db.prepare(ALL_TOP_ARTISTS).bind(limit),
+    db.prepare(ALL_MONTHS),
+    db.prepare(ALL_HEAT),
+    db.prepare(FIRST_EVER),
+    db.prepare(PREV_SONGS).bind(0, 0), // no previous period: empty, keeps the order of the results
+    db.prepare(PREV_ARTISTS).bind(0, 0),
+    db.prepare(ALL_VOICES),
+    db.prepare(ALL_VOICED),
+    db.prepare(ALL_GENRES),
+    db.prepare(ALL_GENRED),
+    db.prepare(ALL_RELEASE_YEARS),
+    db.prepare(ALL_OLDEST),
+  ] : [
     db.prepare(STATS_TOTALS).bind(since),
     db.prepare(STATS_TOP_SONGS).bind(since, limit),
     db.prepare(STATS_TOP_ARTISTS).bind(since, limit),
@@ -590,7 +710,8 @@ export async function getMusicStats(env, rangeName, limit = 10) {
     db.prepare(STATS_RELEASE_YEARS).bind(since),
     db.prepare(STATS_OLDEST).bind(since),
     ...(ago ? [yearAgoStatement(db, ago, 5)] : []),
-  ]));
+  ];
+  const [totals, songs, artists, chart, hours, ever, prevSongs, prevArtists, voices, voiced, genres, genred, releaseYears, oldest, agoSongs] = await withTables(db, () => db.batch(statements));
   // Trends only when the history covers the whole previous period (otherwise everything is "new").
   const firstEver = ever.results[0]?.first ?? null;
   const withTrends = Boolean(range.ms && firstEver !== null && firstEver <= previous);
@@ -766,7 +887,8 @@ export async function getRecentSongs(env, since, limit) {
 
 // ---------- Listening streak for the start page ----------
 
-const STREAK_DAYS = `SELECT DISTINCT CAST(${LOCAL} / 86400000 AS INTEGER) AS day FROM listens WHERE played >= ?1 ORDER BY day DESC`;
+// From play_hours (local hour numbers): at most a few rows per day instead of every listen.
+const STREAK_DAYS = "SELECT DISTINCT hour / 24 AS day FROM play_hours WHERE hour >= ?1 ORDER BY day DESC";
 
 // Days in a row with music, counted back from today – or from yesterday while nothing was played
 // today yet, so the streak doesn't drop to 0 every morning: { days, since } (since = local day
@@ -774,7 +896,10 @@ const STREAK_DAYS = `SELECT DISTINCT CAST(${LOCAL} / 86400000 AS INTEGER) AS day
 export async function getListeningStreak(env) {
   if (!env.DB) return { days: 0 };
   const now = Date.now();
-  const { results } = await withTables(env.DB, () => env.DB.prepare(STREAK_DAYS).bind(now - 366 * 86_400_000).all());
+  await ensureSchema(env);
+  const yearBack = now - 366 * 86_400_000;
+  const fromHour = Math.floor((yearBack + localOffset(yearBack)) / 3_600_000);
+  const { results } = await withTables(env.DB, () => env.DB.prepare(STREAK_DAYS).bind(fromHour).all());
   const today = Math.floor((now + localOffset(now)) / 86_400_000);
   let expected = results[0]?.day === today ? today : today - 1;
   let days = 0;
@@ -876,12 +1001,13 @@ const SONG_MONTHS = `SELECT strftime('%Y-%m', ${LOCAL} / 1000, 'unixepoch') AS b
 const SONG_HEAT = HEAT(BY_SONG);
 // The latest plays: the spelling of the newest one, and the newest video link.
 const SONG_RECENT = `SELECT artist, track, url, played FROM listens WHERE ${BY_SONG} ORDER BY played DESC LIMIT 20`;
-// Plays of every song, most first: for a song's place among all songs (songRank). This reads all
-// listens, so now.js keeps the list an hour instead of asking for every song page.
-const SONG_PLAYS = "SELECT COUNT(*) AS plays FROM listens GROUP BY lower(artist), lower(track) ORDER BY plays DESC";
+// Plays of every song, most first: for a song's place among all songs (songRank). One row per song
+// (song_totals); now.js still keeps the list an hour instead of asking for every song page.
+const SONG_PLAYS = "SELECT plays FROM song_totals ORDER BY plays DESC";
 
 export async function getSongPlays(env) {
   if (!env.DB) return [];
+  await ensureSchema(env);
   const { results } = await withTables(env.DB, () => env.DB.prepare(SONG_PLAYS).all());
   return results.map((r) => r.plays);
 }

@@ -51,10 +51,11 @@ export const TOP_SONGS = `SELECT artist, track, COUNT(*) AS plays, MAX(played) A
   GROUP BY lower(artist), lower(track) ORDER BY plays DESC, last DESC LIMIT ?3`;
 export const TOP_ARTISTS = `SELECT artist, COUNT(*) AS plays, MAX(played) AS last FROM listens WHERE ${IN_RANGE}
   GROUP BY lower(artist) ORDER BY plays DESC, last DESC LIMIT ?3`;
-// Songs / artists whose very first listen falls into the range (the songs with their names, for the
-// check below).
-const NEW_SONGS = `SELECT artist, track FROM (SELECT artist, track, MIN(played) AS first FROM listens GROUP BY lower(artist), lower(track)) WHERE first >= ?1 AND first < ?2`;
-export const NEW_ARTISTS = `SELECT COUNT(*) AS n FROM (SELECT MIN(played) AS first FROM listens GROUP BY lower(artist)) WHERE first >= ?1 AND first < ?2`;
+// Songs / artists whose very first listen falls into the range (the songs with their names as last
+// played, for the check below). From the running totals (song_totals, see music.js): one row per
+// song instead of the whole history.
+const NEW_SONGS = "SELECT name_artist AS artist, name_track AS track FROM song_totals WHERE first >= ?1 AND first < ?2";
+export const NEW_ARTISTS = "SELECT COUNT(*) AS n FROM (SELECT MIN(first) AS first FROM song_totals GROUP BY artist) WHERE first >= ?1 AND first < ?2";
 // Plays per voice synthesizer, counted like on /music (music.js): song_voices holds lower() of the
 // stored names, and a duet counts for each of its voices.
 const TOP_VOICES = `SELECT v.voice, COUNT(*) AS plays, MAX(l.played) AS last FROM listens l

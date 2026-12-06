@@ -29,7 +29,7 @@ const DAY_MS = 86_400_000;
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 // Only the number of new songs here (weekly.js needs their names for its check).
-const NEW_SONGS = `SELECT COUNT(*) AS n FROM (SELECT MIN(played) AS first FROM listens GROUP BY lower(artist), lower(track)) WHERE first >= ?1 AND first < ?2`;
+const NEW_SONGS = "SELECT COUNT(*) AS n FROM song_totals WHERE first >= ?1 AND first < ?2";
 // Local days (days since 1970, Berlin time) with music. Same rule in SQL as LOCAL in music.js: UTC
 // +1 h, +2 h from April to September.
 const LOCAL = "(played + 3600000 + CASE WHEN CAST(strftime('%m', played / 1000, 'unixepoch') AS INTEGER) BETWEEN 4 AND 9 THEN 3600000 ELSE 0 END)";
