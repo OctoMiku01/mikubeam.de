@@ -130,16 +130,24 @@ export async function refreshFortnite(config, env, now = Date.now()) {
   if (row && now - row.checked < (row.updated === row.checked ? REFRESH_MS : RETRY_MS)) return;
 
   const old = row ? JSON.parse(row.data) : null;
+  const ask = (w) => callApi(env, account.name, account.accountType || "epic", w);
+  // The season call answers 404 "didnt play any match yet" until the first match of a new season
+  // (December 2026: for most accounts) – that only means no season stats, not a failed refresh.
+  const noMatches = (err) => err.status === 404 && /match/i.test(err.message);
+  const seasonCall = ask("season").catch((err) => {
+    if (noMatches(err)) return null;
+    console.warn(`Fortnite season stats: ${err.message}`);
+    return undefined; // keep the stored season
+  });
   let lifetime, season;
   try {
-    [lifetime, season] = await Promise.all(["lifetime", "season"].map((w) =>
-      callApi(env, account.name, account.accountType || "epic", w)));
+    [lifetime, season] = await Promise.all([ask("lifetime"), seasonCall]);
   } catch (err) {
     console.warn(`Fortnite stats: ${err.message}`);
     // Remember the failure (e.g. stats set to private) and try again in 15 minutes.
     // 404 means either "account does not exist" or "profile didnt play any match yet".
     const error = err.status === 403 ? "private"
-      : err.status === 404 ? (/match/i.test(err.message) ? "no matches" : "not found")
+      : err.status === 404 ? (noMatches(err) ? "no matches" : "not found")
         : "unavailable";
     const data = { ...(old ?? {}), error };
     await withTables(db, () => db.prepare(WRITE).bind(JSON.stringify(data), row?.updated ?? 0, now).run());
@@ -163,10 +171,10 @@ export async function refreshFortnite(config, env, now = Date.now()) {
 
   const data = {
     name: lifetime?.account?.name || account.name,
-    level: num(lifetime?.battlePass?.level) || null,
-    progress: num(lifetime?.battlePass?.progress),
+    // The API answers level 1 for every account (December 2026), so only a higher level is shown.
+    level: num(lifetime?.battlePass?.level) > 1 ? num(lifetime.battlePass.level) : null,
     lifetime: life,
-    season: pickWindow(season?.stats),
+    season: season === undefined ? old?.season ?? null : pickWindow(season?.stats),
     history,
     historyDay: life && changed ? today : old?.historyDay ?? null,
     since,
