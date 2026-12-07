@@ -137,7 +137,11 @@ export async function refreshFortnite(config, env, now = Date.now()) {
   } catch (err) {
     console.warn(`Fortnite stats: ${err.message}`);
     // Remember the failure (e.g. stats set to private) and try again in 15 minutes.
-    const data = { ...(old ?? {}), error: err.status === 403 ? "private" : err.status === 404 ? "not found" : "unavailable" };
+    // 404 means either "account does not exist" or "profile didnt play any match yet".
+    const error = err.status === 403 ? "private"
+      : err.status === 404 ? (/match/i.test(err.message) ? "no matches" : "not found")
+        : "unavailable";
+    const data = { ...(old ?? {}), error };
     await withTables(db, () => db.prepare(WRITE).bind(JSON.stringify(data), row?.updated ?? 0, now).run());
     return;
   }

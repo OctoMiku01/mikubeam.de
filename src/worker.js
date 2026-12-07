@@ -1048,7 +1048,7 @@ function fortnitePage(c, _stats, { fortnite, fnRange } = {}) {
   const fn = fortnite?.lifetime ? fortnite : null;
   // Stats set to private (or the API down): the last good numbers stay, with a note.
   const stale = fortnite?.error
-    ? { private: "The stats are set to private in Fortnite right now", "not found": "The account wasn't found", unavailable: "Fortnite-API isn't reachable right now" }[fortnite.error]
+    ? { private: "The stats are set to private in Fortnite right now", "not found": "The account wasn't found", "no matches": "No Battle Royale matches on record yet", unavailable: "Fortnite-API isn't reachable right now" }[fortnite.error]
     : "";
   const updated = fn?.updated ? `updated ${timeAgo(fn.updated)}` : "";
   return {
