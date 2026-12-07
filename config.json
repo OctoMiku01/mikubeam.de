@@ -31,6 +31,10 @@
     "topGames": 5,
     "topSongs": 5
   },
+  "fortnite": {
+    "name": "OctoMiku01",
+    "accountType": "epic"
+  },
   "counter": true,
   "animation": {
     "loader": true,

@@ -10,6 +10,7 @@ import { catchUpCovers, getArtistPage, getMusicPage, getNow, getSongPage, getStr
 import { renderMarkdown } from "./markdown.js";
 import { privacyContent } from "./privacy.js";
 import { fromDesktopProgram, savePresence } from "./presence.js";
+import { getFortnite, refreshFortnite } from "./fortnite.js";
 import { checkScrobbles } from "./watchdog.js";
 import { CHECK_MINUTE, SEND_HOUR as WEEKLY_HOUR, sendWeeklyRecap } from "./weekly.js";
 import { SEND_HOUR as MONTHLY_HOUR, sendMonthlyRecap } from "./monthly.js";
@@ -25,7 +26,7 @@ function recapRun(ms) {
 }
 
 // Date shown under the privacy policy; update it whenever src/privacy.js changes.
-const PRIVACY_UPDATED = "1. Dezember 2026";
+const PRIVACY_UPDATED = "7. Dezember 2026";
 
 export default {
   // Cron trigger (wrangler.jsonc): looks up covers whose search failed earlier, warns on Discord
@@ -41,6 +42,8 @@ export default {
     ctx.waitUntil(schema);
     if (!recapRun(event.scheduledTime ?? Date.now())) {
       after(() => catchUpCovers(env).catch((err) => console.warn(`Cover catch-up: ${err.message}`)));
+      // Fortnite stats (fortnite.js): at most one refresh an hour, skipped in the recap runs too.
+      after(() => refreshFortnite(config, env).catch((err) => console.warn(`Fortnite: ${err.message}`)));
     }
     after(() => checkScrobbles(env));
     after(() => sendWeeklyRecap(env));
@@ -97,17 +100,20 @@ export default {
           ? privacyPage
           : pathname === "/music" || pathname === "/music/"
             ? musicPage
-            : isReviewYear
+            : pathname === "/fortnite" || pathname === "/fortnite/"
+              ? fortnitePage
+              : isReviewYear
               ? yearPage
               : null;
     if (page) {
       // Only the start page counts visitors and shows the "right now" box; all lookups run at once.
       const isHome = page === homePage;
       const isMusic = page === musicPage || page === yearPage;
-      const [stats, visitors, now, topSongs, topGames, music, streak] = await Promise.all([
+      const isFortnite = page === fortnitePage;
+      const [stats, visitors, now, topSongs, topGames, music, streak, fortnite] = await Promise.all([
         // Only /mods needs the release notes; leaving them out keeps the other pages light.
-        // /music shows no links, so it needs no GitHub data at all.
-        isMusic ? {} : getAllStats(config.links ?? [], env, ctx, { notes: page === modsPage }),
+        // /music and /fortnite show no links, so they need no GitHub data at all.
+        isMusic || isFortnite ? {} : getAllStats(config.links ?? [], env, ctx, { notes: page === modsPage }),
         isHome && config.counter ? countVisit(request, env, ctx) : null,
         isHome && config.now ? getNow(config, env, ctx) : null,
         isHome && config.now ? getTopSongs(config, env, ctx) : null,
@@ -115,8 +121,11 @@ export default {
         page === musicPage ? getMusicPage(config, env, ctx, searchParams.get("range"))
           : page === yearPage ? getYearPage(config, env, ctx, reviewYear) : null,
         isHome && config.now ? getStreak(config, env) : null,
+        // A single stored row (fortnite.js), refreshed hourly by the cron run.
+        isHome || isFortnite ? getFortnite(config, env) : null,
       ]);
-      return new Response(renderPage(config, origin, page(config, stats, { visitors, now, topSongs, topGames, music, year: reviewYear, streak })), {
+      const fnRange = searchParams.get("window") === "season" ? "season" : "lifetime";
+      return new Response(renderPage(config, origin, page(config, stats, { visitors, now, topSongs, topGames, music, year: reviewYear, streak, fortnite, fnRange })), {
         headers: {
           "content-type": "text/html; charset=utf-8",
           "cache-control": "public, max-age=300",
@@ -565,7 +574,38 @@ function renderTopGames(games, anim) {
     </ol>`;
 }
 
-function homePage(c, stats, { visitors, now, topSongs, topGames, streak } = {}) {
+// ---------- Fortnite: box on the start page and /fortnite (data from fortnite.js) ----------
+
+const kd = (s) => (s.deaths ? s.kills / s.deaths : s.kills).toFixed(2);
+const winRate = (s) => `${(s.matches ? (s.wins / s.matches) * 100 : 0).toFixed(1)} %`;
+const FN_MODES = { solo: "Solo", duo: "Duos", squad: "Squads", ltm: "Other modes" };
+const FN_INPUTS = { keyboardMouse: "Keyboard & mouse", gamepad: "Controller", touch: "Touch" };
+
+// Start page: wins, win rate, K/D and matches (lifetime), a line on the season, and the link to
+// /fortnite. Left out until the first refresh has stored any stats.
+function renderFortniteBox(fn, anim) {
+  const o = fn?.lifetime?.overall;
+  if (!o) return "";
+  const s = fn.season?.overall;
+  const season = [
+    s ? `${compactNumber(s.wins)} ${s.wins === 1 ? "win" : "wins"} in ${compactNumber(s.matches)} ${s.matches === 1 ? "match" : "matches"}` : "no matches yet",
+    fn.level ? `level ${fn.level}` : "",
+  ].filter(Boolean).join(" · ");
+  const mini = (value, label, title = "") => `<div${title ? ` title="${esc(title)}"` : ""}><strong>${esc(value)}</strong><span>${esc(label)}</span></div>`;
+  return `<h2 class="section"${anim()}>Fortnite</h2>
+    <div class="fn-box"${anim()}>
+      <div class="fn-mini">
+        ${mini(compactNumber(o.wins), "Wins", `${o.wins.toLocaleString("en-US")} Victory Royales`)}
+        ${mini(winRate(o), "Win rate")}
+        ${mini(kd(o), "K/D", `${o.kills.toLocaleString("en-US")} kills`)}
+        ${mini(compactNumber(o.matches), "Matches")}
+      </div>
+      <p class="fn-season">This season: ${esc(season)}</p>
+      <a class="fn-more" href="/fortnite">All Fortnite stats →</a>
+    </div>`;
+}
+
+function homePage(c, stats, { visitors, now, topSongs, topGames, streak, fortnite } = {}) {
   const bio = esc(c.bio).replace(/\n/g, "<br>");
   return {
     path: "/",
@@ -579,7 +619,7 @@ function homePage(c, stats, { visitors, now, topSongs, topGames, streak } = {}) 
       ${c.socials.map((s) => renderSocial(s, anim)).join("\n      ")}
     </nav>` : ""}
     ${c.now ? `<div class="now" aria-live="polite"${anim()}>${renderNow(now)}</div>` : ""}
-    ${topSongs?.length || topGames?.length ? `<div class="top-wrap">${renderTopSongs(topSongs, anim, streak)}${renderTopGames(topGames, anim)}</div>` : ""}
+    ${topSongs?.length || topGames?.length || fortnite?.lifetime ? `<div class="top-wrap">${renderTopSongs(topSongs, anim, streak)}${renderFortniteBox(fortnite, anim)}${renderTopGames(topGames, anim)}</div>` : ""}
     <div class="links">
       ${(c.links ?? []).map((l) => renderLink(l, anim, stats)).join("\n      ")}
     </div>
@@ -720,24 +760,25 @@ function axisTicks(max) {
 }
 
 // Bar chart with a y-axis ("Plays", round steps and grid lines). With few bars, each bar also
-// shows its exact number; otherwise the number is in the tooltip.
-function renderBars(bars, what, anim) {
+// shows its exact number; otherwise the number is in the tooltip. Each bar's number is b.plays;
+// unit names it for the axis and tooltips (e.g. matches on /fortnite).
+function renderBars(bars, what, anim, unit = { axis: "Plays", one: "play", many: "plays" }) {
   const max = Math.max(1, ...bars.map((b) => b.plays));
   const { top, ticks } = axisTicks(max);
   const step = bars.length <= 14 ? 1 : Math.ceil(bars.length / 8);
   const counts = bars.length <= 12;
   const peak = bars.reduce((best, b) => (b.plays > best.plays ? b : best), bars[0]);
-  const summary = peak?.plays ? `${what}: most plays ${peak.title} (${peak.plays})` : `${what}: no plays`;
+  const summary = peak?.plays ? `${what}: most ${unit.many} ${peak.title} (${peak.plays})` : `${what}: no ${unit.many}`;
   const y = (v) => `${((v / top) * 100).toFixed(1)}%`;
   const axisWidth = String(top).length;
   return `<figure class="chart"${anim()}>
-      <figcaption class="y-title">Plays</figcaption>
+      <figcaption class="y-title">${esc(unit.axis)}</figcaption>
       <div class="chart-grid${counts ? " with-counts" : ""}" style="--axis:${axisWidth}ch">
         <div class="y-axis" aria-hidden="true">${ticks.map((t) => `<span style="--y:${y(t)}">${compactNumber(t)}</span>`).join("")}</div>
         <div class="plot">
           <div class="grid-lines" aria-hidden="true">${ticks.map((t) => `<i style="--y:${y(t)}"></i>`).join("")}</div>
           <div class="bars" role="img" aria-label="${esc(summary)}">
-            ${bars.map((b) => `<span class="bar" style="--h:${y(b.plays)}" title="${esc(`${b.title}: ${b.plays} ${b.plays === 1 ? "play" : "plays"}`)}">${counts && b.plays ? `<b>${compactNumber(b.plays)}</b>` : ""}</span>`).join("")}
+            ${bars.map((b) => `<span class="bar" style="--h:${y(b.plays)}" title="${esc(`${b.title}: ${b.plays} ${b.plays === 1 ? unit.one : unit.many}`)}">${counts && b.plays ? `<b>${compactNumber(b.plays)}</b>` : ""}</span>`).join("")}
           </div>
         </div>
         <div></div>
@@ -922,6 +963,106 @@ function musicPage(c, _stats, { music } = {}) {
     ${music ? `${renderYearLinks(music.stats.firstEver, anim)}
     ${renderMusic(music, anim)}` : `<p class="empty-note"${anim()}>The music statistics aren't available right now.</p>`}
     ${musicCredit(anim)}
+    ${renderFooter(c, anim)}`,
+  };
+}
+
+// /fortnite: lifetime or season stats (tabs), the modes, input devices and the last 30 days.
+function renderFortnite(fn, range, anim) {
+  const tabs = `<nav class="tabs" aria-label="Time range"${anim()}>
+      <a href="/fortnite"${range === "lifetime" ? ' aria-current="page"' : ""}>Lifetime</a>
+      <a href="/fortnite?window=season"${range === "season" ? ' aria-current="page"' : ""}>This season</a>
+    </nav>`;
+  const w = fn[range];
+  if (!w?.overall) {
+    return `${tabs}
+    <p class="empty-note"${anim()}>${range === "season" ? "No matches this season yet." : "No stats yet."}</p>`;
+  }
+  const o = w.overall;
+  const tiles = `<div class="tiles fn-tiles"${anim()}>
+      ${musicTile(compactNumber(o.wins), "Wins", `${o.wins.toLocaleString("en-US")} Victory Royales`)}
+      ${musicTile(winRate(o), "Win rate")}
+      ${musicTile(compactNumber(o.kills), "Kills", o.kills.toLocaleString("en-US"))}
+      ${musicTile(kd(o), "K/D", "Kills per death")}
+      ${musicTile(compactNumber(o.matches), "Matches", o.matches.toLocaleString("en-US"))}
+      ${musicTile(listenTime(o.minutes * 60_000), "Time in matches")}
+      ${musicTile((o.kills / o.matches).toFixed(2), "Kills per match")}
+      ${musicTile(compactNumber(o.outlived), "Players outlived", o.outlived.toLocaleString("en-US"))}
+    </div>`;
+  const modeRows = Object.entries(FN_MODES).filter(([key]) => w.modes?.[key]).map(([key, label]) => {
+    const m = w.modes[key];
+    return `<tr><th scope="row">${label}</th><td>${compactNumber(m.matches)}</td><td>${compactNumber(m.wins)}</td><td>${winRate(m)}</td><td>${compactNumber(m.kills)}</td><td>${kd(m)}</td></tr>`;
+  });
+  const modes = modeRows.length ? `<h2 class="section"${anim()}>Modes</h2>
+    <figure class="chart fn-modes"${anim()}>
+      <table>
+        <thead><tr><th scope="col">Mode</th><th scope="col">Matches</th><th scope="col">Wins</th><th scope="col">Win rate</th><th scope="col">Kills</th><th scope="col">K/D</th></tr></thead>
+        <tbody>${modeRows.join("")}</tbody>
+      </table>
+    </figure>` : "";
+  // Share of the matches per input device, as bars like the voices on /music.
+  const inputs = Object.entries(FN_INPUTS).filter(([key]) => w.inputs?.[key]).map(([key, label]) => ({ label, ...w.inputs[key] }));
+  const inputTotal = inputs.reduce((sum, i) => sum + i.matches, 0);
+  const inputMax = Math.max(1, ...inputs.map((i) => i.matches));
+  const inputHtml = inputs.length ? `<h2 class="section"${anim()}>Input devices</h2>
+    <figure class="chart voices"${anim()}>
+      <ol class="voice-list">${inputs.map((i) => `<li title="${esc(`${i.label}: ${i.matches} matches, ${i.wins} wins, ${i.kills} kills`)}">
+        <span class="voice-name">${esc(i.label)}</span>
+        <span class="voice-bar" aria-hidden="true"><i style="--w:${((i.matches / inputMax) * 100).toFixed(1)}%"></i></span>
+        <span class="voice-plays">${Math.round((i.matches / inputTotal) * 100)} %</span>
+      </li>`).join("")}</ol>
+      <figcaption class="voice-note">Share of the matches</figcaption>
+    </figure>` : "";
+  return `${tabs}
+    ${tiles}
+    ${modes}
+    ${inputHtml}
+    ${range === "lifetime" ? renderFortniteHistory(fn, anim) : ""}`;
+}
+
+// "Last 30 days": matches per day, from the daily lifetime totals the cron run keeps. Until there
+// are two days of totals there is nothing to compare, so only a note says since when it counts.
+function renderFortniteHistory(fn, anim) {
+  const days = fn.history ?? [];
+  if (days.length < 2) {
+    return fn.since ? `<h2 class="section"${anim()}>Last 30 days</h2>
+    <p class="empty-note"${anim()}>Counting matches per day since ${esc(dayLabel(fn.since))} – the chart fills up from the next day on.</p>` : "";
+  }
+  const sum = (key) => days.reduce((total, d) => total + d[key], 0);
+  const bars = days.map((d) => {
+    const date = new Date(d.day * 86_400_000);
+    return {
+      plays: d.matches,
+      label: String(date.getUTCDate()),
+      title: `${WEEKDAY_NAMES[date.getUTCDay()]} ${dayLabel(d.day)} (${d.wins} ${d.wins === 1 ? "win" : "wins"}, ${d.kills} ${d.kills === 1 ? "kill" : "kills"})`,
+    };
+  });
+  const matches = sum("matches");
+  return `<h2 class="section"${anim()}>Last ${days.length} days</h2>
+    ${renderBars(bars, "Matches per day", anim, { axis: "Matches", one: "match", many: "matches" })}
+    <p class="year-ago-note fn-sum"${anim()}>${compactNumber(matches)} ${matches === 1 ? "match" : "matches"} · ${compactNumber(sum("wins"))} wins · ${compactNumber(sum("kills"))} kills · ${esc(listenTime(sum("minutes") * 60_000))} in matches</p>`;
+}
+
+function fortnitePage(c, _stats, { fortnite, fnRange } = {}) {
+  const name = c.meta?.title || c.name;
+  const fn = fortnite?.lifetime ? fortnite : null;
+  // Stats set to private (or the API down): the last good numbers stay, with a note.
+  const stale = fortnite?.error
+    ? { private: "The stats are set to private in Fortnite right now", "not found": "The account wasn't found", unavailable: "Fortnite-API isn't reachable right now" }[fortnite.error]
+    : "";
+  const updated = fn?.updated ? `updated ${timeAgo(fn.updated)}` : "";
+  return {
+    path: "/fortnite",
+    title: `Fortnite · ${name}`,
+    description: `${name}'s Fortnite Battle Royale stats: wins, kills, K/D and matches per mode.`,
+    wide: true,
+    content: (anim) => `
+    <a class="back" href="/"${anim()}>${renderIcon("arrow-left")}${esc(name)}</a>
+    <h1${anim()}>Fortnite</h1>
+    <p class="bio"${anim()}>My Battle Royale stats${fn?.name ? ` as <strong>${esc(fn.name)}</strong>` : ""}${fn?.level ? ` · level ${fn.level} this season` : ""}.</p>
+    ${stale ? `<p class="empty-note"${anim()}>${esc(stale)}${fn ? " – showing the last known stats" : ""}.</p>` : ""}
+    ${fn ? renderFortnite(fn, fnRange, anim) : stale ? "" : `<p class="empty-note"${anim()}>The Fortnite stats aren't available yet.</p>`}
+    <p class="credit"${anim()}>Stats from <a href="https://fortnite-api.com" target="_blank" rel="noopener noreferrer">Fortnite-API</a>${updated ? ` · ${esc(updated)}` : ""}. Not affiliated with Epic Games.</p>
     ${renderFooter(c, anim)}`,
   };
 }
@@ -1925,6 +2066,42 @@ function renderPage(c, origin, page) {
     .top-songs li.more { margin-top: 4px; padding-top: 4px; border-top: 1px solid rgba(255, 255, 255, .14); }
     .top-songs li.more a { justify-content: center; padding: 8px 10px; font-size: .85rem; font-weight: 600; opacity: .85; }
     .top-songs li.more a:hover, .top-songs li.more a:focus-visible { opacity: 1; color: var(--accent); }
+
+    /* Fortnite box on the start page: four numbers, the season line and the link to /fortnite */
+    .fn-box {
+      padding: 12px 6px 6px;
+      border-radius: var(--radius);
+      background: rgba(0, 0, 0, .28);
+      border: 1px solid rgba(255, 255, 255, .14);
+      -webkit-backdrop-filter: blur(12px);
+      backdrop-filter: blur(12px);
+    }
+    .fn-mini { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+    .fn-mini strong { display: block; font-size: 1.2rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+    .fn-mini span { font-size: .75rem; opacity: .7; }
+    .fn-season { margin: 10px 0 0; font-size: .85rem; opacity: .8; }
+    .fn-more {
+      display: block;
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-top: 1px solid rgba(255, 255, 255, .14);
+      color: var(--text);
+      text-decoration: none;
+      font-size: .85rem;
+      font-weight: 600;
+      opacity: .85;
+    }
+    .fn-more:hover, .fn-more:focus-visible { opacity: 1; color: var(--accent); }
+    /* /fortnite: 4 × 2 tiles on wide screens, the modes as a table */
+    @media (min-width: 640px) { .fn-tiles { grid-template-columns: repeat(4, 1fr); } }
+    .fn-tiles strong { font-size: 1.3rem; }
+    .fn-modes { overflow-x: auto; }
+    .fn-modes table { width: 100%; border-collapse: collapse; font-size: .9rem; font-variant-numeric: tabular-nums; }
+    .fn-modes th, .fn-modes td { padding: 6px 8px; text-align: right; white-space: nowrap; }
+    .fn-modes th:first-child { text-align: left; }
+    .fn-modes thead th { font-size: .75rem; font-weight: 700; opacity: .65; }
+    .fn-modes tbody tr + tr { border-top: 1px solid rgba(255, 255, 255, .1); }
+    .fn-sum { margin-top: 8px; }
 
     /* Retro visitor counter */
     .counter { margin-top: 40px; display: flex; flex-direction: column; align-items: center; gap: 6px; }

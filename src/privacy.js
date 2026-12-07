@@ -17,7 +17,7 @@ export function privacyContent({ controller, esc, updated }) {
     <ul>
       <li>Diese Website setzt <strong>keine Cookies</strong> und verwendet <strong>kein Tracking</strong> und keine Analyse-Werkzeuge.</li>
       <li>Ihr Browser lädt beim Besuch <strong>nur Dateien von mikubeam.de</strong>. Schriften, Icons und Bilder werden nicht von fremden Servern (z.&nbsp;B. Google) geladen.</li>
-      <li>Daten von anderen Diensten (GitHub, Twitch, Discord, Apple iTunes, Deezer, YouTube) ruft der Server ab. Dabei werden <strong>keine Daten über Sie</strong> an diese Dienste übermittelt.</li>
+      <li>Daten von anderen Diensten (GitHub, Twitch, Discord, Fortnite-API, Apple iTunes, Deezer, YouTube) ruft der Server ab. Dabei werden <strong>keine Daten über Sie</strong> an diese Dienste übermittelt.</li>
     </ul>
 
     <h2>3. Hosting durch Cloudflare</h2>
@@ -36,6 +36,7 @@ export function privacyContent({ controller, esc, updated }) {
       <li><strong>GitHub</strong> (GitHub, Inc., USA): Versionen, Downloads und Release-Notes der Projekte.</li>
       <li><strong>Twitch</strong> (Twitch Interactive, Inc., USA): ob der Betreiber gerade streamt.</li>
       <li><strong>Discord</strong> (Discord Inc., USA): welche Spiele der Betreiber gerade spielt und wie lange welches Spiel in der letzten Woche lief, samt Spiele-Icons. Diese Angaben übermittelt ein Programm auf dem PC des Betreibers an den Server.</li>
+      <li><strong>Fortnite-API</strong> (fortnite-api.com): die öffentlichen Fortnite-Statistiken des Betreibers (Siege, Kills, Matches). Sie werden höchstens stündlich abgerufen und gespeichert.</li>
       <li><strong>Apple iTunes, Deezer und YouTube</strong>: Album-Cover zu den angezeigten Songs.</li>
     </ul>
     <p>Welche Musik der Betreiber hört, übermitteln dessen eigene Scrobbler-Apps direkt an den Server. Angezeigte Songs verlinken auf YouTube; YouTube wird erst beim Anklicken aufgerufen.</p>

@@ -1,0 +1,183 @@
+// Fortnite Battle Royale stats of the owner, from Fortnite-API (fortnite-api.com, secret
+// FORTNITE_API_KEY). The account's stats must be public in Fortnite (Settings → Account and
+// Privacy), otherwise the API answers 403.
+//
+// D1 budget: the cron run asks the API at most once an hour and keeps everything the pages show –
+// lifetime, season, modes, input devices and the last 30 days – ready-made in ONE row
+// (fortnite, id = 1). The start page box and /fortnite read only that row, so a page view costs a
+// single row read. fortnite_days keeps the lifetime totals once per (Berlin) day for the history
+// and is read by the cron run only, about 31 rows when the stats changed.
+
+import { localOffset } from "./music.js";
+
+const API = "https://fortnite-api.com/v2/stats/br/v2";
+const REFRESH_MS = 55 * 60 * 1000; // a few minutes short of an hour, so the 5-minute cron hits it
+const RETRY_MS = 15 * 60 * 1000; // after a failed call
+const HISTORY_DAYS = 30;
+const MODES = ["solo", "duo", "squad", "ltm"];
+const INPUTS = ["keyboardMouse", "gamepad", "touch"];
+
+const SETUP = [
+  "CREATE TABLE IF NOT EXISTS fortnite (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL, updated INTEGER NOT NULL, checked INTEGER NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS fortnite_days (day INTEGER PRIMARY KEY, matches INTEGER NOT NULL, wins INTEGER NOT NULL, kills INTEGER NOT NULL, deaths INTEGER NOT NULL, minutes INTEGER NOT NULL)",
+];
+const READ = "SELECT data, updated, checked FROM fortnite WHERE id = 1";
+const WRITE = "INSERT INTO fortnite (id, data, updated, checked) VALUES (1, ?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated = excluded.updated, checked = excluded.checked";
+const CHECKED = "UPDATE fortnite SET checked = ?1 WHERE id = 1";
+const WRITE_DAY = "INSERT INTO fortnite_days (day, matches, wins, kills, deaths, minutes) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(day) DO UPDATE SET matches = excluded.matches, wins = excluded.wins, kills = excluded.kills, deaths = excluded.deaths, minutes = excluded.minutes";
+// One day more than shown: the day before the first bar is needed for its difference.
+const READ_DAYS = "SELECT day, matches, wins, kills, deaths, minutes FROM fortnite_days WHERE day >= ?1 ORDER BY day";
+
+// Local (Berlin) day number, days since 1970 – the same days as on /music.
+const localDay = (ms) => Math.floor((ms + localOffset(ms)) / 86_400_000);
+
+async function withTables(db, query) {
+  try {
+    return await query();
+  } catch (err) {
+    if (!/no such table/i.test(err.message)) throw err;
+    for (const sql of SETUP) await db.exec(sql);
+    return query();
+  }
+}
+
+const num = (value) => (Number.isFinite(Number(value)) ? Number(value) : 0);
+
+// Only the numbers the pages show, from one block of the API answer (overall, solo, …).
+function pick(block) {
+  if (!block) return null;
+  const matches = num(block.matches);
+  if (!matches) return null;
+  return {
+    matches,
+    wins: num(block.wins),
+    kills: num(block.kills),
+    deaths: num(block.deaths),
+    minutes: num(block.minutesPlayed),
+    outlived: num(block.playersOutlived),
+    top10: num(block.top10),
+    top25: num(block.top25),
+  };
+}
+
+// overall + one entry per mode played, from stats.all (or another input device's block).
+function pickWindow(stats) {
+  const all = stats?.all;
+  const overall = pick(all?.overall);
+  if (!overall) return null;
+  const modes = {};
+  for (const mode of MODES) {
+    const m = pick(all?.[mode]);
+    if (m) modes[mode] = m;
+  }
+  // Matches and wins per input device (keyboard & mouse, controller, touch).
+  const inputs = {};
+  for (const input of INPUTS) {
+    const o = pick(stats?.[input]?.overall);
+    if (o) inputs[input] = { matches: o.matches, wins: o.wins, kills: o.kills };
+  }
+  return { overall, modes, inputs, lastModified: Date.parse(all?.overall?.lastModified) || null };
+}
+
+class ApiError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function callApi(env, name, accountType, timeWindow) {
+  const url = `${API}?${new URLSearchParams({ name, accountType, timeWindow })}`;
+  const res = await fetch(url, {
+    headers: { authorization: env.FORTNITE_API_KEY, "user-agent": "mikubeam.de" },
+    signal: AbortSignal.timeout(8000),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok || body?.status !== 200) {
+    throw new ApiError(res.status, `${res.status} ${body?.error ?? res.statusText}`);
+  }
+  return body.data;
+}
+
+// The last HISTORY_DAYS days as differences between the daily totals: [{ day, matches, wins,
+// kills, minutes }]. A day without a stored total (worker didn't run, stats private) counts towards
+// the next day that has one. Days before the history started are left out.
+function dailyHistory(rows, today) {
+  const byDay = new Map(rows.map((r) => [r.day, r]));
+  const out = [];
+  let prev = null;
+  for (let d = today - HISTORY_DAYS; d <= today; d++) {
+    const row = byDay.get(d);
+    if (d > today - HISTORY_DAYS && (row || prev)) {
+      const diff = row && prev
+        ? { matches: row.matches - prev.matches, wins: row.wins - prev.wins, kills: row.kills - prev.kills, minutes: row.minutes - prev.minutes }
+        : { matches: 0, wins: 0, kills: 0, minutes: 0 };
+      // A season reset or wiped stats would give negative numbers; show nothing for that day.
+      out.push({ day: d, ...Object.fromEntries(Object.entries(diff).map(([k, v]) => [k, Math.max(0, v)])) });
+    }
+    if (row) prev = row;
+  }
+  return out;
+}
+
+// Cron: refreshes the stored stats when they are an hour old. Does nothing without the secret or
+// the config entry. Errors are logged; the page keeps showing the last good stats.
+export async function refreshFortnite(config, env, now = Date.now()) {
+  const account = config.fortnite;
+  if (!account?.name || !env.FORTNITE_API_KEY || !env.DB) return;
+  const db = env.DB;
+  const row = await withTables(db, () => db.prepare(READ).first());
+  if (row && now - row.checked < (row.updated === row.checked ? REFRESH_MS : RETRY_MS)) return;
+
+  const old = row ? JSON.parse(row.data) : null;
+  let lifetime, season;
+  try {
+    [lifetime, season] = await Promise.all(["lifetime", "season"].map((w) =>
+      callApi(env, account.name, account.accountType || "epic", w)));
+  } catch (err) {
+    console.warn(`Fortnite stats: ${err.message}`);
+    // Remember the failure (e.g. stats set to private) and try again in 15 minutes.
+    const data = { ...(old ?? {}), error: err.status === 403 ? "private" : err.status === 404 ? "not found" : "unavailable" };
+    await withTables(db, () => db.prepare(WRITE).bind(JSON.stringify(data), row?.updated ?? 0, now).run());
+    return;
+  }
+
+  const life = pickWindow(lifetime?.stats);
+  const today = localDay(now);
+  let history = old?.history ?? [];
+  let since = old?.since ?? null;
+  // Store today's lifetime totals and rebuild the history, but only when something changed –
+  // most hours nothing does, and then the history isn't read again.
+  const changed = JSON.stringify(life?.overall) !== JSON.stringify(old?.lifetime?.overall) || old?.historyDay !== today;
+  if (life && changed) {
+    const o = life.overall;
+    await withTables(db, () => db.prepare(WRITE_DAY).bind(today, o.matches, o.wins, o.kills, o.deaths, o.minutes).run());
+    const { results } = await db.prepare(READ_DAYS).bind(today - HISTORY_DAYS).all();
+    history = dailyHistory(results, today);
+    since ??= today;
+  }
+
+  const data = {
+    name: lifetime?.account?.name || account.name,
+    level: num(lifetime?.battlePass?.level) || null,
+    progress: num(lifetime?.battlePass?.progress),
+    lifetime: life,
+    season: pickWindow(season?.stats),
+    history,
+    historyDay: life && changed ? today : old?.historyDay ?? null,
+    since,
+    error: null,
+  };
+  await db.prepare(WRITE).bind(JSON.stringify(data), now, now).run();
+}
+
+// For the start page box and /fortnite: the stored stats plus when they were fetched, or null.
+export async function getFortnite(config, env) {
+  if (!config.fortnite?.name || !env.DB) return null;
+  const row = await withTables(env.DB, () => env.DB.prepare(READ).first()).catch((err) => {
+    console.warn(`Fortnite read: ${err.message}`);
+    return null;
+  });
+  if (!row) return null;
+  return { ...JSON.parse(row.data), updated: row.updated };
+}
