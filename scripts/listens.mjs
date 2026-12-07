@@ -80,8 +80,9 @@ async function clean({ dryRun = false } = {}) {
 }
 
 // Prints the VocaDB / MusicBrainz suggestions for a song, each with the command that applies it.
-async function printLookup(s, query) {
-  const { candidates, errors } = await lookupSong(query);
+async function printLookup(s, query, siteSongs) {
+  const own = (o) => o.artist.toLowerCase() === s.artist.toLowerCase() && o.track.toLowerCase() === s.track.toLowerCase();
+  const { candidates, errors } = await lookupSong({ ...query, siteSongs: (siteSongs ?? []).filter((o) => !own(o)) });
   for (const c of candidates) {
     console.log(`      ${c.source} (${c.how}): ${c.artist} – ${c.title}${c.note ? `  [${c.note}]` : ""}  ${c.url}`);
     const cmd = fixCommand(s.artist, s.track, { title: c.title, artist: c.artist });
@@ -93,6 +94,7 @@ async function printLookup(s, query) {
 async function suspicious({ all = false, lookup = false } = {}) {
   const [history, reviewedRows] = await Promise.all([client.allListens(), client.reviewedRows()]);
   const { found, songs, reviewed } = suspiciousSongs(history, reviewedRows);
+  const siteSongs = lookup ? songsOf(history) : []; // for the lookup: the spelling the site already uses
   const listens = found.reduce((sum, s) => sum + s.listens, 0);
   console.log(`${found.length} of ${songs} songs (${listens} listens) look split wrongly from a video title${reviewed ? ` (${reviewed} marked as right left out)` : ""}:`);
   const shown = all ? found : found.slice(0, 40);
@@ -102,7 +104,7 @@ async function suspicious({ all = false, lookup = false } = {}) {
     console.log(`\n  ${s.listens}×  last ${when(l.played)}  ${s.artist} – ${s.track}${sent}`);
     console.log(`      ${s.reasons.join("; ")}`);
     if (s.command) console.log(`      ${s.command}`);
-    if (lookup) await printLookup(s, lookupQuery(s));
+    if (lookup) await printLookup(s, lookupQuery(s), siteSongs);
   }
   if (found.length > shown.length) console.log(`\n  … and ${found.length - shown.length} more (--all shows every one)`);
   if (found.length) {
@@ -180,10 +182,11 @@ if (command === "find" && rest[0]) {
 } else if (command === "lookup" && rest.length === 2) {
   // The song as stored (for its videos), else just the names given.
   const [artist, track] = rest;
-  const song = songsOf(await client.allListens()).find((s) => s.artist.toLowerCase() === artist.toLowerCase() && s.track.toLowerCase() === track.toLowerCase());
+  const siteSongs = songsOf(await client.allListens());
+  const song = siteSongs.find((s) => s.artist.toLowerCase() === artist.toLowerCase() && s.track.toLowerCase() === track.toLowerCase());
   const s = song ?? { artist, track, videos: [] };
   console.log(`${s.artist} – ${s.track}${song ? ` (${song.listens}×, ${song.videos.length} video${song.videos.length === 1 ? "" : "s"})` : " (not in the history)"}:`);
-  await printLookup(s, { titles: [s.track], artist: s.artist, videos: s.videos });
+  await printLookup(s, { titles: [s.track], artist: s.artist, videos: s.videos }, siteSongs);
 } else {
   console.error(USAGE);
   process.exit(1);

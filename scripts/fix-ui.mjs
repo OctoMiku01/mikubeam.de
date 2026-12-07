@@ -262,6 +262,8 @@ const ENDPOINTS = {
       titles: [str(body.title), track],
       artist: newArtist && newArtist !== UNKNOWN_ARTIST ? newArtist : null,
       videos: song?.videos ?? [],
+      // The spelling the site already uses wins (not the song's own, wrong one).
+      siteSongs: [...knownSongs.values()].filter((s) => s !== song),
     });
   },
 

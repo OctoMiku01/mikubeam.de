@@ -97,8 +97,9 @@ const FOLLOW_ORIGINAL = new Set(["MusicPV", "Cover"]);
 
 // The producer: the first credited producer (not a support role), else the part of "X feat. Y"
 // before "feat.".
+const producerCredit = (song) => (song.artists ?? []).find((a) => /\bProducer\b/.test(a.categories ?? "") && !a.isSupport) ?? null;
 function producerOf(song) {
-  const producer = (song.artists ?? []).find((a) => /\bProducer\b/.test(a.categories ?? "") && !a.isSupport);
+  const producer = producerCredit(song);
   if (producer) return producer.artist?.name ?? producer.name;
   return String(song.artistString ?? "").split(/\s+feat\.\s+/i)[0].split(/,\s*/)[0].trim() || null;
 }
@@ -132,7 +133,12 @@ function vocadbCandidate(song, how, knownArtist = null) {
   if (song.followedFrom) notes.push(`original of the ${song.followedFrom === "MusicPV" ? "PV" : "cover"}`);
   if (credited && producer && loose(producer) !== loose(artist)) notes.push(`producer: ${producer}`);
   if (original) notes.push(`original title: ${original}`);
-  return { source: "VocaDB", how, artist, title, original, url: `https://vocadb.net/S/${song.id}`, note: notes.join(" · ") };
+  // Every name of the artist and the song, to find the spelling the site already uses (siteNames).
+  const chosen = credited || producerCredit(song);
+  return {
+    source: "VocaDB", how, artist, title, original, url: `https://vocadb.net/S/${song.id}`, note: notes.join(" · "),
+    artistAliases: [artist, ...(chosen ? artistNames(chosen) : [])], titleAliases: [title, ...allNames(song)],
+  };
 }
 
 // ---- MusicBrainz ----
@@ -165,8 +171,18 @@ function titleFit(names, title) {
   }
   return best;
 }
-const artistFit = (candidateArtist, artistString, artist) =>
-  artist && (loose(candidateArtist) === loose(artist) || loose(artistString).includes(loose(artist))) ? 2 : 0;
+// The known artist is one of the song's artists: the suggested artist, a name in VocaDB's artist
+// line ("40mP feat. Hatsune Miku") or any name of a credited artist – compared as whole names, as
+// one name can be part of another ("40mP" in "1640mP"). A known artist with guests ("40mP feat.
+// 初音ミク") counts by its whole name or its first name.
+const splitArtists = (s) => String(s ?? "").split(/\s+(?:feat\.?|ft\.?)\s+|\s*,\s*|\s+[&×]\s+/i);
+function artistFit(candidateArtist, song, artist) {
+  const known = [artist, splitArtists(artist)[0]].filter((n) => loose(n));
+  if (!known.length) return 0;
+  const wanted = new Set([...known.map(loose), ...known.map(wordKey)]);
+  const names = [candidateArtist, ...splitArtists(song.artistString), ...(song.artists ?? []).flatMap(artistNames)];
+  return names.some((n) => wanted.has(loose(n)) || wanted.has(wordKey(n))) ? 2 : 0;
+}
 
 function dedupe(candidates) {
   const seen = new Set();
@@ -178,6 +194,64 @@ function dedupe(candidates) {
     seen.add(key);
     return true;
   });
+}
+
+// ---- the spelling the site already uses ----
+// VocaDB and MusicBrainz often write an artist differently from the history ("Kanzaki Iori" for
+// "Iori Kanzaki", "ryo" for "ryo (supercell)"); taking their name would split the artist in two on
+// the site. So a suggestion takes over an artist name already in the history when it is
+//   3. one of the artist's names (VocaDB knows "カンザキイオリ" too), apart from case and punctuation,
+//   2. the same words in another order ("Kanzaki Iori" / "Iori Kanzaki"),
+//   1. the history's name without its part in brackets ("ryo (supercell)" → "ryo"),
+// the best kind first, then the most played. The title is taken over the same way when that artist
+// already has the song under one of its names (e.g. "命に嫌われている。" for "Hated By Life.").
+const wordKey = (s) => String(s ?? "").normalize("NFKC").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).sort().join(" ");
+const withoutBrackets = (s) => String(s ?? "").replace(/\s*[(（【\[][^)）】\]]*[)）】\]]\s*/g, " ").trim();
+
+// songs: [{ artist, track, listens }] of the history → what siteNames() needs.
+function siteIndex(songs) {
+  const artists = new Map(); // loose(artist) → { name, listens, tracks: Map(loose(track) → track) }
+  for (const s of songs ?? []) {
+    const key = loose(s.artist);
+    if (!key) continue;
+    const a = artists.get(key) ?? { name: s.artist, listens: 0, top: 0, tracks: new Map(), loose: key, words: wordKey(s.artist), bare: loose(withoutBrackets(s.artist)) };
+    a.listens += s.listens ?? 1;
+    // The spelling of the most played song wins when the history has several (case only).
+    if ((s.listens ?? 1) > a.top) { a.top = s.listens ?? 1; a.name = s.artist; }
+    a.tracks.set(loose(s.track), s.track);
+    artists.set(key, a);
+  }
+  return [...artists.values()];
+}
+
+function siteNames(candidate, site) {
+  if (!site?.length) return candidate;
+  const names = [...new Set((candidate.artistAliases ?? [candidate.artist]).filter(Boolean))];
+  const kind = (a) => {
+    if (names.some((n) => loose(n) === a.loose)) return 3;
+    if (names.some((n) => wordKey(n) === a.words)) return 2;
+    if (a.bare && a.bare !== a.loose && names.some((n) => loose(n) === a.bare)) return 1;
+    return 0;
+  };
+  const best = site.map((a) => ({ a, kind: kind(a) })).filter((m) => m.kind)
+    .sort((x, y) => y.kind - x.kind || y.a.listens - x.a.listens)[0]?.a;
+  if (!best) return candidate;
+  const titles = (candidate.titleAliases ?? [candidate.title]).map(loose).filter(Boolean);
+  const track = titles.map((t) => best.tracks.get(t)).find(Boolean) ?? null;
+  const artist = best.name;
+  const title = track ?? candidate.title;
+  if (artist === candidate.artist && title === candidate.title) return { ...candidate, onSite: true };
+  const on = track ? `on your site as ${artist} – ${track}` : `artist on your site as ${artist}`;
+  const original = candidate.original && loose(candidate.original) !== loose(title) ? candidate.original : null;
+  const notes = String(candidate.note ?? "").split(" · ").filter((n) => n && (original || !n.startsWith("original title:")));
+  return {
+    ...candidate,
+    artist,
+    title,
+    original,
+    note: [`${on} (${candidate.source}: ${candidate.artist} – ${candidate.title})`, ...notes].join(" · "),
+    onSite: true,
+  };
 }
 
 // The ways a stored title may be written on VocaDB: as is, without the part in brackets, the part in
@@ -201,8 +275,12 @@ function titleVariants(titles) {
 //   titles: titles to search for, best first (e.g. the suggested fix, then the stored title)
 //   artist: the artist if known (helps ranking and MusicBrainz), else null
 //   videos: YouTube video ids the song was played from, latest first
-export async function lookupSong({ titles = [], artist = null, videos = [] }) {
+//   siteSongs: the history's songs [{ artist, track, listens }] (without the one being fixed): a
+//     suggestion then uses the artist and title spelling the site already has (siteNames)
+export async function lookupSong({ titles = [], artist = null, videos = [], siteSongs = [] }) {
   const errors = [];
+  const site = siteIndex(siteSongs);
+  const finish = (list) => list.map(({ fit, byArtist, byTitle, onSite, artistAliases, titleAliases, ...c }) => c);
   const attempt = async (task) => {
     try {
       return await task();
@@ -216,7 +294,7 @@ export async function lookupSong({ titles = [], artist = null, videos = [] }) {
   for (const id of videos.slice(0, 2)) {
     const song = await attempt(() => getJson(`${VOCADB}/byPv?pvService=Youtube&pvId=${encodeURIComponent(id)}&${VOCADB_FIELDS}`));
     const candidate = song && vocadbCandidate(await attempt(() => vocadbOriginal(song)) ?? song, "video", artist);
-    if (candidate) return { candidates: [candidate], errors };
+    if (candidate) return { candidates: finish([siteNames(candidate, site)]), errors };
   }
 
   const wanted = titleVariants(titles).slice(0, 4);
@@ -233,7 +311,7 @@ export async function lookupSong({ titles = [], artist = null, videos = [] }) {
       const song = FOLLOW_ORIGINAL.has(raw.songType) ? (await attempt(() => vocadbOriginal(raw))) ?? raw : raw;
       const candidate = vocadbCandidate(song, "title", artist);
       if (!candidate) continue;
-      const byArtist = artistFit(candidate.artist, raw.artistString, artist);
+      const byArtist = artistFit(candidate.artist, raw, artist);
       found.push({ ...candidate, byArtist, byTitle: fitTitle, fit: fitTitle + byArtist + (song.songType === "Original" ? 0.5 : 0) - rank / 100 });
     }
     if (found.some((c) => c.fit >= 2)) break;
@@ -252,7 +330,10 @@ export async function lookupSong({ titles = [], artist = null, videos = [] }) {
       if (found.length) break;
     }
   }
-  const candidates = dedupe(found.sort((a, b) => b.fit - a.fit)).slice(0, MAX_CANDIDATES).map(({ fit, byArtist, byTitle, ...c }) => c);
+  // An artist already on the site goes first among equally fitting suggestions.
+  const rank = (c) => c.fit + (c.onSite ? 0.3 : 0);
+  const named = found.map((c) => siteNames(c, site)).sort((a, b) => rank(b) - rank(a));
+  const candidates = finish(dedupe(named).slice(0, MAX_CANDIDATES));
   return { candidates, errors };
 }
 
