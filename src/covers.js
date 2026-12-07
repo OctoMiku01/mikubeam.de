@@ -78,6 +78,40 @@ export async function blockYoutube(env) {
 // The key a song's cover is stored under.
 export const songKey = (artist, name) => `${artist}|${name}`.toLowerCase().slice(0, 400);
 
+// ---- Which search result belongs to the song ----
+// iTunes and Deezer return whatever matches the words best, which can be another artist's song
+// (searching "Tak ミラーミラー (mit Hatsune Miku & Kasane Teto)" gave Satsuki's "Mesmerizer", also
+// sung by Miku and Teto). So a result only counts when its artist matches one of the song's
+// artists and its title is the same – the artist alone isn't enough either, it gave other songs
+// of the same artist ("PPPP" for "ミラーミラー"). A song the shops list only under another title
+// (iTunes has "mirror mirror") then gets no shop cover; the video thumbnail or YouTube steps in.
+// Names compared without case, width, punctuation and additions in brackets ("(feat. …)", "【MV】").
+const plainName = (s) => String(s ?? "")
+  .normalize("NFKC")
+  .toLowerCase()
+  .replace(/[(\[（【].*?[)\]）】]/g, "")
+  .replace(/[^\p{L}\p{N}]+/gu, "");
+const artistParts = (artist) => String(artist ?? "")
+  .split(/\s*(?:&|,|、|\/|×|\bx\b|\bfeat\.?|\bft\.?|\bwith\b|\bmit\b)\s*/i)
+  .map(plainName)
+  .filter(Boolean);
+
+// Same artist: one name part equal, or one containing the other when both are at least 4
+// characters ("tak" must not match "takamatt" or "TAK THE CODONA").
+export function sameArtist(ours, theirs) {
+  const a = artistParts(ours);
+  const b = artistParts(theirs);
+  return a.some((x) => b.some((y) => x === y || (Math.min(x.length, y.length) >= 4 && (x.includes(y) || y.includes(x)))));
+}
+
+// The first of a service's results that is the song (same title, same artist), or null. A title
+// sent in two languages ("ミステリー - Mystery") matches either half.
+export function pickResult(results, artist, name, artistOf, titleOf) {
+  const titles = new Set([name, ...String(name ?? "").split(/\s+[-–]\s+/)].map(plainName).filter(Boolean));
+  if (!titles.size) return null;
+  return (results ?? []).find((r) => titles.has(plainName(titleOf(r))) && sameArtist(artist, artistOf(r))) ?? null;
+}
+
 // Stored results for many songs in one query (pages with long lists): Map key → { url, wide }.
 // Songs not in the map still have to be searched ("no cover" older than 30 days counts as missing).
 export async function storedCovers(env, keys) {

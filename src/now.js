@@ -4,7 +4,7 @@
 
 import { getGames, getTopGames as topGamesFromDb } from "./presence.js";
 import { getArtist, getListeningStreak, getMusic, getMusicStats, getRecentListens, getRecentSongs, getSong, getSongPlays, getTopListens, getVoice, getYearReview, RANGES, songRank, videoId } from "./music.js";
-import { blockYoutube, songKey, storedCover, storedCovers, storeCover, youtubeBlocked } from "./covers.js";
+import { blockYoutube, pickResult, songKey, storedCover, storedCovers, storeCover, youtubeBlocked } from "./covers.js";
 
 const CACHE = "https://cache.mikubeam.internal/now/";
 const TWITCH_TTL_S = 60;
@@ -83,7 +83,8 @@ const COVER_TIMEOUT_MS = 1000;
 const RETRY_CACHE_S = 10 * 60;
 
 const coverCacheRequest = (artist, name) =>
-  new Request(`${CACHE}cover4-${encodeURIComponent(`${artist}|${name}`.toLowerCase()).slice(0, 400)}`);
+  // cover5: since results must be by the song's artist (pickResult); older keys may hold wrong ones.
+  new Request(`${CACHE}cover5-${encodeURIComponent(`${artist}|${name}`.toLowerCase()).slice(0, 400)}`);
 
 async function findCover(artist, name, env, video = null) {
   const request = coverCacheRequest(artist, name);
@@ -175,10 +176,11 @@ async function youtubeCover(artist, name, env) {
 
 async function itunesCover(artist, name) {
   try {
-    const params = new URLSearchParams({ term: `${artist} ${name}`, entity: "song", limit: "1", country: "JP" });
+    const params = new URLSearchParams({ term: `${artist} ${name}`, entity: "song", limit: "10", country: "JP" });
     const res = await fetch(`https://itunes.apple.com/search?${params}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const art = (await res.json()).results?.[0]?.artworkUrl100;
+    // Only a result by the song's artist (see pickResult in covers.js).
+    const art = pickResult((await res.json()).results, artist, name, (r) => r.artistName, (r) => r.trackName)?.artworkUrl100;
     // artworkUrl100 is 100×100; the same URL with a different size gives a sharper image.
     return art && isCoverUrl(art) ? art.replace(/\/100x100bb\./, "/300x300bb.") : null;
   } catch (err) {
@@ -189,12 +191,12 @@ async function itunesCover(artist, name) {
 
 async function deezerCover(artist, name) {
   try {
-    const res = await fetch(`https://api.deezer.com/search?limit=1&q=${encodeURIComponent(`${artist} ${name}`)}`);
+    const res = await fetch(`https://api.deezer.com/search?limit=10&q=${encodeURIComponent(`${artist} ${name}`)}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const body = await res.json();
     // Deezer reports errors (e.g. "Quota limit exceeded") with status 200: a failure, not "no cover".
     if (body.error) throw new Error(body.error.message || body.error.type || "error");
-    const art = body.data?.[0]?.album?.cover_medium; // 250×250
+    const art = pickResult(body.data, artist, name, (r) => r.artist?.name, (r) => r.title)?.album?.cover_medium; // 250×250
     return art && isCoverUrl(art) ? art : null;
   } catch (err) {
     console.warn(`Deezer cover: ${err.message}`);
