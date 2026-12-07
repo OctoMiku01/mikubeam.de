@@ -10,7 +10,8 @@
 // The monthly recap (monthly.js) builds on the queries and helpers exported here.
 //
 // The cron trigger runs every 5 minutes and calls sendWeeklyRecap(). Outside Sunday from 19:50
-// (Berlin time) on it returns without touching D1. On Sunday evening it reads one flag
+// (Berlin time) on and Monday morning (catching up a missed recap, see recapWeek) it returns
+// without touching D1. On Sunday evening it reads one flag
 // ("weekly-recap" in table flags = local day number of the Monday it was sent for), so the recap
 // goes out once; a failed webhook call isn't remembered, so the next run tries again.
 // The check for "To check" runs in an earlier run of its own (from 19:50 on) and stores its
@@ -67,15 +68,26 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 // The week to sum up at `now`, or null before `fromMinute` (minutes after midnight) on Sunday
 // (Berlin time) and on other days. Weeks run from Monday 00:00 to the moment of sending.
 // monday / sunday = local day numbers (days since 1970); send = whether it is time to send.
+// A recap that didn't go out on Sunday evening (D1 or Discord down, 06.12.2026: D1's daily limit)
+// is sent on Monday morning until CATCH_UP_UNTIL, for the whole week up to Sunday midnight; the
+// flag keeps it from going out twice. The check ("To check") runs first there as well.
+export const CATCH_UP_UNTIL = 12 * 60; // Monday 12:00
 export function recapWeek(now, fromMinute = SEND_HOUR * 60) {
   const local = now + localOffset(now);
   const d = new Date(local);
   const minute = d.getUTCHours() * 60 + d.getUTCMinutes();
-  if (d.getUTCDay() !== 0 || minute < fromMinute) return null;
-  const sunday = Math.floor(local / DAY_MS);
+  const today = Math.floor(local / DAY_MS);
+  let sunday, end, send;
+  if (d.getUTCDay() === 0 && minute >= fromMinute) {
+    [sunday, end, send] = [today, now, minute >= SEND_HOUR * 60];
+  } else if (d.getUTCDay() === 1 && minute < CATCH_UP_UNTIL) {
+    [sunday, end, send] = [today - 1, today * DAY_MS - localOffset(today * DAY_MS), true];
+  } else {
+    return null;
+  }
   const monday = sunday - 6;
   const start = monday * DAY_MS - localOffset(monday * DAY_MS);
-  return { monday, sunday, start, end: now, send: minute >= SEND_HOUR * 60 };
+  return { monday, sunday, start, end, send };
 }
 
 // Estimated listening time: known lengths, plus the average length for songs sent without one.
