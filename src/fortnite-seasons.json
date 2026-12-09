@@ -1,6 +1,20 @@
 {
- "_source": "Fortnite Tracker (fortnitetracker.com), Matchmaking, all playlists, overview per season – copied once on 9 Dec 2026. topSmall = Top 3/5/10, topBig = Top 6/12/25. Before Chapter 3 the overview total leaves out LTMs (shown as their own mode).",
+ "_source": "Fortnite Tracker (fortnitetracker.com), Matchmaking, all playlists, overview per season – copied once on 9 Dec 2026. topSmall = Top 3/5/10, topBig = Top 6/12/25. Before Chapter 3 the overview total leaves out LTMs (shown as their own mode). Entries with \"source\": \"ingame\" come from the in-game career screen instead (Zero Build, unranked): no time or modes there, top10pct/top25pct = matches in the top 10 %/25 %, kd = kills / (matches − wins).",
  "seasons": [
+  {
+   "id": "ch7-ms1",
+   "name": "Ch.7 Mini Season 1",
+   "source": "ingame",
+   "overall": {
+    "matches": 93,
+    "wins": 25,
+    "kills": 290,
+    "kd": 4.26,
+    "top10pct": 78,
+    "top25pct": 86
+   },
+   "modes": {}
+  },
   {
    "id": "ch7-s3",
    "name": "Ch.7 Season 3",

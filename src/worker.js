@@ -1104,7 +1104,8 @@ function renderRecentMatches(recent, anim) {
 function allPastSeasons(fn) {
   return [
     ...(fn?.archive ?? []).map((a) => ({ ...a, source: "archive" })),
-    ...(pastSeasons?.seasons ?? []).map((s) => ({ ...s, source: "tracker" })),
+    // Fortnite Tracker, or the in-game career screen for a season the tracker lacks ("ingame").
+    ...(pastSeasons?.seasons ?? []).map((s) => ({ ...s, source: s.source ?? "tracker" })),
   ];
 }
 
@@ -1139,24 +1140,33 @@ function renderFortnite(fn, range, anim) {
     <p class="empty-note"${anim()}>${range === "season" ? "No matches this season yet." : "No stats yet."}</p>`;
   }
   const o = w.overall;
-  // The eighth tile: players outlived (API) or the top 3/5/10 placements (Fortnite Tracker).
+  // The eighth tile: players outlived (API), the top 3/5/10 placements (Fortnite Tracker) or the
+  // matches in the top 10 % (in-game career, which shows no time either: top 25 % instead).
+  const pct = (n) => (o.matches ? ` (${((n / o.matches) * 100).toFixed(1)} % of the matches)` : "");
   const last = o.outlived != null
     ? musicTile(compactNumber(o.outlived), "Players outlived", o.outlived.toLocaleString("en-US"))
-    : musicTile(compactNumber(o.topSmall ?? 0), "Top 3 / 5 / 10", "Placements in the top 3 (squads), top 5 (duos) or top 10 (solo)");
+    : o.top10pct != null
+      ? musicTile(compactNumber(o.top10pct), "Top 10 %", `Matches finished in the top 10 %${pct(o.top10pct)}`)
+      : musicTile(compactNumber(o.topSmall ?? 0), "Top 3 / 5 / 10", "Placements in the top 3 (squads), top 5 (duos) or top 10 (solo)");
+  const time = o.minutes != null
+    ? musicTile(listenTime(o.minutes * 60_000), "Time in matches")
+    : musicTile(compactNumber(o.top25pct ?? 0), "Top 25 %", `Matches finished in the top 25 %${pct(o.top25pct ?? 0)}`);
   const tiles = `<div class="tiles fn-tiles"${anim()}>
       ${musicTile(compactNumber(o.wins), "Wins", `${o.wins.toLocaleString("en-US")} Victory Royales`)}
       ${musicTile(winRate(o), "Win rate")}
       ${musicTile(compactNumber(o.kills), "Kills", o.kills.toLocaleString("en-US"))}
       ${musicTile(kd(o), "K/D", "Kills per death")}
       ${musicTile(compactNumber(o.matches), "Matches", o.matches.toLocaleString("en-US"))}
-      ${musicTile(listenTime(o.minutes * 60_000), "Time in matches")}
+      ${time}
       ${musicTile(o.matches ? (o.kills / o.matches).toFixed(2) : "0.00", "Kills per match")}
       ${last}
     </div>`;
   const note = chosen
     ? `<p class="year-ago-note fn-sum"${anim()}>${chosen.source === "tracker"
       ? `From <a href="https://fortnitetracker.com" target="_blank" rel="noopener noreferrer">Fortnite Tracker</a>, matchmaking playlists only – counted differently from lifetime.`
-      : `Archived when the season ended (${esc(dateLabel(chosen.ended))}).`}</p>`
+      : chosen.source === "ingame"
+        ? "From the career screen in the game: Zero Build without ranked only. K/D counts one elimination per match without a win."
+        : `Archived when the season ended (${esc(dateLabel(chosen.ended))}).`}</p>`
     : "";
   const modeRows = Object.entries(FN_MODES).filter(([key]) => w.modes?.[key]).map(([key, label]) => {
     const m = w.modes[key];
@@ -1218,8 +1228,8 @@ function renderFortniteHistory(fn, anim) {
 // each one. Fortnite Tracker counts matchmaking playlists only, so its seasons don't add up to the
 // lifetime stats – the note says so.
 const seasonShort = (name) => {
-  const m = /^Ch\.(\d+) Season (\S+)$/.exec(name);
-  return m ? `${m[1]}.${m[2]}` : name.replace(/^Infinite, Season /, "I.").replace(/^Season until /, "");
+  const m = /^Ch\.(\d+) (Mini )?Season (\S+)$/.exec(name);
+  return m ? `${m[1]}.${m[2] ? "M" : ""}${m[3]}` : name.replace(/^Infinite, Season /, "I.").replace(/^Season until /, "");
 };
 function renderPastSeasons(fn, anim) {
   const seasons = allPastSeasons(fn);
@@ -1227,7 +1237,7 @@ function renderPastSeasons(fn, anim) {
   const bars = [...seasons].reverse().map((s) => ({ plays: s.overall.matches, label: seasonShort(s.name), title: `${s.name} (${s.overall.wins} ${s.overall.wins === 1 ? "win" : "wins"})` }));
   return `<h2 class="section"${anim()}>Past seasons</h2>
     ${renderBars(bars, "Matches per season", anim, { axis: "Matches", one: "match", many: "matches" })}
-    <p class="year-ago-note fn-sum"${anim()}>Pick a season in the menu at the top. Seasons up to Ch.7 Season 3 from <a href="https://fortnitetracker.com" target="_blank" rel="noopener noreferrer">Fortnite Tracker</a> (matchmaking playlists only), later ones archived from Fortnite-API at the end of each season.</p>`;
+    <p class="year-ago-note fn-sum"${anim()}>Pick a season in the menu at the top. Seasons up to Ch.7 Season 3 from <a href="https://fortnitetracker.com" target="_blank" rel="noopener noreferrer">Fortnite Tracker</a> (matchmaking playlists only), Ch.7 Mini Season 1 from the career screen in the game (Zero Build), later ones archived from Fortnite-API at the end of each season.</p>`;
 }
 
 // The season shown on the link preview image (/fortnite/card.png): a linked past season, otherwise
@@ -1238,7 +1248,7 @@ function fortniteCard(fn, range) {
   const name = chosen ? chosen.name : fn.seasonName || "This season";
   const s = (chosen ? chosen.overall : fn.season?.overall) ?? { matches: 0, wins: 0, kills: 0, deaths: 0, minutes: 0 };
   const n = (v) => (v >= 1e6 ? compactNumber(v) : (v ?? 0).toLocaleString("en-US"));
-  const values = [n(s.matches), n(s.wins), winRate(s), n(s.kills), kd(s), listenTime((s.minutes ?? 0) * 60_000)];
+  const values = [n(s.matches), n(s.wins), winRate(s), n(s.kills), kd(s), s.minutes != null ? listenTime(s.minutes * 60_000) : "–"];
   return { id: chosen?.id ?? null, name, values };
 }
 
