@@ -968,6 +968,43 @@ function musicPage(c, _stats, { music } = {}) {
   };
 }
 
+// "Recent matches" on /fortnite: worked out from the change between two refreshes (fortnite.js),
+// newest first. A single match shows its placement, kills and time; several matches of a mode
+// between two refreshes are one grouped row.
+const FN_MODE_ONE = { solo: "Solo", duo: "Duos", squad: "Squads", ltm: "Other mode" };
+function renderRecentMatches(recent, anim) {
+  const heading = `<h2 class="section"${anim()}>Recent matches</h2>`;
+  if (!recent?.length) {
+    return `${heading}
+    <p class="empty-note"${anim()}>No matches tracked yet – the next one shows up here a few minutes after it ends.</p>`;
+  }
+  const plural = (n, one, many = `${one}s`) => `${compactNumber(n)} ${n === 1 ? one : many}`;
+  const rows = recent.slice(0, 15).map((m) => {
+    const mode = FN_MODE_ONE[m.mode] ?? m.mode;
+    const single = m.matches === 1;
+    const place = m.top === 1 ? "Victory Royale" : m.top ? `Top ${m.top}` : "";
+    const badge = m.wins > 0 ? "👑" : m.top ? "🏅" : "🎮";
+    const title = single ? [mode, place].filter(Boolean).join(" · ") : `${plural(m.matches, "match", "matches")} · ${mode}`;
+    const sub = [
+      single ? "" : plural(m.wins, "win"),
+      plural(m.kills, "kill"),
+      m.minutes > 0 ? listenTime(m.minutes * 60_000) : "",
+      FN_INPUTS[m.input] ?? "",
+    ].filter(Boolean).join(" · ");
+    const when = Date.now() - m.at < 86_400_000 ? timeAgo(m.at) : localDateTime(m.at);
+    return `<li><div class="top-row${m.wins > 0 ? " fn-win" : ""}">
+        <span class="cover cover-empty" aria-hidden="true">${badge}</span>
+        <span class="now-text"><span class="now-title">${esc(title)}</span><span class="now-sub">${esc(sub)}</span></span>
+        <span class="plays" title="${esc(localDateTime(m.at))}">${esc(when)}</span>
+      </div></li>`;
+  });
+  return `${heading}
+    <ol class="top-songs recent fn-recent"${anim()}>
+      ${rows.join("\n      ")}
+    </ol>
+    <p class="year-ago-note fn-sum"${anim()}>Checked every 5 minutes while I'm playing; several matches in between are grouped.</p>`;
+}
+
 // /fortnite: lifetime or season stats (tabs), the modes, input devices and the last 30 days.
 function renderFortnite(fn, range, anim) {
   const tabs = `<nav class="tabs" aria-label="Time range"${anim()}>
@@ -1016,6 +1053,7 @@ function renderFortnite(fn, range, anim) {
     </figure>` : "";
   return `${tabs}
     ${tiles}
+    ${renderRecentMatches(fn.recent, anim)}
     ${modes}
     ${inputHtml}
     ${range === "lifetime" ? renderFortniteHistory(fn, anim) : ""}`;
@@ -2106,6 +2144,7 @@ function renderPage(c, origin, page) {
     .fn-modes thead th { font-size: .75rem; font-weight: 700; opacity: .65; }
     .fn-modes tbody tr + tr { border-top: 1px solid rgba(255, 255, 255, .1); }
     .fn-sum { margin-top: 8px; }
+    .fn-recent .fn-win .now-title { color: var(--accent); }
 
     /* Retro visitor counter */
     .counter { margin-top: 40px; display: flex; flex-direction: column; align-items: center; gap: 6px; }

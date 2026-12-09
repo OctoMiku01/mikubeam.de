@@ -7,12 +7,25 @@
 // (fortnite, id = 1). The start page box and /fortnite read only that row, so a page view costs a
 // single row read. fortnite_days keeps the lifetime totals once per (Berlin) day for the history
 // and is read by the cron run only, about 31 rows when the stats changed.
+//
+// Recent matches: the API has no match list, so they are worked out from the difference between
+// two refreshes, per mode. While Fortnite shows up in the owner's Discord status (presence.js) –
+// and for 20 minutes after – the cron run refreshes every 5 minutes instead of hourly, so mostly
+// one match lands between two refreshes and its kills, time and placement are exact. Several
+// matches of a mode between two refreshes become one grouped entry. Costs one more row read (the
+// presence row) per cron run while the stats aren't due anyway.
 
 import { localOffset } from "./music.js";
+import { getGames } from "./presence.js";
 
 const API = "https://fortnite-api.com/v2/stats/br/v2";
 const REFRESH_MS = 55 * 60 * 1000; // a few minutes short of an hour, so the 5-minute cron hits it
 const RETRY_MS = 15 * 60 * 1000; // after a failed call
+const FAST_MS = 4 * 60 * 1000; // while playing: every cron run (5 minutes)
+const AFTER_PLAY_MS = 20 * 60 * 1000; // the last match's stats can come in a few minutes late
+const RECENT_KEEP = 30;
+// Placement thresholds per mode, best first (the API counts e.g. top3/top6 for squads only).
+const TOPS = { solo: [10, 25], duo: [5, 12], squad: [3, 6], ltm: [] };
 const HISTORY_DAYS = 30;
 const MODES = ["solo", "duo", "squad", "ltm"];
 const INPUTS = ["keyboardMouse", "gamepad", "touch"];
@@ -55,8 +68,8 @@ function pick(block) {
     deaths: num(block.deaths),
     minutes: num(block.minutesPlayed),
     outlived: num(block.playersOutlived),
-    top10: num(block.top10),
-    top25: num(block.top25),
+    ...Object.fromEntries([3, 5, 6, 10, 12, 25].filter((n) => block[`top${n}`] != null).map((n) => [`top${n}`, num(block[`top${n}`])])),
+    last: Date.parse(block.lastModified) || null,
   };
 }
 
@@ -77,6 +90,45 @@ function pickWindow(stats) {
     if (o) inputs[input] = { matches: o.matches, wins: o.wins, kills: o.kills };
   }
   return { overall, modes, inputs, lastModified: Date.parse(all?.overall?.lastModified) || null };
+}
+
+// The matches since the previous refresh, one entry per mode: { at, mode, matches, wins, kills,
+// minutes, outlived, top?, input? }. top (single matches only) is 1 for a win or the best
+// placement threshold reached (3 = top 3). input is set when only one input device was used.
+function newMatches(prev, next, now) {
+  if (!prev?.modes || !next?.modes) return [];
+  const diff = (a, b, key) => num(a?.[key]) - num(b?.[key]);
+  const entries = [];
+  for (const mode of MODES) {
+    const n = next.modes[mode];
+    const p = prev.modes[mode];
+    const matches = diff(n, p, "matches");
+    if (!n || matches <= 0) continue;
+    const entry = {
+      at: n.last || now,
+      mode,
+      matches,
+      wins: diff(n, p, "wins"),
+      kills: diff(n, p, "kills"),
+      minutes: diff(n, p, "minutes"),
+      outlived: diff(n, p, "outlived"),
+    };
+    if (matches === 1) {
+      const top = entry.wins > 0 ? 1 : TOPS[mode].find((t) => diff(n, p, `top${t}`) > 0);
+      if (top) entry.top = top;
+    }
+    entries.push(entry);
+  }
+  const inputs = Object.keys(next.inputs ?? {}).filter((i) => diff(next.inputs[i], prev.inputs?.[i], "matches") > 0);
+  if (inputs.length === 1) for (const e of entries) e.input = inputs[0];
+  return entries.sort((a, b) => b.at - a.at);
+}
+
+// Whether Fortnite is being played right now (Discord status) or stopped less than 20 min ago.
+async function playingFortnite(env, now) {
+  const games = await getGames(env).catch(() => null);
+  if (games?.games?.some((g) => /fortnite/i.test(g.name))) return true;
+  return /fortnite/i.test(games?.last?.name ?? "") && now - (games.last.endedAt ?? 0) < AFTER_PLAY_MS;
 }
 
 class ApiError extends Error {
@@ -127,7 +179,9 @@ export async function refreshFortnite(config, env, now = Date.now()) {
   if (!account?.name || !env.FORTNITE_API_KEY || !env.DB) return;
   const db = env.DB;
   const row = await withTables(db, () => db.prepare(READ).first());
-  if (row && now - row.checked < (row.updated === row.checked ? REFRESH_MS : RETRY_MS)) return;
+  const since = row ? now - row.checked : Infinity;
+  const due = since >= (row?.updated === row?.checked ? REFRESH_MS : RETRY_MS);
+  if (!due && !(row?.updated === row?.checked && since >= FAST_MS && (await playingFortnite(env, now)))) return;
 
   const old = row ? JSON.parse(row.data) : null;
   const ask = (w) => callApi(env, account.name, account.accountType || "epic", w);
@@ -157,7 +211,7 @@ export async function refreshFortnite(config, env, now = Date.now()) {
   const life = pickWindow(lifetime?.stats);
   const today = localDay(now);
   let history = old?.history ?? [];
-  let since = old?.since ?? null;
+  let historySince = old?.since ?? null;
   // Store today's lifetime totals and rebuild the history, but only when something changed –
   // most hours nothing does, and then the history isn't read again.
   const changed = JSON.stringify(life?.overall) !== JSON.stringify(old?.lifetime?.overall) || old?.historyDay !== today;
@@ -166,7 +220,7 @@ export async function refreshFortnite(config, env, now = Date.now()) {
     await withTables(db, () => db.prepare(WRITE_DAY).bind(today, o.matches, o.wins, o.kills, o.deaths, o.minutes).run());
     const { results } = await db.prepare(READ_DAYS).bind(today - HISTORY_DAYS).all();
     history = dailyHistory(results, today);
-    since ??= today;
+    historySince ??= today;
   }
 
   const data = {
@@ -177,7 +231,8 @@ export async function refreshFortnite(config, env, now = Date.now()) {
     season: season === undefined ? old?.season ?? null : pickWindow(season?.stats),
     history,
     historyDay: life && changed ? today : old?.historyDay ?? null,
-    since,
+    since: historySince,
+    recent: [...newMatches(old?.lifetime, life, now), ...(old?.recent ?? [])].slice(0, RECENT_KEEP),
     error: null,
   };
   await db.prepare(WRITE).bind(JSON.stringify(data), now, now).run();
