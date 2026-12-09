@@ -16,7 +16,9 @@
 // the public key and WebCrypto for the signatures (ES256, EdDSA, RS256).
 
 import { postToDiscord, webhookUrl } from "./watchdog.js";
-import { adminPage, loginPage, resetPage } from "./admin.js";
+import { adminPage, loginPage, resetPage, statusPage } from "./admin.js";
+import { getStatus } from "./status.js";
+import { USER_NAME } from "./music.js";
 import { linkRepo, refreshRepoNow } from "./github.js";
 import { getFortnite, refreshFortnite } from "./fortnite.js";
 import { fixPage } from "../scripts/lib/fix-page.mjs";
@@ -703,6 +705,10 @@ export async function handleAuth(request, env, ctx, ui) {
       return ui.render(loginPage(ui, { next, hasPasskeys: count > 0, discord: !!webhookUrl(env) }));
     }
     if (pathname === "/login/reset") return ui.render(resetPage(ui));
+    if (pathname === "/admin/status") {
+      if (!session) return redirect(`/login?next=${encodeURIComponent("/admin/status")}`);
+      return ui.render(statusPage(ui, await getStatus(env, config), { user: USER_NAME }));
+    }
     if (pathname === "/admin/music") {
       if (!session) return redirect(`/login?next=${encodeURIComponent("/admin/music")}`);
       return musicFixPage();

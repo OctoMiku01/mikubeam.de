@@ -88,6 +88,7 @@ Neue Songs kommen beim nächsten Lauf dazu; einfach ab und zu (etwa wöchentlich
 |---|---|
 | `node scripts/backup-listens.mjs` | Speichert alle Plays in `listens-JJJJ-MM-TT.json` |
 | `node scripts/backup-listens.mjs --out <Datei>.json` | Speichert sie in eine andere Datei |
+| `https://mikubeam.de/admin/status` → Backup | Dasselbe im Browser (angemeldet): `listens-…`, `aliases-…` und `reviewed-…json` im Format der Backup-Skripte |
 | `node scripts/import-lastfm.mjs <Datei>` | Spielt einen Last.fm-Export (XML) oder ein Backup (JSON) ein. Schon vorhandene Plays werden übersprungen |
 | `node scripts/import-lastfm.mjs <Datei> --dry-run` | Zeigt nur, was eingespielt würde |
 

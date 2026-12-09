@@ -270,6 +270,7 @@ export function adminPage(ui, { settings, passkeys, sessions, current, notice, e
     <h1${anim()}>Verwaltung</h1>
     <div class="auth"${anim()}>
       ${flash}
+      <p class="row"><a class="auth-btn secondary" href="/admin/status">Status &amp; Backup →</a><a class="auth-btn secondary" href="/admin/music">Hörverlauf →</a></p>
       <form class="auth-card" method="post" action="/admin/settings">
         <h2>Zugriff</h2>
         <label class="check"><input type="checkbox" name="global" id="global"${settings.global ? " checked" : ""}><span>Ganze Seite nur mit Login<small>Datenschutz-Seite, Login und die Schnittstellen der Apps bleiben erreichbar, ebenso die Bilder aus public/.</small></span></label>
@@ -416,3 +417,196 @@ document.getElementById("add").addEventListener("click", (e) => busy(e.currentTa
   });
 }
 
+
+// ---------- /admin/status ----------
+
+const ago = (ms, now) => {
+  if (!ms) return "nie";
+  const minutes = Math.max(0, Math.round((now - ms) / 60000));
+  if (minutes < 1) return "gerade eben";
+  if (minutes < 60) return `vor ${minutes} min`;
+  const hours = Math.round(minutes / 60);
+  return hours < 48 ? `vor ${hours} h` : `vor ${Math.round(hours / 24)} Tagen`;
+};
+const number = (n) => (typeof n === "number" ? n.toLocaleString("de-DE") : "–");
+const bytes = (n) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+const dayDate = (dayNumber) => new Date(dayNumber * 86_400_000).toLocaleDateString("de-DE", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
+// Browser code of the backup export: the same files as the backup scripts (listening-history repo,
+// scripts/backup-listens.mjs), so restore-aliases.mjs, restore-reviewed.mjs and import-lastfm.mjs
+// read them. Everything is fetched page by page with the login cookie and put together here.
+const EXPORT_SCRIPT = `
+async function getJson(url) {
+  for (let attempt = 1; ; attempt++) {
+    const res = await fetch(url);
+    if (res.ok) return res.json();
+    if (attempt >= 3 || (res.status < 500 && res.status !== 429)) throw new Error("HTTP " + res.status + (res.status === 401 ? " – bitte neu anmelden" : ""));
+    await new Promise((r) => setTimeout(r, 2000 * attempt));
+  }
+}
+const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const pretty = (rows) => JSON.stringify(rows, null, 2) + "\\n";
+// Newest first, page by page, as backup-listens.mjs: the next page starts one second after the
+// oldest listen of this one (max_ts is exclusive), repeats are dropped.
+async function listensFile(progress) {
+  const key = (l) => l.listened_at + "|" + l.track_metadata.artist_name + "|" + l.track_metadata.track_name;
+  const seen = new Set();
+  const listens = [];
+  let maxTs = 0;
+  for (;;) {
+    const batch = (await getJson("/1/user/" + USER + "/listens?count=1000" + (maxTs ? "&max_ts=" + maxTs : ""))).payload.listens;
+    const fresh = batch.filter((l) => !seen.has(key(l)));
+    for (const l of fresh) { seen.add(key(l)); listens.push(l); }
+    progress(listens.length + " Wiedergaben …");
+    if (batch.length < 1000) break;
+    const oldest = batch[batch.length - 1].listened_at;
+    maxTs = fresh.length ? oldest + 1 : oldest;
+  }
+  listens.sort((a, b) => a.listened_at - b.listened_at);
+  return { text: "[\\n" + listens.map((l) => JSON.stringify(l)).join(",\\n") + "\\n]\\n", count: listens.length };
+}
+async function aliasesFile() {
+  const rows = (await getJson("/1/admin/aliases")).aliases
+    .map((r) => ({ artist: r.artist, track: r.track ?? "", new_artist: r.new_artist ?? null, new_track: r.new_track ?? null }))
+    .sort((a, b) => compare(a.artist, b.artist) || compare(a.track, b.track));
+  return { text: pretty(rows), count: rows.length };
+}
+async function reviewedFile() {
+  const rows = (await getJson("/1/admin/reviewed")).reviewed
+    .map((r) => ({ artist: r.artist, track: r.track }))
+    .sort((a, b) => compare(a.artist, b.artist) || compare(a.track, b.track));
+  return { text: pretty(rows), count: rows.length };
+}
+const EXPORTS = {
+  listens: { file: listensFile, name: "listens", what: "Wiedergaben" },
+  aliases: { file: aliasesFile, name: "aliases", what: "Korrekturen" },
+  reviewed: { file: reviewedFile, name: "reviewed", what: "Markierungen" },
+};
+function save(name, text) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+}
+const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+async function runExport(kind) {
+  const e = EXPORTS[kind];
+  const out = document.querySelector('[data-export-out="' + kind + '"]');
+  out.className = "out";
+  out.textContent = "lädt …";
+  try {
+    const { text, count } = await e.file((t) => { out.textContent = t; });
+    save(e.name + "-" + today() + ".json", text);
+    out.textContent = count.toLocaleString("de-DE") + " " + e.what + " gespeichert";
+  } catch (err) {
+    out.className = "out bad";
+    out.textContent = why(err);
+  }
+}
+document.querySelectorAll("button[data-export]").forEach((b) => b.addEventListener("click", async () => {
+  b.disabled = true;
+  await runExport(b.dataset.export);
+  b.disabled = false;
+}));
+document.getElementById("export-all").addEventListener("click", async (e) => {
+  const all = e.currentTarget;
+  all.disabled = true;
+  for (const kind of Object.keys(EXPORTS)) await runExport(kind);
+  all.disabled = false;
+});
+`;
+
+const STATUS_STYLE = `
+  .kv { display: grid; grid-template-columns: minmax(150px, max-content) 1fr; gap: 8px 18px; margin: 4px 0 0; }
+  .kv dt { opacity: .7; }
+  .kv dd { margin: 0; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 8px; background: #8a9a98; vertical-align: 1px; }
+  .dot.ok { background: #5fd68f; } .dot.warn { background: #ffb35c; } .dot.bad { background: #ff7b86; }
+  .secrets { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+  .secrets code { font-size: .85rem; }
+  .secrets .off { opacity: .55; }
+  @media (max-width: 520px) { .kv { grid-template-columns: 1fr; gap: 2px 0; } .kv dd { margin-bottom: 8px; } }
+`;
+
+export function statusPage(ui, s, { user }) {
+  const { esc } = ui;
+  const now = s.now;
+  const dot = (kind) => `<span class="dot ${kind}" aria-hidden="true"></span>`;
+  const row = (label, kind, html) => `<dt>${esc(label)}</dt><dd>${kind ? dot(kind) : ""}${html}</dd>`;
+  const m = s.music;
+  const lastScrobble = m?.at ?? null;
+  const monthly = s.recaps.monthly ? `${String(s.recaps.monthly % 100).padStart(2, "0")}/${Math.floor(s.recaps.monthly / 100)}` : null;
+  const backupKind = !s.backup ? "warn" : now - s.backup > 8 * 86_400_000 ? "warn" : "ok";
+  const base = page(ui, {
+    path: "/admin/status",
+    title: "Status",
+    content: (anim) => `
+    ${back(ui, anim, "/admin", "Verwaltung")}
+    <h1${anim()}>Status</h1>
+    <div class="auth"${anim()}>
+      ${s.errors.length ? `<p class="notice bad">Nicht alles lesbar: ${esc(s.errors.join(" · "))}</p>` : ""}
+      <section class="auth-card">
+        <h2>Musik</h2>
+        <dl class="kv">
+          ${row(m?.playing ? "Läuft gerade" : "Letzter Scrobble", !lastScrobble ? "warn" : m.playing || now - lastScrobble < 48 * 3_600_000 ? "ok" : "warn",
+            m ? `${esc(m.artist)} – ${esc(m.track)} <span class="hint">(${m.playing ? `seit ${when(m.at)}` : `${ago(m.at, now)}, ${when(m.at)}`})</span>` : "noch keiner")}
+          ${row("Wiedergaben", "", `${number(s.listens.total)} gesamt · ${number(s.listens.week)} in 7 Tagen · ${number(s.listens.day)} in 24 h`)}
+          ${row("Songs", "", `${number(s.listens.songs)}${s.listens.since ? ` <span class="hint">seit ${when(s.listens.since)}</span>` : ""}`)}
+          ${row("Scrobble-Wächter", !s.watchdog.configured ? "" : s.watchdog.alertSince ? "bad" : "ok",
+            !s.watchdog.configured ? "aus (kein DISCORD_WEBHOOK_URL)" : s.watchdog.alertSince ? `Warnung verschickt – seit ${when(s.watchdog.alertSince)} kein Scrobble` : "alles gut")}
+          ${row("Cover", s.covers.missing ? "" : "ok", `${number(s.covers.total)} gespeichert${s.covers.missing ? ` · ${number(s.covers.missing)} ohne Treffer` : ""}`)}
+          ${row("YouTube-Kontingent", !s.youtube.configured ? "" : s.youtube.blockedUntil ? "warn" : "ok",
+            !s.youtube.configured ? "kein API-Key" : s.youtube.blockedUntil ? `aufgebraucht bis ${when(s.youtube.blockedUntil)}` : "verfügbar")}
+        </dl>
+      </section>
+
+      <section class="auth-card">
+        <h2>Dienste</h2>
+        <dl class="kv">
+          ${row("discord-presence", !s.presence.configured ? "" : s.presence.online ? "ok" : s.presence.lastPing && now - s.presence.lastPing < 86_400_000 ? "" : "warn",
+            !s.presence.configured ? "kein PRESENCE_TOKEN" : s.presence.online
+              ? `online${s.presence.games.length ? ` · spielt ${esc(s.presence.games.join(", "))}` : ""}`
+              : `offline · letzter Ping ${ago(s.presence.lastPing, now)}${s.presence.lastPing ? ` (${when(s.presence.lastPing)})` : ""}`)}
+          ${s.fortnite ? row("Fortnite", s.fortnite.error ? "warn" : "ok", `abgerufen ${ago(s.fortnite.updated, now)}${s.fortnite.error ? ` · Fehler: ${esc(s.fortnite.error)}` : ""}`) : ""}
+          ${row("Wochenrückblick", "", s.recaps.weekly ? `zuletzt für die Woche ab ${dayDate(s.recaps.weekly)}` : "noch keiner")}
+          ${s.recaps.toCheck != null ? row("Zu prüfen", s.recaps.toCheck ? "warn" : "ok", `${number(s.recaps.toCheck)} verdächtige Songs (Stand Sonntag) – <a href="/admin/music">Hörverlauf</a>`) : ""}
+          ${row("Monatsrückblick", "", monthly ? `zuletzt für ${monthly}` : "noch keiner")}
+        </dl>
+      </section>
+
+      <section class="auth-card">
+        <h2>Backup</h2>
+        <dl class="kv">
+          ${row("Letztes Komplett-Backup", backupKind, s.backup ? `${ago(s.backup, now)} <span class="hint">(${when(s.backup)}, Sonntags-Aufgabe oder Export hier)</span>` : "noch keins seit diesem Update")}
+        </dl>
+        <p class="hint">Dieselben Dateien wie die Backup-Skripte: <code>restore-aliases.mjs</code>, <code>restore-reviewed.mjs</code> und <code>import-lastfm.mjs</code> lesen sie wieder ein.</p>
+        <ul class="auth-list">
+          <li><span>Hörverlauf <code>listens-…json</code></span><span class="row"><span class="out" data-export-out="listens"></span><button class="auth-btn secondary small" type="button" data-export="listens">Herunterladen</button></span></li>
+          <li><span>Korrekturen <code>aliases-…json</code></span><span class="row"><span class="out" data-export-out="aliases"></span><button class="auth-btn secondary small" type="button" data-export="aliases">Herunterladen</button></span></li>
+          <li><span>„Looks right“ <code>reviewed-…json</code></span><span class="row"><span class="out" data-export-out="reviewed"></span><button class="auth-btn secondary small" type="button" data-export="reviewed">Herunterladen</button></span></li>
+        </ul>
+        <p><button class="auth-btn" type="button" id="export-all">Alle drei herunterladen</button></p>
+      </section>
+
+      <section class="auth-card">
+        <h2>Website</h2>
+        <dl class="kv">
+          ${row("Version", "", s.version ? `${esc(s.version.id.slice(0, 8))}${s.version.tag ? ` · ${esc(s.version.tag)}` : ""}${s.version.at ? ` · deployt ${when(s.version.at)}` : ""}` : "unbekannt")}
+          ${row("Datenbank", "", s.dbBytes ? `${bytes(s.dbBytes)} <span class="hint">(D1 frei bis 500 MB)</span>` : "–")}
+          ${row("Login", "", s.auth ? `${number(s.auth.passkeys)} Passkeys · ${number(s.auth.sessions)} aktive Sitzungen` : "–")}
+        </dl>
+        <h2 style="margin-top:18px">Secrets</h2>
+        <ul class="secrets">
+          ${s.secrets.map((x) => `<li class="${x.set ? "" : "off"}">${dot(x.set ? "ok" : "")}<code>${esc(x.name)}</code> <span class="hint">${esc(x.use)}${x.set ? "" : " – nicht gesetzt"}</span></li>`).join("\n          ")}
+        </ul>
+        <p class="hint">Anfragen, CPU-Zeit und D1-Kontingent stehen im Cloudflare-Dashboard (Workers &amp; Pages → mikubeam-de → Metrics, D1 → mikubeam-de).</p>
+      </section>
+      <p class="auth-msg" id="msg" role="status" aria-live="polite"></p>
+    </div>
+    ${ui.renderFooter(ui.config, anim)}`,
+    script: `const USER = ${JSON.stringify(user)};\n${EXPORT_SCRIPT}`,
+  });
+  return { ...base, style: base.style + STATUS_STYLE };
+}

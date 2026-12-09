@@ -24,7 +24,7 @@ const UNKNOWN_LENGTH_MS = 8 * 60 * 1000;
 const GRACE_MS = 60 * 1000;
 const WEEK_MS = 7 * 86_400_000;
 // Name the apps show for the account after checking the token.
-const USER_NAME = "mikubeam";
+export const USER_NAME = "mikubeam";
 
 const SETUP = [
   "CREATE TABLE IF NOT EXISTS nowplaying (id INTEGER PRIMARY KEY CHECK (id = 1), artist TEXT NOT NULL, track TEXT NOT NULL, album TEXT, duration INTEGER, url TEXT, started INTEGER NOT NULL)",
@@ -281,7 +281,7 @@ export async function listenBrainz(request, env, { onNowPlaying, isOwner } = {})
       ? reply(200, { code: 200, message: "Token valid.", valid: true, user_name: USER_NAME })
       : reply(401, { code: 401, message: "Token invalid.", valid: false });
   }
-  if (pathname === `/1/user/${USER_NAME}/listens` && request.method === "GET") return readListens(request, env);
+  if (pathname === `/1/user/${USER_NAME}/listens` && request.method === "GET") return readListens(request, env, isOwner);
   if (pathname.startsWith("/1/admin/")) return admin(request, env, pathname.slice("/1/admin/".length), isOwner);
   if (pathname !== "/1/submit-listens") return error(404, "Not found");
   if (request.method !== "POST") return error(405, "Method not allowed");
@@ -333,8 +333,9 @@ export async function listenBrainz(request, env, { onNowPlaying, isOwner } = {})
 // The names as sent: a restored backup is cleaned up again with the rules of that time.
 const LIST_LISTENS = "SELECT played, COALESCE(raw_artist, artist) AS artist, COALESCE(raw_track, track) AS track, album, duration, url FROM listens WHERE played < ?1 AND played > ?2 ORDER BY played DESC LIMIT ?3";
 
-async function readListens(request, env) {
-  if (!(await validToken(request, env))) return error(401, "Invalid authorization token.");
+// Also the owner's backup export on /admin/status (login cookie instead of the token).
+async function readListens(request, env, isOwner) {
+  if (!(await validToken(request, env)) && !(await ownerSession(request, isOwner))) return error(401, "Invalid authorization token.");
   const params = new URL(request.url).searchParams;
   const count = Math.min(1000, Math.max(1, Math.floor(Number(params.get("count")) || 100)));
   const maxTs = Number(params.get("max_ts")) || 0;
@@ -357,6 +358,11 @@ async function readListens(request, env) {
       },
     };
   });
+  // The first page of a full backup (newest first, no max_ts): remembered for /admin/status.
+  if (!maxTs && !minTs) {
+    await db.prepare("INSERT INTO flags (name, until) VALUES ('backup-read', ?1) ON CONFLICT(name) DO UPDATE SET until = excluded.until")
+      .bind(Date.now()).run().catch(() => {});
+  }
   return reply(200, { payload: { count: listens.length, user_id: USER_NAME, listens } });
 }
 
