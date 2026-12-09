@@ -1225,18 +1225,39 @@ function renderPastSeasons(fn, anim) {
     <p class="year-ago-note fn-sum"${anim()}>Pick a season in the menu at the top. Seasons up to Ch.7 Season 3 from <a href="https://fortnitetracker.com" target="_blank" rel="noopener noreferrer">Fortnite Tracker</a> (matchmaking playlists only), later ones archived from Fortnite-API at the end of each season.</p>`;
 }
 
+// One line of stats for the link preview, e.g. "Ch.8 Season 1: 12 matches · 2 wins (16.7 %) · …".
+function fortniteSummary(label, s) {
+  if (!s?.matches) return `${label}: no matches yet`;
+  const n = (v) => v.toLocaleString("en-US");
+  return `${label}: ${n(s.matches)} ${s.matches === 1 ? "match" : "matches"} · ${n(s.wins)} ${s.wins === 1 ? "win" : "wins"} (${winRate(s)}) · ${n(s.kills)} kills · K/D ${kd(s)}`;
+}
+
+// Text for the link preview (Discord, Telegram, …): a linked past season shows that season,
+// otherwise the current season first and lifetime below.
+function fortniteEmbed(fn, range) {
+  if (!fn) return "";
+  const chosen = allPastSeasons(fn).find((p) => p.id === range);
+  if (chosen) return fortniteSummary(chosen.name, chosen.overall);
+  return [
+    fortniteSummary(fn.seasonName || "This season", fn.season?.overall),
+    fortniteSummary("Lifetime", fn.lifetime?.overall),
+  ].join("\n");
+}
+
 function fortnitePage(c, _stats, { fortnite, fnRange } = {}) {
   const name = c.meta?.title || c.name;
   const fn = fortnite?.lifetime ? fortnite : null;
+  const embed = fortniteEmbed(fn, fnRange);
+  const chosen = fn && allPastSeasons(fn).find((p) => p.id === fnRange);
   // Stats set to private (or the API down): the last good numbers stay, with a note.
   const stale = fortnite?.error
     ? { private: "The stats are set to private in Fortnite right now", "not found": "The account wasn't found", "no matches": "No Battle Royale matches on record yet", unavailable: "Fortnite-API isn't reachable right now" }[fortnite.error]
     : "";
   const updated = fn?.updated ? `updated ${timeAgo(fn.updated)}` : "";
   return {
-    path: "/fortnite",
+    path: chosen ? `/fortnite?window=${encodeURIComponent(chosen.id)}` : "/fortnite",
     title: `Fortnite · ${name}`,
-    description: `${name}'s Fortnite Battle Royale stats: wins, kills, K/D and matches per mode.`,
+    description: embed || `${name}'s Fortnite Battle Royale stats: wins, kills, K/D and matches per mode.`,
     wide: true,
     content: (anim) => `
     <a class="back" href="/"${anim()}>${renderIcon("arrow-left")}${esc(name)}</a>
