@@ -1,0 +1,213 @@
+{
+ "_source": "Fortnite Tracker (fortnitetracker.com), Matchmaking, all playlists – copied once on 9 Dec 2026. topSmall = Top 3/5/10, topBig = Top 6/12/25.",
+ "seasons": [
+  {
+   "season": "Ch.7 Season 3",
+   "matches": 10,
+   "wins": 0,
+   "topSmall": 3,
+   "topBig": 5,
+   "minutes": 99
+  },
+  {
+   "season": "Ch.7 Season 2",
+   "matches": 9,
+   "wins": 2,
+   "topSmall": 4,
+   "topBig": 6,
+   "minutes": 90
+  },
+  {
+   "season": "Ch.7 Season 1",
+   "matches": 58,
+   "wins": 11,
+   "topSmall": 26,
+   "topBig": 37,
+   "minutes": 680
+  },
+  {
+   "season": "Ch.6 Season 4",
+   "matches": 15,
+   "wins": 7,
+   "topSmall": 9,
+   "topBig": 10,
+   "minutes": 208
+  },
+  {
+   "season": "Ch.6 Season MS1",
+   "matches": 6,
+   "wins": 0,
+   "topSmall": 1,
+   "topBig": 5,
+   "minutes": 77
+  },
+  {
+   "season": "Ch.6 Season 2",
+   "matches": 72,
+   "wins": 10,
+   "topSmall": 24,
+   "topBig": 31,
+   "minutes": 841
+  },
+  {
+   "season": "Ch.6 Season 1",
+   "matches": 118,
+   "wins": 14,
+   "topSmall": 38,
+   "topBig": 54,
+   "minutes": 1279
+  },
+  {
+   "season": "Ch.5 Season 5",
+   "matches": 11,
+   "wins": 2,
+   "topSmall": 4,
+   "topBig": 5,
+   "minutes": 100
+  },
+  {
+   "season": "Ch.5 Season 4",
+   "matches": 16,
+   "wins": 1,
+   "topSmall": 2,
+   "topBig": 2,
+   "minutes": 61
+  },
+  {
+   "season": "Ch.5 Season 3",
+   "matches": 171,
+   "wins": 10,
+   "topSmall": 44,
+   "topBig": 74,
+   "minutes": 1516
+  },
+  {
+   "season": "Ch.5 Season 2",
+   "matches": 179,
+   "wins": 24,
+   "topSmall": 55,
+   "topBig": 78,
+   "minutes": 1849
+  },
+  {
+   "season": "Ch.5 Season 1",
+   "matches": 384,
+   "wins": 30,
+   "topSmall": 110,
+   "topBig": 159,
+   "minutes": 3809
+  },
+  {
+   "season": "Ch.4 Season OG",
+   "matches": 49,
+   "wins": 5,
+   "topSmall": 13,
+   "topBig": 24,
+   "minutes": 529
+  },
+  {
+   "season": "Ch.4 Season 4",
+   "matches": 107,
+   "wins": 17,
+   "topSmall": 35,
+   "topBig": 50,
+   "minutes": 1317
+  },
+  {
+   "season": "Ch.4 Season 3",
+   "matches": 68,
+   "wins": 11,
+   "topSmall": 25,
+   "topBig": 32,
+   "minutes": 793
+  },
+  {
+   "season": "Ch.4 Season 2",
+   "matches": 70,
+   "wins": 5,
+   "topSmall": 17,
+   "topBig": 34,
+   "minutes": 780
+  },
+  {
+   "season": "Ch.4 Season 1",
+   "matches": 32,
+   "wins": 2,
+   "topSmall": 5,
+   "topBig": 10,
+   "minutes": 183
+  },
+  {
+   "season": "Ch.3 Season 3",
+   "matches": 101,
+   "wins": 12,
+   "topSmall": 28,
+   "topBig": 49,
+   "minutes": 1014
+  },
+  {
+   "season": "Ch.3 Season 2",
+   "matches": 89,
+   "wins": 12,
+   "topSmall": 30,
+   "topBig": 45,
+   "minutes": 925
+  },
+  {
+   "season": "Ch.3 Season 1",
+   "matches": 15,
+   "wins": 2,
+   "topSmall": 8,
+   "topBig": 9,
+   "minutes": 190
+  },
+  {
+   "season": "Ch.2 Season 5",
+   "matches": 18,
+   "wins": 5,
+   "topSmall": 8,
+   "topBig": 9,
+   "minutes": 181
+  },
+  {
+   "season": "Ch.2 Season 4",
+   "matches": 24,
+   "wins": 4,
+   "topSmall": 8,
+   "topBig": 10,
+   "minutes": 211
+  },
+  {
+   "season": "Ch.2 Season 3",
+   "matches": 179,
+   "wins": 22,
+   "topSmall": 41,
+   "topBig": 55,
+   "minutes": 1520
+  },
+  {
+   "season": "Ch.2 Season 2",
+   "matches": 259,
+   "wins": 38,
+   "topSmall": 79,
+   "topBig": 107,
+   "minutes": 2706
+  },
+  {
+   "season": "Ch.2 Season 1",
+   "matches": 508,
+   "wins": 85,
+   "topSmall": 161,
+   "topBig": 220,
+   "minutes": 4920
+  },
+  {
+   "season": "Ch.1 Season 10",
+   "matches": 206,
+   "wins": 2,
+   "topSmall": 11,
+   "topBig": 24,
+   "minutes": 1798
+  }
+ ]
+}

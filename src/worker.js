@@ -11,6 +11,8 @@ import { renderMarkdown } from "./markdown.js";
 import { privacyContent } from "./privacy.js";
 import { fromDesktopProgram, savePresence } from "./presence.js";
 import { getFortnite, refreshFortnite } from "./fortnite.js";
+// Finished seasons, copied once from Fortnite Tracker (the APIs have no past seasons).
+import pastSeasons from "./fortnite-seasons.json";
 import { activeNotice, areaOf, getSession, getSettings, handleAuth, isAuthPath, needsLogin, safeNext, visitorFilter } from "./auth.js";
 import { checkScrobbles } from "./watchdog.js";
 import { CHECK_MINUTE, SEND_HOUR as WEEKLY_HOUR, sendWeeklyRecap } from "./weekly.js";
@@ -1167,6 +1169,31 @@ function renderFortniteHistory(fn, anim) {
     <p class="year-ago-note fn-sum"${anim()}>${compactNumber(matches)} ${matches === 1 ? "match" : "matches"} · ${compactNumber(sum("wins"))} wins · ${compactNumber(sum("kills"))} kills · ${esc(listenTime(sum("minutes") * 60_000))} in matches</p>`;
 }
 
+// "Past seasons": matches per finished season as bars (oldest first) and all of them in a table
+// that opens on click. Fortnite Tracker counts matchmaking playlists only, so the numbers don't
+// add up to the lifetime stats above – the note says so.
+const seasonShort = (name) => {
+  const m = /^Ch\.(\d+) Season (\S+)$/.exec(name);
+  return m ? `${m[1]}.${m[2]}` : name;
+};
+function renderPastSeasons(anim) {
+  const seasons = pastSeasons?.seasons ?? [];
+  if (!seasons.length) return "";
+  const bars = [...seasons].reverse().map((s) => ({ plays: s.matches, label: seasonShort(s.season), title: `${s.season} (${s.wins} ${s.wins === 1 ? "win" : "wins"})` }));
+  const rows = seasons.map((s) => `<tr><th scope="row">${esc(s.season)}</th><td>${compactNumber(s.matches)}</td><td>${compactNumber(s.wins)}</td><td>${winRate(s)}</td><td>${esc(listenTime(s.minutes * 60_000))}</td></tr>`);
+  const total = seasons.reduce((t, s) => ({ matches: t.matches + s.matches, wins: t.wins + s.wins, minutes: t.minutes + s.minutes }), { matches: 0, wins: 0, minutes: 0 });
+  return `<h2 class="section"${anim()}>Past seasons</h2>
+    ${renderBars(bars, "Matches per season", anim, { axis: "Matches", one: "match", many: "matches" })}
+    <details class="chart fn-modes fn-seasons"${anim()}>
+      <summary>All ${seasons.length} seasons · ${compactNumber(total.matches)} matches · ${compactNumber(total.wins)} wins · ${esc(listenTime(total.minutes * 60_000))}</summary>
+      <table>
+        <thead><tr><th scope="col">Season</th><th scope="col">Matches</th><th scope="col">Wins</th><th scope="col">Win rate</th><th scope="col">Time</th></tr></thead>
+        <tbody>${rows.join("")}</tbody>
+      </table>
+    </details>
+    <p class="year-ago-note fn-sum"${anim()}>From <a href="https://fortnitetracker.com" target="_blank" rel="noopener noreferrer">Fortnite Tracker</a>, matchmaking playlists only – counted differently from the numbers above.</p>`;
+}
+
 function fortnitePage(c, _stats, { fortnite, fnRange } = {}) {
   const name = c.meta?.title || c.name;
   const fn = fortnite?.lifetime ? fortnite : null;
@@ -1186,6 +1213,7 @@ function fortnitePage(c, _stats, { fortnite, fnRange } = {}) {
     <p class="bio"${anim()}>My Battle Royale stats${fn?.name ? ` as <strong>${esc(fn.name)}</strong>` : ""}${fn?.level ? ` · level ${fn.level} this season` : ""}.</p>
     ${stale ? `<p class="empty-note"${anim()}>${esc(stale)}${fn ? " – showing the last known stats" : ""}.</p>` : ""}
     ${fn ? renderFortnite(fn, fnRange, anim) : stale ? "" : `<p class="empty-note"${anim()}>The Fortnite stats aren't available yet.</p>`}
+    ${renderPastSeasons(anim)}
     <p class="credit"${anim()}>Stats from <a href="https://fortnite-api.com" target="_blank" rel="noopener noreferrer">Fortnite-API</a>${updated ? ` · ${esc(updated)}` : ""}. Not affiliated with Epic Games.</p>
     ${renderFooter(c, anim)}`,
   };
@@ -2245,6 +2273,12 @@ function renderPage(c, origin, page) {
     .fn-modes thead th { font-size: .75rem; font-weight: 700; opacity: .65; }
     .fn-modes tbody tr + tr { border-top: 1px solid rgba(255, 255, 255, .1); }
     .fn-sum { margin-top: 8px; }
+    .fn-sum a { color: inherit; }
+    /* Past seasons: the table opens below the chart */
+    .fn-seasons { margin-top: 10px; }
+    .fn-seasons summary { cursor: pointer; padding: 4px 4px 6px; font-size: .85rem; font-weight: 600; text-align: left; }
+    .fn-seasons summary:hover, .fn-seasons summary:focus-visible { color: var(--accent); }
+    .fn-seasons[open] summary { margin-bottom: 6px; }
     /* Input devices: one grid for all rows (subgrid), so the name column is as wide as the longest
        name ("Keyboard & mouse") and every bar starts and ends at the same place */
     .fn-inputs .voice-list { display: grid; grid-template-columns: max-content 1fr auto; gap: 6px 10px; }
