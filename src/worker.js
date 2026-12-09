@@ -581,26 +581,27 @@ const winRate = (s) => `${(s.matches ? (s.wins / s.matches) * 100 : 0).toFixed(1
 const FN_MODES = { solo: "Solo", duo: "Duos", squad: "Squads", ltm: "Other modes" };
 const FN_INPUTS = { keyboardMouse: "Keyboard & mouse", gamepad: "Controller", touch: "Touch" };
 
-// Start page: wins, win rate, K/D and matches (lifetime), a line on the season, and the link to
+// Start page: two rows of the same four numbers – wins, win rate, K/D and matches – for lifetime
+// and the current season (a short note while the season has no matches), then the link to
 // /fortnite. Left out until the first refresh has stored any stats.
 function renderFortniteBox(fn, anim) {
   const o = fn?.lifetime?.overall;
   if (!o) return "";
   const s = fn.season?.overall;
-  const season = [
-    s ? `${compactNumber(s.wins)} ${s.wins === 1 ? "win" : "wins"} in ${compactNumber(s.matches)} ${s.matches === 1 ? "match" : "matches"}` : "no matches yet",
-    fn.level ? `level ${fn.level}` : "",
-  ].filter(Boolean).join(" · ");
   const mini = (value, label, title = "") => `<div${title ? ` title="${esc(title)}"` : ""}><strong>${esc(value)}</strong><span>${esc(label)}</span></div>`;
+  const row = (st, what) => `<div class="fn-mini" role="group" aria-label="${what}">
+        ${mini(compactNumber(st.wins), "Wins", `${st.wins.toLocaleString("en-US")} Victory Royales (${what.toLowerCase()})`)}
+        ${mini(winRate(st), "Win rate")}
+        ${mini(kd(st), "K/D", `${st.kills.toLocaleString("en-US")} kills (${what.toLowerCase()})`)}
+        ${mini(compactNumber(st.matches), "Matches", `${st.matches.toLocaleString("en-US")} matches (${what.toLowerCase()})`)}
+      </div>`;
+  const level = fn.level ? ` · level ${fn.level}` : "";
   return `<h2 class="section"${anim()}>Fortnite</h2>
     <div class="fn-box"${anim()}>
-      <div class="fn-mini">
-        ${mini(compactNumber(o.wins), "Wins", `${o.wins.toLocaleString("en-US")} Victory Royales`)}
-        ${mini(winRate(o), "Win rate")}
-        ${mini(kd(o), "K/D", `${o.kills.toLocaleString("en-US")} kills`)}
-        ${mini(compactNumber(o.matches), "Matches")}
-      </div>
-      <p class="fn-season">This season: ${esc(season)}</p>
+      <p class="fn-row-label">Lifetime</p>
+      ${row(o, "Lifetime")}
+      <p class="fn-row-label">This season${esc(level)}</p>
+      ${s ? row(s, "This season") : `<p class="fn-season">No matches yet</p>`}
       <a class="fn-more" href="/fortnite">All Fortnite stats →</a>
     </div>`;
 }
@@ -2079,7 +2080,10 @@ function renderPage(c, origin, page) {
     .fn-mini { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
     .fn-mini strong { display: block; font-size: 1.2rem; font-weight: 800; font-variant-numeric: tabular-nums; }
     .fn-mini span { font-size: .75rem; opacity: .7; }
-    .fn-season { margin: 10px 0 0; font-size: .85rem; opacity: .8; }
+    .fn-season { margin: 4px 0 2px; font-size: .85rem; opacity: .8; }
+    /* "Lifetime" / "This season" above each row of numbers; the second one set off by a line */
+    .fn-row-label { margin: 0 0 6px; font-size: .7rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; opacity: .6; }
+    .fn-mini + .fn-row-label { margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255, 255, 255, .1); }
     .fn-more {
       display: block;
       margin-top: 8px;
