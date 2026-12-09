@@ -1,0 +1,859 @@
+// Owner login with passkeys (WebAuthn), sessions, the access settings and the passkey reset.
+//
+// - Only the owner logs in. Passkeys are stored in D1 (auth_credentials); a login creates a session
+//   (auth_sessions, cookie __Host-mb_session, 30 days). Visitors never get a cookie.
+// - The settings (site_settings, key "site") say whether the whole site needs a login (global),
+//   otherwise which areas (AREAS) do, and which start page boxes (BOXES) only the owner sees. They
+//   are cached per worker instance for a minute, so visitors cost no extra D1 read most of the time.
+// - A new passkey needs a session or a short-lived "grant" cookie. A grant comes from the setup
+//   secret (secret AUTH_SETUP_TOKEN, for the first passkey and as the last way back in) or from a
+//   one-time reset link that is sent to the owner's Discord channel (secret DISCORD_WEBHOOK_URL,
+//   shared with the scrobble watchdog). Using a grant logs out every other session.
+// - Challenges are signed with a key kept in D1 instead of being stored, so requests from strangers
+//   cause no D1 writes. A challenge is only written down once it was used, so it can't be replayed.
+//
+// No WebAuthn library: the attestation is "none", so all that is needed is a small CBOR reader for
+// the public key and WebCrypto for the signatures (ES256, EdDSA, RS256).
+
+import { postToDiscord, webhookUrl } from "./watchdog.js";
+import { adminPage, loginPage, resetPage } from "./admin.js";
+import { linkRepo, refreshRepoNow } from "./github.js";
+import { getFortnite, refreshFortnite } from "./fortnite.js";
+import { fixPage } from "../scripts/lib/fix-page.mjs";
+
+const SESSION_COOKIE = "__Host-mb_session";
+const GRANT_COOKIE = "__Host-mb_grant";
+const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
+const CHALLENGE_MS = 5 * 60 * 1000;
+const GRANT_MS = 10 * 60 * 1000;
+const RESET_MS = 15 * 60 * 1000;
+const RESET_COOLDOWN_MS = 10 * 60 * 1000;
+const SETTINGS_TTL_MS = 60 * 1000;
+// last_seen of a session is written at most once an hour.
+const TOUCH_MS = 60 * 60 * 1000;
+const MAX_BODY = 16 * 1024;
+const MAX_PASSKEYS = 20;
+// Fixed user handle: there is only one account.
+const USER_ID = new TextEncoder().encode("mikubeam-owner");
+
+// Areas that can be put behind the login one by one (when the global switch is off).
+export const AREAS = [
+  { id: "mods", label: "Mods", hint: "/mods und der Release-Feed /feed.xml" },
+  { id: "music", label: "Musik-Statistik", hint: "/music, Jahresrückblicke und alle Song-, Künstler- und Stimmenseiten" },
+  { id: "music-details", label: "Nur Song-, Künstler- und Stimmenseiten", hint: "/music/song/…, /music/artist/…, /music/voice/…" },
+  { id: "fortnite", label: "Fortnite", hint: "/fortnite" },
+];
+
+// Start page boxes that can be hidden from visitors (the owner still sees them).
+export const BOXES = [
+  { id: "now", label: "Jetzt-Box", hint: "Musik, Stream und Spiele gerade" },
+  { id: "topSongs", label: "Top-Songs", hint: "inklusive Streak" },
+  { id: "topGames", label: "Top-Spiele" },
+  { id: "fortnite", label: "Fortnite-Box" },
+  { id: "counter", label: "Besucherzähler", hint: "zählt im Hintergrund weiter" },
+];
+
+const AREA_IDS = new Set(AREAS.map((a) => a.id));
+const BOX_IDS = new Set(BOXES.map((b) => b.id));
+const DEFAULT_SETTINGS = Object.freeze({ global: false, areas: [], hidden: [], pauseFrom: 0, pauseUntil: 0, blockGames: [], blockSongs: [] });
+// "Hide music and games for …" on /admin.
+export const PAUSE_HOURS = [1, 3, 8, 24];
+const BLOCK_MAX = 100;
+
+const SETUP = [
+  "CREATE TABLE IF NOT EXISTS auth_credentials (id TEXT PRIMARY KEY, name TEXT NOT NULL, jwk TEXT NOT NULL, alg INTEGER NOT NULL, sign_count INTEGER NOT NULL DEFAULT 0, transports TEXT, created INTEGER NOT NULL, last_used INTEGER)",
+  "CREATE TABLE IF NOT EXISTS auth_sessions (hash TEXT PRIMARY KEY, device TEXT, created INTEGER NOT NULL, last_seen INTEGER NOT NULL, expires INTEGER NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS auth_tokens (hash TEXT PRIMARY KEY, purpose TEXT NOT NULL, expires INTEGER NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS site_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+];
+
+// Runs a query; on first use of a fresh database the tables are created and it is tried once more.
+async function withTables(db, query) {
+  try {
+    return await query();
+  } catch (err) {
+    if (!/no such table/i.test(err.message)) throw err;
+    await db.batch(SETUP.map((sql) => db.prepare(sql)));
+    return query();
+  }
+}
+
+// ---------- small helpers ----------
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+function b64url(bytes) {
+  let s = "";
+  for (const b of new Uint8Array(bytes)) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function fromB64url(str) {
+  const s = String(str ?? "").replace(/-/g, "+").replace(/_/g, "/");
+  const bin = atob(s + "===".slice((s.length + 3) % 4));
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+}
+
+const random = (n) => crypto.getRandomValues(new Uint8Array(n));
+
+async function sha256(data) {
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", typeof data === "string" ? encoder.encode(data) : data));
+}
+
+const hex = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+const hashHex = async (value) => hex(await sha256(value));
+
+function concat(a, b) {
+  const out = new Uint8Array(a.length + b.length);
+  out.set(a);
+  out.set(b, a.length);
+  return out;
+}
+
+function equalBytes(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+
+class AuthError extends Error {}
+const fail = (message) => {
+  throw new AuthError(message);
+};
+
+function readCookie(request, name) {
+  for (const part of (request.headers.get("cookie") || "").split(";")) {
+    const i = part.indexOf("=");
+    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+  }
+  return null;
+}
+
+const cookie = (name, value, maxAgeMs) =>
+  `${name}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${Math.max(0, Math.floor(maxAgeMs / 1000))}`;
+
+function json(data, status = 200, cookies = []) {
+  const headers = new Headers({ "content-type": "application/json", "cache-control": "no-store" });
+  for (const c of cookies) headers.append("set-cookie", c);
+  return new Response(JSON.stringify(data), { status, headers });
+}
+
+function redirect(location, cookies = []) {
+  const headers = new Headers({ location, "cache-control": "no-store" });
+  for (const c of cookies) headers.append("set-cookie", c);
+  return new Response(null, { status: 303, headers });
+}
+
+// Only paths on this site ("/music", not "//evil.example" or "/\evil.example").
+export function safeNext(value, fallback = "/admin") {
+  const next = String(value ?? "");
+  return /^\/(?![/\\])[^\s]*$/.test(next) && !next.startsWith("/login") && !next.startsWith("/auth/") ? next : fallback;
+}
+
+// "Windows · Chrome", "iPhone · Safari" – a name for new passkeys and the session list.
+function deviceLabel(ua = "") {
+  const os = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android"
+    : /Windows/.test(ua) ? "Windows" : /Mac OS X|Macintosh/.test(ua) ? "Mac" : /CrOS/.test(ua) ? "ChromeOS"
+      : /Linux/.test(ua) ? "Linux" : "Gerät";
+  const browser = /Edg\//.test(ua) ? "Edge" : /OPR\//.test(ua) ? "Opera" : /Firefox\//.test(ua) ? "Firefox"
+    : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "Browser";
+  return `${os} · ${browser}`;
+}
+
+// ---------- signed values (challenges, grants) ----------
+
+let signingKey = null;
+
+// HMAC key created once and kept in D1, so no extra secret is needed. Cached per worker instance.
+async function getSigningKey(db) {
+  if (signingKey) return signingKey;
+  const read = () => db.prepare("SELECT value FROM site_settings WHERE key = 'hmac-key'").first("value");
+  let value = await withTables(db, read);
+  if (!value) {
+    await db.prepare("INSERT OR IGNORE INTO site_settings (key, value) VALUES ('hmac-key', ?1)").bind(b64url(random(32))).run();
+    value = await read();
+  }
+  signingKey = await crypto.subtle.importKey("raw", fromB64url(value), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+  return signingKey;
+}
+
+async function sign(db, payload) {
+  const body = b64url(encoder.encode(JSON.stringify(payload)));
+  const mac = await crypto.subtle.sign("HMAC", await getSigningKey(db), encoder.encode(body));
+  return `${body}.${b64url(mac)}`;
+}
+
+// The payload if the signature is right, the purpose matches and it hasn't expired; else null.
+async function unsign(db, token, purpose) {
+  const [body, mac, extra] = String(token ?? "").split(".");
+  if (!body || !mac || extra !== undefined || token.length > 1000) return null;
+  try {
+    const ok = await crypto.subtle.verify("HMAC", await getSigningKey(db), fromB64url(mac), encoder.encode(body));
+    if (!ok) return null;
+    const payload = JSON.parse(decoder.decode(fromB64url(body)));
+    return payload?.p === purpose && payload.e > Date.now() ? payload : null;
+  } catch {
+    return null;
+  }
+}
+
+// Writes a signed value down as used; throws if it already was (replay).
+async function markUsed(db, token, expires) {
+  try {
+    await db.prepare("INSERT INTO auth_tokens (hash, purpose, expires) VALUES (?1, 'used', ?2)").bind(await hashHex(token), expires).run();
+  } catch (err) {
+    if (/UNIQUE|constraint/i.test(err.message)) fail("Diese Anfrage wurde schon benutzt. Bitte noch einmal versuchen.");
+    throw err;
+  }
+}
+
+// ---------- settings ----------
+
+let settingsCache = null;
+
+// One entry per line, spaces tidied, no duplicates (case ignored).
+function cleanList(value) {
+  const seen = new Set();
+  const out = [];
+  for (const raw of Array.isArray(value) ? value : String(value ?? "").split(/\r?\n/)) {
+    const entry = String(raw ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+    if (!entry || seen.has(entry.toLowerCase())) continue;
+    seen.add(entry.toLowerCase());
+    out.push(entry);
+  }
+  return out.slice(0, BLOCK_MAX);
+}
+
+const time = (v) => (Number.isSafeInteger(v) && v > 0 ? v : 0);
+
+function normalizeSettings(value) {
+  return {
+    global: value?.global === true,
+    areas: Array.isArray(value?.areas) ? value.areas.filter((a) => AREA_IDS.has(a)) : [],
+    hidden: Array.isArray(value?.hidden) ? value.hidden.filter((b) => BOX_IDS.has(b)) : [],
+    pauseFrom: time(value?.pauseFrom),
+    pauseUntil: time(value?.pauseUntil),
+    blockGames: cleanList(value?.blockGames),
+    blockSongs: cleanList(value?.blockSongs),
+  };
+}
+
+// The access settings, or null if they can't be read (then the caller must not guess: a private
+// site would otherwise become public during a database hiccup).
+export async function getSettings(env) {
+  if (settingsCache && Date.now() - settingsCache.at < SETTINGS_TTL_MS) return settingsCache.value;
+  if (!env.DB) return DEFAULT_SETTINGS;
+  try {
+    const raw = await withTables(env.DB, () => env.DB.prepare("SELECT value FROM site_settings WHERE key = 'site'").first("value"));
+    const value = raw ? normalizeSettings(JSON.parse(raw)) : DEFAULT_SETTINGS;
+    settingsCache = { value, at: Date.now() };
+    return value;
+  } catch (err) {
+    console.warn(`Auth settings: ${err.message}`);
+    // A stale value is better than none.
+    return settingsCache?.value ?? null;
+  }
+}
+
+// Changes some settings; the rest is read fresh from D1 (not the cache), so two forms don't undo
+// each other.
+async function updateSettings(env, changes) {
+  const raw = await withTables(env.DB, () => env.DB.prepare("SELECT value FROM site_settings WHERE key = 'site'").first("value"));
+  const clean = normalizeSettings({ ...(raw ? JSON.parse(raw) : DEFAULT_SETTINGS), ...changes });
+  await withTables(env.DB, () => env.DB.prepare("INSERT INTO site_settings (key, value) VALUES ('site', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(JSON.stringify(clean)).run());
+  settingsCache = { value: clean, at: Date.now() };
+}
+
+// Which area a path belongs to: "api" (own tokens, never behind the login), "public" (always
+// reachable), one of AREAS, or "site" (start page and everything else).
+export function areaOf(pathname) {
+  if (pathname.startsWith("/api/") || pathname.startsWith("/1/")) return "api";
+  if (pathname === "/datenschutz" || pathname === "/privacy" || pathname === "/favicon.ico") return "public";
+  if (/^\/music\/(song|artist|voice)\//.test(pathname)) return "music-details";
+  if (pathname === "/music" || pathname.startsWith("/music/")) return "music";
+  if (pathname === "/mods" || pathname === "/mods/" || pathname === "/feed.xml") return "mods";
+  if (pathname === "/fortnite" || pathname === "/fortnite/") return "fortnite";
+  return "site";
+}
+
+// "Artist – Title" (also with "-" or "—") → [artist, title]; just "Artist" → [artist, null].
+function splitSong(entry) {
+  const m = /^(.*?)\s+[–—-]\s+(.+)$/.exec(entry);
+  return (m ? [m[1], m[2]] : [entry, null]).map((s) => s && s.toLowerCase().trim());
+}
+
+// What visitors must not see of the "right now" box and the top lists (owner's choice on /admin),
+// or null when nothing is hidden. The owner, logged in, gets no filter.
+//   paused – music and games are hidden right now; inPause(ms) – a song or game from the latest
+//   pause, which stays hidden afterwards as "last listened / last played" too.
+export function visitorFilter(settings, now = Date.now()) {
+  if (!settings) return null;
+  const games = new Set(settings.blockGames.map((g) => g.toLowerCase()));
+  const artists = new Set();
+  const songs = new Set();
+  for (const entry of settings.blockSongs) {
+    const [artist, track] = splitSong(entry);
+    if (track) songs.add(`${artist}\u001f${track}`);
+    else artists.add(artist);
+  }
+  const { pauseFrom, pauseUntil } = settings;
+  if (!pauseFrom && !games.size && !artists.size && !songs.size) return null;
+  const key = (s) => String(s ?? "").toLowerCase().trim();
+  return {
+    paused: pauseUntil > now,
+    inPause: (ms) => Boolean(pauseFrom && ms && ms >= pauseFrom && ms <= pauseUntil),
+    gameBlocked: (name) => games.has(key(name)),
+    songBlocked: (artist, track) => artists.has(key(artist)) || songs.has(`${key(artist)}\u001f${key(track)}`),
+    // How many more top songs / games to read so the lists still fill up after leaving some out.
+    extraSongs: Math.min(20, songs.size + artists.size * 3),
+    extraGames: Math.min(20, games.size),
+  };
+}
+
+export function needsLogin(settings, area) {
+  if (area === "api" || area === "public") return false;
+  if (settings.global) return true;
+  if (area === "music-details") return settings.areas.includes("music") || settings.areas.includes("music-details");
+  return settings.areas.includes(area);
+}
+
+// ---------- sessions ----------
+
+// The owner's session for this request, or null. Without the cookie this costs nothing.
+export async function getSession(request, env, ctx) {
+  const token = readCookie(request, SESSION_COOKIE);
+  if (!token || token.length > 100 || !env.DB) return null;
+  const now = Date.now();
+  try {
+    const hash = await hashHex(token);
+    const row = await withTables(env.DB, () => env.DB.prepare("SELECT hash, device, created, last_seen, expires FROM auth_sessions WHERE hash = ?1").bind(hash).first());
+    if (!row || row.expires < now) return null;
+    if (now - row.last_seen > TOUCH_MS) {
+      ctx?.waitUntil(env.DB.prepare("UPDATE auth_sessions SET last_seen = ?2 WHERE hash = ?1").bind(hash, now).run().catch(() => {}));
+    }
+    return row;
+  } catch (err) {
+    console.warn(`Auth session: ${err.message}`);
+    return null;
+  }
+}
+
+async function createSession(env, request) {
+  const token = b64url(random(32));
+  const now = Date.now();
+  await env.DB.prepare("INSERT INTO auth_sessions (hash, device, created, last_seen, expires) VALUES (?1, ?2, ?3, ?3, ?4)")
+    .bind(await hashHex(token), deviceLabel(request.headers.get("user-agent") || ""), now, now + SESSION_MS).run();
+  return cookie(SESSION_COOKIE, token, SESSION_MS);
+}
+
+// ---------- WebAuthn ----------
+
+// Minimal CBOR reader (definite lengths only, which is what authenticators send).
+function readCbor(bytes, start = 0) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let pos = start;
+  const need = (n) => {
+    if (pos + n > bytes.length) fail("Ungültige Passkey-Daten (CBOR zu kurz).");
+  };
+  const length = (info) => {
+    if (info < 24) return info;
+    const size = { 24: 1, 25: 2, 26: 4, 27: 8 }[info];
+    if (!size) fail("Ungültige Passkey-Daten (CBOR-Länge).");
+    need(size);
+    const v = size === 1 ? view.getUint8(pos) : size === 2 ? view.getUint16(pos) : size === 4 ? view.getUint32(pos) : Number(view.getBigUint64(pos));
+    pos += size;
+    return v;
+  };
+  const item = (depth) => {
+    if (depth > 16) fail("Ungültige Passkey-Daten (CBOR zu tief).");
+    need(1);
+    const head = bytes[pos++];
+    const major = head >> 5;
+    const info = head & 31;
+    if (major === 7) {
+      if (info === 20) return false;
+      if (info === 21) return true;
+      if (info === 22 || info === 23) return null;
+      if (info === 25) { need(2); pos += 2; return NaN; }
+      if (info === 26) { need(4); const v = view.getFloat32(pos); pos += 4; return v; }
+      if (info === 27) { need(8); const v = view.getFloat64(pos); pos += 8; return v; }
+      fail("Ungültige Passkey-Daten (CBOR-Typ).");
+    }
+    const n = length(info);
+    switch (major) {
+      case 0: return n;
+      case 1: return -1 - n;
+      case 2: { need(n); const v = bytes.subarray(pos, pos + n); pos += n; return v; }
+      case 3: { need(n); const v = decoder.decode(bytes.subarray(pos, pos + n)); pos += n; return v; }
+      case 4: { const a = []; for (let i = 0; i < n; i++) a.push(item(depth + 1)); return a; }
+      case 5: { const m = new Map(); for (let i = 0; i < n; i++) { const k = item(depth + 1); m.set(k, item(depth + 1)); } return m; }
+      default: return item(depth + 1); // tag: just the tagged value
+    }
+  };
+  const value = item(0);
+  return { value, end: pos };
+}
+
+function parseAuthData(bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.length < 37) fail("Ungültige Passkey-Daten (authData).");
+  const flags = bytes[32];
+  const out = {
+    rpIdHash: bytes.subarray(0, 32),
+    up: !!(flags & 0x01),
+    uv: !!(flags & 0x04),
+    signCount: new DataView(bytes.buffer, bytes.byteOffset + 33, 4).getUint32(0),
+  };
+  if (flags & 0x40) {
+    if (bytes.length < 55) fail("Ungültige Passkey-Daten (authData).");
+    const idLength = (bytes[53] << 8) | bytes[54];
+    if (bytes.length < 55 + idLength) fail("Ungültige Passkey-Daten (authData).");
+    out.credentialId = bytes.subarray(55, 55 + idLength);
+    out.coseKey = readCbor(bytes, 55 + idLength).value;
+  }
+  return out;
+}
+
+// COSE public key → { alg, jwk } for WebCrypto.
+function coseToJwk(key) {
+  if (!(key instanceof Map)) fail("Ungültiger Schlüssel.");
+  const kty = key.get(1);
+  const alg = key.get(3);
+  if (kty === 2 && alg === -7 && key.get(-1) === 1) {
+    return { alg, jwk: { kty: "EC", crv: "P-256", x: b64url(key.get(-2)), y: b64url(key.get(-3)) } };
+  }
+  if (kty === 1 && (alg === -8 || alg === -19) && key.get(-1) === 6) {
+    return { alg: -8, jwk: { kty: "OKP", crv: "Ed25519", x: b64url(key.get(-2)) } };
+  }
+  if (kty === 3 && alg === -257) {
+    return { alg, jwk: { kty: "RSA", n: b64url(key.get(-1)), e: b64url(key.get(-2)), alg: "RS256" } };
+  }
+  fail("Dieser Passkey-Typ wird nicht unterstützt.");
+}
+
+const ALGORITHMS = {
+  [-7]: { importAs: { name: "ECDSA", namedCurve: "P-256" }, verifyAs: { name: "ECDSA", hash: "SHA-256" } },
+  [-8]: { importAs: { name: "Ed25519" }, verifyAs: { name: "Ed25519" } },
+  [-257]: { importAs: { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, verifyAs: { name: "RSASSA-PKCS1-v1_5" } },
+};
+
+function importPublicKey(jwk, alg) {
+  const a = ALGORITHMS[alg];
+  if (!a) fail("Dieser Passkey-Typ wird nicht unterstützt.");
+  return crypto.subtle.importKey("jwk", jwk, a.importAs, false, ["verify"]);
+}
+
+// ECDSA signatures come DER-encoded; WebCrypto wants r and s as two 32-byte numbers.
+function derToRaw(sig) {
+  if (sig[0] !== 0x30) fail("Ungültige Signatur.");
+  let pos = sig[1] & 0x80 ? 2 + (sig[1] & 0x7f) : 2;
+  const int = () => {
+    if (sig[pos++] !== 0x02) fail("Ungültige Signatur.");
+    const len = sig[pos++];
+    let v = sig.subarray(pos, pos + len);
+    pos += len;
+    while (v.length > 32 && v[0] === 0) v = v.subarray(1);
+    if (v.length > 32) fail("Ungültige Signatur.");
+    const out = new Uint8Array(32);
+    out.set(v, 32 - v.length);
+    return out;
+  };
+  return concat(int(), int());
+}
+
+// Checks clientDataJSON (type, origin, our signed challenge) and returns the challenge token.
+async function checkClientData(db, clientDataJSON, type, origin, purpose) {
+  let data;
+  try {
+    data = JSON.parse(decoder.decode(clientDataJSON));
+  } catch {
+    fail("Ungültige Passkey-Daten (clientData).");
+  }
+  if (data?.type !== type) fail("Falscher Passkey-Vorgang.");
+  if (data.origin !== origin || data.crossOrigin === true) fail("Falsche Herkunft der Anfrage.");
+  const token = decoder.decode(fromB64url(data.challenge));
+  const payload = await unsign(db, token, purpose);
+  if (!payload) fail("Die Anfrage ist abgelaufen. Bitte noch einmal versuchen.");
+  return { token, payload };
+}
+
+async function checkRpId(authData, url) {
+  if (!equalBytes(authData.rpIdHash, await sha256(url.hostname))) fail("Passkey gehört zu einer anderen Seite.");
+  if (!authData.up || !authData.uv) fail("Der Passkey muss dich bestätigen (PIN, Fingerabdruck o. Ä.).");
+}
+
+async function credentials(db) {
+  const { results } = await withTables(db, () => db.prepare("SELECT id, name, transports, created, last_used FROM auth_credentials ORDER BY created").all());
+  return results;
+}
+
+const descriptor = (c) => ({ type: "public-key", id: c.id, ...(c.transports ? { transports: JSON.parse(c.transports) } : {}) });
+
+async function loginOptions(env, url) {
+  const db = env.DB;
+  const list = await credentials(db);
+  if (!list.length) fail("Noch kein Passkey eingerichtet – nutze die Ersteinrichtung.");
+  const challenge = await sign(db, { p: "login", n: b64url(random(16)), e: Date.now() + CHALLENGE_MS });
+  return {
+    challenge: b64url(encoder.encode(challenge)),
+    rpId: url.hostname,
+    timeout: CHALLENGE_MS,
+    userVerification: "required",
+    allowCredentials: list.map(descriptor),
+  };
+}
+
+async function finishLogin(env, request, url, body) {
+  const db = env.DB;
+  const clientData = fromB64url(body.clientDataJSON);
+  const { token, payload } = await checkClientData(db, clientData, "webauthn.get", url.origin, "login");
+  const authBytes = fromB64url(body.authenticatorData);
+  const authData = parseAuthData(authBytes);
+  await checkRpId(authData, url);
+  const row = await db.prepare("SELECT id, jwk, alg, sign_count FROM auth_credentials WHERE id = ?1").bind(String(body.id ?? "")).first();
+  if (!row) fail("Dieser Passkey ist hier nicht (mehr) eingetragen.");
+  const alg = Number(row.alg);
+  const key = await importPublicKey(JSON.parse(row.jwk), alg);
+  let signature = fromB64url(body.signature);
+  if (alg === -7) signature = derToRaw(signature);
+  const signed = concat(authBytes, await sha256(clientData));
+  if (!(await crypto.subtle.verify(ALGORITHMS[alg].verifyAs, key, signature, signed))) fail("Signatur ungültig.");
+  // A counter that goes backwards hints at a cloned security key. Passkeys usually send 0.
+  if ((authData.signCount || row.sign_count) && authData.signCount <= row.sign_count) fail("Signaturzähler passt nicht – Passkey möglicherweise kopiert.");
+  await markUsed(db, token, payload.e);
+  const now = Date.now();
+  await db.batch([
+    db.prepare("UPDATE auth_credentials SET sign_count = ?2, last_used = ?3 WHERE id = ?1").bind(row.id, authData.signCount, now),
+    db.prepare("DELETE FROM auth_tokens WHERE expires < ?1").bind(now),
+    db.prepare("DELETE FROM auth_sessions WHERE expires < ?1").bind(now),
+  ]);
+  return createSession(env, request);
+}
+
+// A grant from the setup secret or a reset link: { mode, token, e } or null.
+const readGrant = (db, request) => {
+  const token = readCookie(request, GRANT_COOKIE);
+  return token ? unsign(db, token, "grant").then((p) => (p ? { ...p, token } : null)) : null;
+};
+
+async function registerOptions(env, url, config) {
+  const db = env.DB;
+  const list = await credentials(db);
+  if (list.length >= MAX_PASSKEYS) fail(`Höchstens ${MAX_PASSKEYS} Passkeys.`);
+  const challenge = await sign(db, { p: "register", n: b64url(random(16)), e: Date.now() + CHALLENGE_MS });
+  const name = String(config.handle || config.name || "owner").replace(/^@/, "");
+  return {
+    challenge: b64url(encoder.encode(challenge)),
+    rp: { id: url.hostname, name: config.meta?.siteName || url.hostname },
+    user: { id: b64url(USER_ID), name, displayName: config.name || name },
+    pubKeyCredParams: [-8, -7, -257].map((alg) => ({ type: "public-key", alg })),
+    timeout: CHALLENGE_MS,
+    attestation: "none",
+    authenticatorSelection: { residentKey: "required", requireResidentKey: true, userVerification: "required" },
+    excludeCredentials: list.map(descriptor),
+  };
+}
+
+async function finishRegistration(env, request, url, body, grant) {
+  const db = env.DB;
+  const clientData = fromB64url(body.clientDataJSON);
+  const { token, payload } = await checkClientData(db, clientData, "webauthn.create", url.origin, "register");
+  const attestation = readCbor(fromB64url(body.attestationObject)).value;
+  if (!(attestation instanceof Map)) fail("Ungültige Passkey-Daten (Attestation).");
+  const authData = parseAuthData(attestation.get("authData"));
+  await checkRpId(authData, url);
+  if (!authData.credentialId || !authData.coseKey) fail("Passkey hat keinen Schlüssel mitgeschickt.");
+  const id = b64url(authData.credentialId);
+  if (id !== body.id) fail("Passkey-ID passt nicht.");
+  const { alg, jwk } = coseToJwk(authData.coseKey);
+  await importPublicKey(jwk, alg); // fails here rather than at the next login
+  await markUsed(db, token, payload.e);
+  if (grant) await markUsed(db, grant.token, grant.e);
+
+  const transports = Array.isArray(body.transports) ? body.transports.filter((t) => typeof t === "string" && t.length < 20).slice(0, 8) : [];
+  const name = String(body.name ?? "").trim().slice(0, 60) || deviceLabel(request.headers.get("user-agent") || "");
+  const now = Date.now();
+  const statements = [
+    db.prepare("INSERT INTO auth_credentials (id, name, jwk, alg, sign_count, transports, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")
+      .bind(id, name, JSON.stringify(jwk), alg, authData.signCount, transports.length ? JSON.stringify(transports) : null, now),
+  ];
+  if (grant) {
+    // Setup secret or reset link: everyone else is logged out; on request the old passkeys go too.
+    statements.push(db.prepare("DELETE FROM auth_sessions"));
+    if (body.replace === true) statements.push(db.prepare("DELETE FROM auth_credentials WHERE id != ?1").bind(id));
+  }
+  await db.batch(statements).catch((err) => {
+    if (/UNIQUE|constraint/i.test(err.message)) fail("Dieser Passkey ist schon eingetragen.");
+    throw err;
+  });
+}
+
+// ---------- setup secret and reset link ----------
+
+async function checkSetupSecret(env, secret) {
+  const expected = String(env.AUTH_SETUP_TOKEN ?? "");
+  if (expected.length < 16) fail("Kein Setup-Secret eingerichtet (AUTH_SETUP_TOKEN, mindestens 16 Zeichen).");
+  // Compare digests so the time taken doesn't depend on how much of the secret was right.
+  const [a, b] = await Promise.all([sha256(String(secret ?? "")), sha256(expected)]);
+  if (!crypto.subtle.timingSafeEqual(a, b)) fail("Setup-Secret falsch.");
+}
+
+const grantCookie = async (db, mode) =>
+  cookie(GRANT_COOKIE, await sign(db, { p: "grant", mode, n: b64url(random(8)), e: Date.now() + GRANT_MS }), GRANT_MS);
+
+const RESET_SENT = "Wenn ein Discord-Kanal eingerichtet ist, liegt dort jetzt ein Link (15 Minuten gültig). Neue Links gibt es höchstens alle 10 Minuten.";
+
+async function requestReset(env, url) {
+  const db = env.DB;
+  const webhook = webhookUrl(env);
+  if (!webhook) return;
+  const now = Date.now();
+  const last = Number(await withTables(db, () => db.prepare("SELECT value FROM site_settings WHERE key = 'reset-sent'").first("value")));
+  if (last && now - last < RESET_COOLDOWN_MS) return;
+  const token = b64url(random(32));
+  await db.batch([
+    db.prepare("INSERT INTO site_settings (key, value) VALUES ('reset-sent', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(String(now)),
+    db.prepare("INSERT INTO auth_tokens (hash, purpose, expires) VALUES (?1, 'reset', ?2)").bind(await hashHex(token), now + RESET_MS),
+  ]);
+  // The token sits after "#", so it never reaches a server log; <…> stops Discord's link preview.
+  await postToDiscord(webhook, [
+    `🔑 **Passkey-Reset für ${url.hostname}** wurde angefordert.`,
+    `Link (15 Minuten gültig, nur einmal nutzbar): <${url.origin}/login/reset#${token}>`,
+    "Warst du das nicht? Einfach ignorieren – ohne den Link passiert nichts.",
+  ].join("\n"), "Passkey reset");
+}
+
+async function redeemReset(env, token) {
+  const db = env.DB;
+  if (typeof token !== "string" || !token || token.length > 100) fail("Ungültiger Link.");
+  // Deleting it on the way makes the link single-use even if it is opened twice at once.
+  const hash = await hashHex(token);
+  const used = await withTables(db, () => db.prepare("DELETE FROM auth_tokens WHERE hash = ?1 AND purpose = 'reset' AND expires > ?2 RETURNING hash").bind(hash, Date.now()).first());
+  if (!used) fail("Der Link ist abgelaufen oder wurde schon benutzt. Fordere auf der Login-Seite einen neuen an.");
+}
+
+// ---------- owner tools ----------
+
+// The GitHub repos the site shows (links with a repo), for "refresh now".
+const siteRepos = (config) => [...new Set((config.links ?? []).map(linkRepo).filter(Boolean))];
+
+// /admin/music: the listening history page of scripts/fix-ui.mjs, run in the browser. Its modules
+// are copied to /generated/fix/ at build time (scripts/admin-assets.mjs); they read and change the
+// history through /1/admin/… with the login cookie and ask VocaDB / MusicBrainz directly.
+function musicFixPage() {
+  const nonce = b64url(random(16));
+  const html = fixPage({
+    nonce,
+    module: true,
+    back: "/admin",
+    backLabel: "Admin",
+    prelude: `import { createClient } from "/generated/fix/scripts/lib/listens-core.mjs";
+import { createEndpoints } from "/generated/fix/scripts/lib/fix-endpoints.mjs";
+const SITE = location.host;
+const SHOWN = 40;
+const endpoints = createEndpoints({ client: createClient({ site: location.origin }), shown: SHOWN });
+async function call(name, body = {}) {
+  if (!Object.hasOwn(endpoints, name)) throw new Error("Unknown action: " + name);
+  return endpoints[name](body);
+}`,
+  });
+  return new Response(html, {
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "x-robots-tag": "noindex",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
+      "content-security-policy": `default-src 'none'; script-src 'self' 'nonce-${nonce}'; connect-src 'self' https://vocadb.net https://musicbrainz.org; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+    },
+  });
+}
+
+// ---------- routes ----------
+
+export const isAuthPath = (pathname) =>
+  pathname === "/login" || pathname.startsWith("/login/") || pathname.startsWith("/auth/") || pathname === "/admin" || pathname.startsWith("/admin/");
+
+async function readJson(request) {
+  if (Number(request.headers.get("content-length") || 0) > MAX_BODY) fail("Anfrage zu groß.");
+  const text = await request.text();
+  if (text.length > MAX_BODY) fail("Anfrage zu groß.");
+  try {
+    return text ? JSON.parse(text) : {};
+  } catch {
+    fail("Ungültige Anfrage.");
+  }
+}
+
+// /login, /login/reset, /admin and the /auth/* + /admin/* actions.
+// ui = { config, render(page, { status }) → Response, ...helpers for admin.js }.
+export async function handleAuth(request, env, ctx, ui) {
+  const url = new URL(request.url);
+  const { pathname } = url;
+  const { config } = ui;
+  if (!env.DB) return new Response("Login needs the D1 database.", { status: 503 });
+
+  if (request.method === "GET" || request.method === "HEAD") {
+    const session = await getSession(request, env, ctx);
+    if (pathname === "/login") {
+      const next = safeNext(url.searchParams.get("next"));
+      if (session) return redirect(next);
+      const count = (await credentials(env.DB).catch(() => [])).length;
+      return ui.render(loginPage(ui, { next, hasPasskeys: count > 0, discord: !!webhookUrl(env) }));
+    }
+    if (pathname === "/login/reset") return ui.render(resetPage(ui));
+    if (pathname === "/admin/music") {
+      if (!session) return redirect(`/login?next=${encodeURIComponent("/admin/music")}`);
+      return musicFixPage();
+    }
+    if (pathname === "/admin") {
+      if (!session) return redirect(`/login?next=${encodeURIComponent("/admin")}`);
+      const [settings, passkeys, sessions, fortnite] = await Promise.all([
+        getSettings(env),
+        credentials(env.DB),
+        env.DB.prepare("SELECT hash, device, created, last_seen, expires FROM auth_sessions WHERE expires > ?1 ORDER BY last_seen DESC").bind(Date.now()).all().then((r) => r.results),
+        getFortnite(config, env),
+      ]);
+      return ui.render(adminPage(ui, {
+        settings: settings ?? DEFAULT_SETTINGS,
+        passkeys,
+        sessions,
+        current: session.hash,
+        notice: url.searchParams.get("ok"),
+        error: url.searchParams.get("error"),
+        areas: AREAS,
+        boxes: BOXES,
+        pauseHours: PAUSE_HOURS,
+        repos: siteRepos(config),
+        fortnite: config.fortnite?.name ? { updated: fortnite?.updated ?? null, error: fortnite?.error ?? null } : null,
+      }));
+    }
+    return new Response("Not Found", { status: 404 });
+  }
+
+  if (request.method !== "POST") return new Response("Method Not Allowed", { status: 405 });
+  // Cookies are SameSite=Lax already; checking Origin as well keeps other sites out of every action.
+  if (request.headers.get("origin") !== url.origin) return new Response("Forbidden", { status: 403 });
+
+  try {
+    // ----- JSON actions of the login and reset pages -----
+    if (pathname === "/auth/login/options") return json(await loginOptions(env, url));
+    if (pathname === "/auth/login/verify") {
+      const body = await readJson(request);
+      const sessionCookie = await finishLogin(env, request, url, body);
+      return json({ ok: true, next: safeNext(body.next) }, 200, [sessionCookie]);
+    }
+    if (pathname === "/auth/setup") {
+      const body = await readJson(request);
+      await checkSetupSecret(env, body.secret);
+      return json({ ok: true }, 200, [await grantCookie(env.DB, "setup")]);
+    }
+    if (pathname === "/auth/reset/request") {
+      await requestReset(env, url).catch((err) => {
+        if (err instanceof AuthError) throw err;
+        console.warn(`Passkey reset: ${err.message}`);
+      });
+      return json({ ok: true, message: RESET_SENT });
+    }
+    if (pathname === "/auth/reset/redeem") {
+      const body = await readJson(request);
+      await redeemReset(env, body.token);
+      return json({ ok: true }, 200, [await grantCookie(env.DB, "reset")]);
+    }
+    if (pathname === "/auth/register/options" || pathname === "/auth/register/verify") {
+      const session = await getSession(request, env, ctx);
+      const grant = session ? null : await readGrant(env.DB, request);
+      if (!session && !grant) return json({ error: "Nicht angemeldet. Bitte die Seite neu laden." }, 401);
+      if (pathname === "/auth/register/options") return json(await registerOptions(env, url, config));
+      const body = await readJson(request);
+      await finishRegistration(env, request, url, body, grant);
+      // With a grant the passkey also logs in right away (all other sessions were just ended).
+      const cookies = grant ? [await createSession(env, request), cookie(GRANT_COOKIE, "", 0)] : [];
+      return json({ ok: true, next: "/admin" }, 200, cookies);
+    }
+    if (pathname === "/auth/logout") {
+      const token = readCookie(request, SESSION_COOKIE);
+      if (token) await env.DB.prepare("DELETE FROM auth_sessions WHERE hash = ?1").bind(await hashHex(token)).run().catch(() => {});
+      return redirect("/", [cookie(SESSION_COOKIE, "", 0)]);
+    }
+
+    // ----- form actions of /admin (session required) -----
+    if (pathname.startsWith("/admin/refresh/")) {
+      if (!(await getSession(request, env, ctx))) return json({ error: "Nicht angemeldet. Bitte die Seite neu laden." }, 401);
+      // "Refresh now": one repo per request (each release list costs CPU time), or Fortnite.
+      if (pathname === "/admin/refresh/github") {
+        const { repo } = await readJson(request);
+        if (!siteRepos(config).includes(repo)) fail("Unbekanntes Repo.");
+        const stats = await refreshRepoNow(repo, env).catch((err) => fail(`GitHub: ${err.message}`));
+        return json({ ok: true, versions: (stats?.versions ?? []).map((v) => (v.mc ? `${v.version} (MC ${v.mc})` : v.version)) });
+      }
+      if (pathname === "/admin/refresh/fortnite") {
+        if (!config.fortnite?.name || !env.FORTNITE_API_KEY) fail("Fortnite ist nicht eingerichtet (config.fortnite + Secret FORTNITE_API_KEY).");
+        await refreshFortnite(config, env, Date.now(), { force: true });
+        const fn = await getFortnite(config, env);
+        if (fn?.error) fail(`Fortnite-API: ${fn.error}`);
+        return json({ ok: true, updated: fn?.updated ?? null });
+      }
+      return new Response("Not Found", { status: 404 });
+    }
+    if (pathname.startsWith("/admin/")) {
+      const session = await getSession(request, env, ctx);
+      if (!session) return redirect(`/login?next=${encodeURIComponent("/admin")}`);
+      const form = await request.formData();
+      const db = env.DB;
+      const done = (ok) => redirect(`/admin?ok=${ok}`);
+      if (pathname === "/admin/settings") {
+        const shown = new Set(form.getAll("show"));
+        await updateSettings(env, {
+          global: form.get("global") === "on",
+          areas: form.getAll("area"),
+          hidden: BOXES.map((b) => b.id).filter((id) => !shown.has(id)),
+        });
+        return done("saved");
+      }
+      if (pathname === "/admin/pause") {
+        const now = Date.now();
+        const current = await getSettings(env);
+        if (form.get("stop")) {
+          // Ends now; what was played during the pause stays hidden as "last played".
+          if (current?.pauseUntil > now) await updateSettings(env, { pauseUntil: now });
+          return done("pause-ended");
+        }
+        const hours = Number(form.get("hours"));
+        if (!PAUSE_HOURS.includes(hours)) return done("saved");
+        const running = current?.pauseUntil > now;
+        await updateSettings(env, { pauseFrom: running ? current.pauseFrom : now, pauseUntil: now + hours * 3_600_000 });
+        return done("paused");
+      }
+      if (pathname === "/admin/blocklist") {
+        await updateSettings(env, { blockGames: cleanList(form.get("games")), blockSongs: cleanList(form.get("songs")) });
+        return done("saved");
+      }
+      if (pathname === "/admin/passkey/rename") {
+        const name = String(form.get("name") ?? "").trim().slice(0, 60);
+        if (name) await db.prepare("UPDATE auth_credentials SET name = ?2 WHERE id = ?1").bind(String(form.get("id")), name).run();
+        return done("renamed");
+      }
+      if (pathname === "/admin/passkey/delete") {
+        // Never the last one: without a passkey only the setup secret or a reset link get back in.
+        const result = await db.prepare("DELETE FROM auth_credentials WHERE id = ?1 AND (SELECT COUNT(*) FROM auth_credentials) > 1")
+          .bind(String(form.get("id"))).run();
+        return result.meta.changes ? done("deleted") : redirect("/admin?error=last-passkey");
+      }
+      if (pathname === "/admin/session/delete") {
+        await db.prepare("DELETE FROM auth_sessions WHERE hash = ?1").bind(String(form.get("hash"))).run();
+        return form.get("hash") === session.hash ? redirect("/", [cookie(SESSION_COOKIE, "", 0)]) : done("signed-out");
+      }
+      if (pathname === "/admin/sessions/others") {
+        await db.prepare("DELETE FROM auth_sessions WHERE hash != ?1").bind(session.hash).run();
+        return done("signed-out");
+      }
+    }
+    return new Response("Not Found", { status: 404 });
+  } catch (err) {
+    if (err instanceof AuthError) return json({ error: err.message }, 400);
+    console.warn(`Auth ${pathname}: ${err.message}`);
+    return json({ error: "Interner Fehler. Bitte später noch einmal versuchen." }, 500);
+  }
+}

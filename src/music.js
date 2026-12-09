@@ -271,7 +271,7 @@ const asNow = (row, now) => row && {
 
 // /1/... requests from the scrobbler apps. onNowPlaying(artist, track, url) is told about a new song,
 // so its cover can be looked up before the first visitor asks.
-export async function listenBrainz(request, env, { onNowPlaying } = {}) {
+export async function listenBrainz(request, env, { onNowPlaying, isOwner } = {}) {
   const { pathname } = new URL(request.url);
   if (!env.SCROBBLE_TOKEN || !env.DB) return new Response("Not Found", { status: 404 });
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
@@ -282,7 +282,7 @@ export async function listenBrainz(request, env, { onNowPlaying } = {}) {
       : reply(401, { code: 401, message: "Token invalid.", valid: false });
   }
   if (pathname === `/1/user/${USER_NAME}/listens` && request.method === "GET") return readListens(request, env);
-  if (pathname.startsWith("/1/admin/")) return admin(request, env, pathname.slice("/1/admin/".length));
+  if (pathname.startsWith("/1/admin/")) return admin(request, env, pathname.slice("/1/admin/".length), isOwner);
   if (pathname !== "/1/submit-listens") return error(404, "Not found");
   if (request.method !== "POST") return error(405, "Method not allowed");
   if (!(await validToken(request, env))) return error(401, "Invalid authorization token.");
@@ -400,8 +400,15 @@ const GENRES_MAX = 5;
 const releaseYear = (v) => (Number.isInteger(v) && v >= 1950 && v <= new Date().getUTCFullYear() + 1 ? v : null);
 const optionalId = (v) => (Number.isSafeInteger(v) && v > 0 ? v : null);
 
-async function admin(request, env, action) {
-  if (!(await validToken(request, env))) return error(401, "Invalid authorization token.");
+// The scripts send the token; the owner's page /admin/music (scripts/lib/fix-page.mjs in the
+// browser) sends the login cookie instead – accepted only from a page of this site itself.
+// isOwner() checks the login (auth.js, passed in by worker.js).
+async function ownerSession(request, isOwner) {
+  return request.headers.get("sec-fetch-site") === "same-origin" && Boolean(await isOwner?.());
+}
+
+async function admin(request, env, action, isOwner) {
+  if (!(await validToken(request, env)) && !(await ownerSession(request, isOwner))) return error(401, "Invalid authorization token.");
   const db = env.DB;
   if (request.method === "GET" && action === "listens") {
     const params = new URL(request.url).searchParams;

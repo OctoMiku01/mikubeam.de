@@ -16,7 +16,8 @@ const videoIdOf = (url) => /^https:\/\/(?:music|www)\.youtube\.com\/watch\?v=([\
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // A connection to the worker's admin API. The token stays in here; nothing returned contains it.
-export function createClient({ site, token }) {
+// Without a token (the owner's page /admin/music in the browser) the login cookie is sent instead.
+export function createClient({ site, token = null }) {
   const base = String(site).replace(/\/+$/, "");
 
   // Retries server errors and rate limits a few times; anything else fails at once.
@@ -24,7 +25,7 @@ export function createClient({ site, token }) {
     for (let attempt = 1; ; attempt++) {
       const res = await fetch(`${base}/1/admin/${path}`, {
         method: body ? "POST" : "GET",
-        headers: { authorization: `Token ${token}`, ...(body ? { "content-type": "application/json" } : {}) },
+        headers: { ...(token ? { authorization: `Token ${token}` } : {}), ...(body ? { "content-type": "application/json" } : {}) },
         body: body ? JSON.stringify(body) : undefined,
       });
       if (res.ok) return res.json();

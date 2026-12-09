@@ -22,11 +22,12 @@ async function query(db, sql, name) {
 
 const timeout = (ms) => new Promise((resolve) => setTimeout(() => resolve(null), ms));
 
-// Counts this request (unless it is a bot or a HEAD request) and returns the total, or null.
-export async function countVisit(request, env, ctx, name = "home") {
+// Counts this request (unless it is a bot, a HEAD request or count is false) and returns the
+// total, or null.
+export async function countVisit(request, env, ctx, name = "home", { count = true } = {}) {
   if (!env.DB) return null;
   const ua = request.headers.get("user-agent") || "";
-  const counts = request.method === "GET" && ua && !NOT_A_VISITOR.test(ua);
+  const counts = count && request.method === "GET" && ua && !NOT_A_VISITOR.test(ua);
   try {
     const pending = query(env.DB, counts ? INCREMENT : READ, name);
     // A slow write still finishes after the page is sent, so the visit isn't lost.

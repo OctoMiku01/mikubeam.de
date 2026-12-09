@@ -1,0 +1,418 @@
+// Pages of the owner login: /login, /login/reset and /admin. The logic lives in auth.js; these
+// builders return page objects for renderPage() in worker.js. Everything here is in German, as only
+// the owner ever sees it. ui = { config, esc, renderIcon, renderFooter }.
+
+// Shared browser code: base64url helpers, the JSON calls to /auth/* and both passkey ceremonies.
+const CLIENT = `
+const b64 = {
+  enc: (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, ""),
+  dec: (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), (c) => c.charCodeAt(0)),
+};
+async function api(path, body) {
+  const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "Fehler " + res.status);
+  return data;
+}
+function say(text, bad) {
+  const el = document.getElementById("msg");
+  el.textContent = text;
+  el.classList.toggle("bad", !!bad);
+}
+function why(err) {
+  if (err?.name === "NotAllowedError") return "Abgebrochen oder Zeit abgelaufen.";
+  if (err?.name === "InvalidStateError") return "Dieser Passkey ist schon eingetragen.";
+  return err?.message || String(err);
+}
+async function busy(button, task) {
+  button.disabled = true;
+  try { await task(); } catch (err) { say(why(err), true); } finally { button.disabled = false; }
+}
+async function passkeyLogin(next) {
+  const opts = await api("/auth/login/options");
+  opts.challenge = b64.dec(opts.challenge);
+  opts.allowCredentials = opts.allowCredentials.map((c) => ({ ...c, id: b64.dec(c.id) }));
+  const cred = await navigator.credentials.get({ publicKey: opts });
+  const r = cred.response;
+  return api("/auth/login/verify", {
+    id: cred.id, next,
+    clientDataJSON: b64.enc(r.clientDataJSON),
+    authenticatorData: b64.enc(r.authenticatorData),
+    signature: b64.enc(r.signature),
+  });
+}
+async function passkeyRegister(extra) {
+  const opts = await api("/auth/register/options");
+  opts.challenge = b64.dec(opts.challenge);
+  opts.user.id = b64.dec(opts.user.id);
+  opts.excludeCredentials = opts.excludeCredentials.map((c) => ({ ...c, id: b64.dec(c.id) }));
+  const cred = await navigator.credentials.create({ publicKey: opts });
+  const r = cred.response;
+  return api("/auth/register/verify", {
+    id: cred.id, ...extra,
+    clientDataJSON: b64.enc(r.clientDataJSON),
+    attestationObject: b64.enc(r.attestationObject),
+    transports: r.getTransports ? r.getTransports() : [],
+  });
+}
+const supported = !!window.PublicKeyCredential;
+if (!supported) say("Dieser Browser unterstützt keine Passkeys.", true);
+`;
+
+const STYLE = `
+  .auth { width: 100%; display: flex; flex-direction: column; gap: 16px; margin-top: 18px; text-align: left; }
+  .auth-card {
+    padding: 18px 22px; border-radius: var(--radius);
+    background: rgba(0, 0, 0, .35); border: 1px solid rgba(255, 255, 255, .14);
+    -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+  }
+  .auth-card h2 { margin: 0 0 10px; font-size: 1.05rem; color: var(--accent); }
+  .auth-card p { margin: 8px 0; line-height: 1.5; opacity: .92; }
+  .auth .hint { font-size: .85rem; opacity: .65; }
+  .auth-btn {
+    font: inherit; font-weight: 600; cursor: pointer; padding: 10px 18px; border-radius: var(--radius);
+    background: var(--accent); color: var(--accent-ink); border: 1px solid var(--accent);
+  }
+  .auth-btn.secondary { background: transparent; color: var(--text); }
+  .auth-btn.danger { background: transparent; color: #ff8a8a; border-color: #ff8a8a80; }
+  .auth-btn.small { padding: 5px 12px; font-size: .85rem; font-weight: 500; }
+  .auth-btn:disabled { opacity: .5; cursor: wait; }
+  .auth-btn:hover:not(:disabled) { filter: brightness(1.1); }
+  .auth input[type=text], .auth input[type=password] {
+    font: inherit; color: var(--text); padding: 8px 12px; border-radius: calc(var(--radius) * .7);
+    background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .2); min-width: 0;
+  }
+  .auth input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .auth input[type=checkbox] { accent-color: var(--accent); width: 18px; height: 18px; margin: 2px 0 0; flex: none; }
+  .auth .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .auth .check { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0; cursor: pointer; }
+  .auth .check small { display: block; opacity: .6; font-size: .8rem; }
+  .auth fieldset { border: 0; padding: 0; margin: 14px 0 0; }
+  .auth fieldset.muted { opacity: .45; }
+  .auth legend { font-weight: 600; margin-bottom: 4px; padding: 0; }
+  .auth details { margin-top: 12px; }
+  .auth summary { cursor: pointer; opacity: .8; }
+  .auth summary:hover { color: var(--accent); opacity: 1; }
+  .auth-msg { min-height: 1.4em; font-size: .9rem; color: var(--accent); }
+  .auth-msg.bad { color: #ff8a8a; }
+  .auth-list { list-style: none; margin: 0; padding: 0; }
+  .auth-list li { padding: 12px 0; border-top: 1px solid rgba(255, 255, 255, .1); display: flex; gap: 10px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+  .auth-list li:first-child { border-top: 0; }
+  .auth-list .meta { font-size: .8rem; opacity: .6; width: 100%; }
+  .auth-list form { display: flex; gap: 8px; align-items: center; margin: 0; }
+  .auth-list .grow { flex: 1 1 200px; }
+  .auth-list .grow input { width: 100%; }
+  .auth .tag { font-size: .75rem; padding: 2px 8px; border-radius: 99px; background: color-mix(in srgb, var(--accent) 25%, transparent); }
+  .notice { padding: 10px 14px; border-radius: var(--radius); background: color-mix(in srgb, var(--accent) 22%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); }
+  .notice.bad { background: #ff5a5a22; border-color: #ff8a8a80; }
+  .auth textarea {
+    font: inherit; font-size: .9rem; color: var(--text); width: 100%; min-height: 96px; resize: vertical; padding: 8px 12px;
+    border-radius: calc(var(--radius) * .7); background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .2);
+  }
+  .auth label.block { display: block; font-weight: 600; margin: 14px 0 6px; }
+  .auth .state { font-weight: 600; }
+  .auth .state.on { color: var(--accent); }
+  .auth a.auth-btn { display: inline-block; text-decoration: none; }
+  .auth .out { font-size: .82rem; opacity: .75; }
+  .auth .out.bad { color: #ff8a8a; opacity: 1; }
+`;
+
+const page = (ui, { path, title, content, script }) => ({
+  path,
+  title: `${title} · ${ui.config.meta?.title || ui.config.name}`,
+  description: title,
+  wide: true,
+  lang: "de",
+  noindex: true,
+  style: STYLE,
+  script: CLIENT + script,
+  content,
+});
+
+const back = (ui, anim, href = "/", label = null) =>
+  `<a class="back" href="${href}"${anim()}>${ui.renderIcon("arrow-left")}${ui.esc(label ?? (ui.config.meta?.title || ui.config.name))}</a>`;
+
+// The "new passkey" block, shown after a setup secret or a reset link was accepted.
+const registerBlock = `
+  <section class="auth-card" id="register" hidden>
+    <h2>Neuen Passkey erstellen</h2>
+    <p>Dein Browser oder Passwort-Manager fragt gleich, wo der Passkey gespeichert werden soll.</p>
+    <label class="check"><input type="checkbox" id="replace" checked><span>Alle bisherigen Passkeys entfernen<small>Empfohlen, wenn ein Gerät verloren oder gestohlen ist. Alle anderen Sitzungen werden in jedem Fall abgemeldet.</small></span></label>
+    <button class="auth-btn" type="button" id="create">Passkey erstellen</button>
+  </section>`;
+
+const registerScript = `
+document.getElementById("create").addEventListener("click", (e) => busy(e.currentTarget, async () => {
+  say("Warte auf den Passkey …");
+  const res = await passkeyRegister({ replace: document.getElementById("replace").checked });
+  say("Passkey gespeichert – du bist angemeldet.");
+  location.href = res.next || "/admin";
+}));
+`;
+
+export function loginPage(ui, { next, hasPasskeys, discord }) {
+  return page(ui, {
+    path: "/login",
+    title: "Anmelden",
+    content: (anim) => `
+    ${back(ui, anim)}
+    <h1${anim()}>Anmelden</h1>
+    <div class="auth"${anim()}>
+      <section class="auth-card">
+        ${hasPasskeys
+          ? `<p>Melde dich mit deinem Passkey an.</p>
+        <button class="auth-btn" type="button" id="login">Mit Passkey anmelden</button>`
+          : `<p>Es ist noch kein Passkey eingerichtet. Gib unten das Setup-Secret ein, um den ersten zu erstellen.</p>`}
+        <p class="auth-msg" id="msg" role="status" aria-live="polite"></p>
+        ${hasPasskeys && discord ? `<details>
+          <summary>Passkey verloren?</summary>
+          <p>Schickt einen einmaligen Link in deinen privaten Discord-Kanal. Damit erstellst du einen neuen Passkey; alle Sitzungen werden abgemeldet.</p>
+          <button class="auth-btn secondary" type="button" id="lost">Reset-Link anfordern</button>
+        </details>` : ""}
+        <details${hasPasskeys ? "" : " open"}>
+          <summary>${hasPasskeys ? "Notfall: Setup-Secret" : "Ersteinrichtung"}</summary>
+          <p class="hint">Das Secret <code>AUTH_SETUP_TOKEN</code> aus den Worker-Einstellungen.</p>
+          <form class="row" id="setup">
+            <input type="password" name="secret" autocomplete="off" placeholder="Setup-Secret" aria-label="Setup-Secret" required>
+            <button class="auth-btn secondary" type="submit">Weiter</button>
+          </form>
+        </details>
+      </section>
+      ${registerBlock}
+    </div>
+    ${ui.renderFooter(ui.config, anim)}`,
+    script: `
+const next = ${JSON.stringify(next).replace(/</g, "\\u003c")};
+document.getElementById("login")?.addEventListener("click", (e) => busy(e.currentTarget, async () => {
+  say("Warte auf den Passkey …");
+  const res = await passkeyLogin(next);
+  say("Angemeldet.");
+  location.href = res.next || "/admin";
+}));
+document.getElementById("lost")?.addEventListener("click", (e) => busy(e.currentTarget, async () => {
+  const res = await api("/auth/reset/request");
+  say(res.message);
+}));
+document.getElementById("setup").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const form = e.currentTarget;
+  busy(form.querySelector("button"), async () => {
+    await api("/auth/setup", { secret: form.secret.value });
+    form.secret.value = "";
+    say("Secret stimmt. Erstelle jetzt deinen Passkey (10 Minuten Zeit).");
+    document.getElementById("register").hidden = false;
+    document.getElementById("replace").checked = ${hasPasskeys ? "false" : "true"};
+  });
+});
+${registerScript}`,
+  });
+}
+
+export function resetPage(ui) {
+  return page(ui, {
+    path: "/login/reset",
+    title: "Passkey zurücksetzen",
+    content: (anim) => `
+    ${back(ui, anim, "/login", "Anmelden")}
+    <h1${anim()}>Passkey zurücksetzen</h1>
+    <div class="auth"${anim()}>
+      <section class="auth-card"><p class="auth-msg" id="msg" role="status" aria-live="polite">Link wird geprüft …</p></section>
+      ${registerBlock}
+    </div>
+    ${ui.renderFooter(ui.config, anim)}`,
+    script: `
+(async () => {
+  const token = location.hash.slice(1);
+  // Out of the address bar and the history, whatever happens next.
+  history.replaceState(null, "", location.pathname);
+  if (!token) return say("Kein Reset-Link. Fordere auf der Login-Seite einen neuen an.", true);
+  try {
+    await api("/auth/reset/redeem", { token });
+    say("Link gültig. Erstelle jetzt deinen neuen Passkey (10 Minuten Zeit).");
+    document.getElementById("register").hidden = false;
+  } catch (err) {
+    say(why(err), true);
+  }
+})();
+${registerScript}`,
+  });
+}
+
+const NOTICES = {
+  saved: "Gespeichert. Gilt sofort hier und überall nach spätestens einer Minute.",
+  renamed: "Passkey umbenannt.",
+  deleted: "Passkey gelöscht.",
+  "signed-out": "Sitzung(en) abgemeldet.",
+  paused: "Musik und Spiele sind für Besucher verborgen (überall nach spätestens einer Minute).",
+  "pause-ended": "Pause beendet. Was in der Pause lief, bleibt als „zuletzt“ verborgen.",
+  added: "Passkey hinzugefügt.",
+};
+const ERRORS = {
+  "last-passkey": "Der letzte Passkey kann nicht gelöscht werden – leg vorher einen neuen an.",
+};
+
+const when = (ms) => (ms
+  ? new Date(ms).toLocaleString("de-DE", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Berlin" })
+  : "nie");
+
+export function adminPage(ui, { settings, passkeys, sessions, current, notice, error, areas, boxes, pauseHours, repos, fortnite }) {
+  const { esc } = ui;
+  const check = (name, value, checked, label, hint) =>
+    `<label class="check"><input type="checkbox" name="${name}" value="${esc(value)}"${checked ? " checked" : ""}><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ""}</span></label>`;
+  const flash = NOTICES[notice] ? `<p class="notice">${NOTICES[notice]}</p>` : ERRORS[error] ? `<p class="notice bad">${ERRORS[error]}</p>` : "";
+  const onlyOne = passkeys.length <= 1;
+  const paused = settings.pauseUntil > Date.now();
+  return page(ui, {
+    path: "/admin",
+    title: "Verwaltung",
+    content: (anim) => `
+    ${back(ui, anim)}
+    <h1${anim()}>Verwaltung</h1>
+    <div class="auth"${anim()}>
+      ${flash}
+      <form class="auth-card" method="post" action="/admin/settings">
+        <h2>Zugriff</h2>
+        <label class="check"><input type="checkbox" name="global" id="global"${settings.global ? " checked" : ""}><span>Ganze Seite nur mit Login<small>Datenschutz-Seite, Login und die Schnittstellen der Apps bleiben erreichbar, ebenso die Bilder aus public/.</small></span></label>
+        <fieldset id="areas"${settings.global ? ' class="muted"' : ""}>
+          <legend>Sonst nur diese Bereiche schützen</legend>
+          ${areas.map((a) => check("area", a.id, settings.areas.includes(a.id), a.label, a.hint)).join("\n          ")}
+        </fieldset>
+        <h2 style="margin-top:22px">Boxen auf der Startseite</h2>
+        <p class="hint">Abgehakt = für alle sichtbar. Ausgeblendete Boxen siehst nur du, solange du angemeldet bist.</p>
+        ${boxes.map((b) => check("show", b.id, !settings.hidden.includes(b.id), b.label, b.hint)).join("\n        ")}
+        <p><button class="auth-btn" type="submit">Speichern</button></p>
+      </form>
+
+      <section class="auth-card">
+        <h2>Hörverlauf</h2>
+        <p>Verdächtige Songs, nicht auf VocaDB gefundene Songs, Suche mit Umbenennen und Löschen, Korrekturen und „Clean history“ – wie <code>fix-ui.mjs</code>, nur im Browser und mit deinem Login statt Token.</p>
+        <p><a class="auth-btn" href="/admin/music">Hörverlauf korrigieren →</a></p>
+      </section>
+
+      <section class="auth-card">
+        <h2>Jetzt-Box: Privatsphäre</h2>
+        <p>Status: ${paused
+          ? `<span class="state on">Musik und Spiele verborgen bis ${when(settings.pauseUntil)}</span>`
+          : '<span class="state">sichtbar</span>'}</p>
+        <form class="row" method="post" action="/admin/pause">
+          <span>${paused ? "Verlängern:" : "Verbergen für"}</span>
+          ${pauseHours.map((h) => `<button class="auth-btn secondary small" type="submit" name="hours" value="${h}">${h} h</button>`).join("\n          ")}
+          ${paused ? '<button class="auth-btn small" type="submit" name="stop" value="1">Pause beenden</button>' : ""}
+        </form>
+        <p class="hint">Gilt für die Jetzt-Box (der LIVE-Button bleibt). Was in der Pause lief, taucht auch danach nicht als „Last listened / Last played“ auf. Gespeichert werden die Scrobbles weiter; Top-Songs, /music und deine eigene Discord-Anzeige bleiben unverändert.</p>
+        <form method="post" action="/admin/blocklist">
+          <label class="block" for="block-games">Spiele, die nie angezeigt werden</label>
+          <textarea id="block-games" name="games" placeholder="Ein Spiel pro Zeile, genau wie im Discord-Status">${esc(settings.blockGames.join("\n"))}</textarea>
+          <label class="block" for="block-songs">Songs und Künstler, die nie angezeigt werden</label>
+          <textarea id="block-songs" name="songs" placeholder="Künstler – Titel&#10;oder nur Künstler (dann alle seine Songs)">${esc(settings.blockSongs.join("\n"))}</textarea>
+          <p class="hint">Eine Zeile pro Eintrag, Groß-/Kleinschreibung egal. Gilt für die Jetzt-Box sowie Top-Songs und Top-Spiele auf der Startseite, nicht für die Statistikseiten unter /music.</p>
+          <p><button class="auth-btn" type="submit">Sperrliste speichern</button></p>
+        </form>
+      </section>
+
+      <section class="auth-card">
+        <h2>Sofort aktualisieren</h2>
+        ${repos.length ? `<ul class="auth-list" id="repos">
+          ${repos.map((r) => `<li>
+            <span>${esc(r)}</span>
+            <span class="row"><span class="out" data-out></span><button class="auth-btn secondary small" type="button" data-repo="${esc(r)}">Aktualisieren</button></span>
+          </li>`).join("\n          ")}
+        </ul>
+        <p class="row"><button class="auth-btn secondary" type="button" id="all-repos">Alle Repos aktualisieren</button></p>
+        <p class="hint">Holt Versionen, Downloads und Release-Notes für /mods und den Feed sofort von GitHub, statt bis zu einer Stunde zu warten. Aktualisiert wird der Cache des Cloudflare-Standorts, über den du gerade kommst (für Besucher aus der Nähe also sofort); andere Standorte folgen wie gewohnt innerhalb einer Stunde.</p>` : '<p class="hint">Keine GitHub-Repos verlinkt.</p>'}
+        ${fortnite ? `<p class="row" style="margin-top:16px">
+          <button class="auth-btn secondary" type="button" id="fortnite">Fortnite-Werte jetzt abrufen</button>
+          <span class="out" id="fortnite-out">Zuletzt abgerufen: ${when(fortnite.updated)}${fortnite.error ? ` (Fehler: ${esc(fortnite.error)})` : ""}</span>
+        </p>` : ""}
+      </section>
+
+      <section class="auth-card">
+        <h2>Passkeys</h2>
+        <ul class="auth-list">
+          ${passkeys.map((p) => `<li>
+            <form class="grow" method="post" action="/admin/passkey/rename">
+              <input type="hidden" name="id" value="${esc(p.id)}">
+              <input type="text" name="name" value="${esc(p.name)}" maxlength="60" aria-label="Name des Passkeys" required>
+              <button class="auth-btn secondary small" type="submit">Umbenennen</button>
+            </form>
+            <form method="post" action="/admin/passkey/delete" onsubmit="return confirm('Passkey „' + ${esc(JSON.stringify(p.name))} + '“ wirklich löschen?')">
+              <input type="hidden" name="id" value="${esc(p.id)}">
+              <button class="auth-btn danger small" type="submit"${onlyOne ? ' disabled title="Der letzte Passkey bleibt"' : ""}>Löschen</button>
+            </form>
+            <span class="meta">Erstellt ${when(p.created)} · zuletzt benutzt ${when(p.last_used)}</span>
+          </li>`).join("\n          ")}
+        </ul>
+        <p class="row"><button class="auth-btn secondary" type="button" id="add">Passkey hinzufügen</button></p>
+        <p class="auth-msg" id="msg" role="status" aria-live="polite"></p>
+      </section>
+
+      <section class="auth-card">
+        <h2>Sitzungen</h2>
+        <ul class="auth-list">
+          ${sessions.map((s) => `<li>
+            <span>${esc(s.device || "Unbekanntes Gerät")}${s.hash === current ? ' <span class="tag">diese Sitzung</span>' : ""}</span>
+            <form method="post" action="/admin/session/delete">
+              <input type="hidden" name="hash" value="${esc(s.hash)}">
+              <button class="auth-btn secondary small" type="submit">Abmelden</button>
+            </form>
+            <span class="meta">Angemeldet ${when(s.created)} · zuletzt aktiv ${when(s.last_seen)} · läuft ab ${when(s.expires)}</span>
+          </li>`).join("\n          ")}
+        </ul>
+        ${sessions.length > 1 ? `<form method="post" action="/admin/sessions/others"><button class="auth-btn secondary small" type="submit">Alle anderen abmelden</button></form>` : ""}
+      </section>
+
+      <form method="post" action="/auth/logout"><button class="auth-btn secondary" type="submit">Abmelden</button></form>
+    </div>
+    ${ui.renderFooter(ui.config, anim)}`,
+    script: `
+document.getElementById("global").addEventListener("change", (e) => { document.getElementById("areas").classList.toggle("muted", e.currentTarget.checked); });
+// "Refresh now": one request per repo, one after the other (each costs the worker CPU time).
+async function refreshRepo(button) {
+  const out = button.parentElement.querySelector("[data-out]");
+  out.className = "out";
+  out.textContent = "lädt …";
+  button.disabled = true;
+  try {
+    const res = await api("/admin/refresh/github", { repo: button.dataset.repo });
+    out.textContent = res.versions.length ? res.versions.join(", ") : "aktualisiert (keine Releases)";
+  } catch (err) {
+    out.className = "out bad";
+    out.textContent = why(err);
+  } finally {
+    button.disabled = false;
+  }
+}
+document.getElementById("repos")?.addEventListener("click", (e) => {
+  const button = e.target.closest("button[data-repo]");
+  if (button) refreshRepo(button);
+});
+document.getElementById("all-repos")?.addEventListener("click", async (e) => {
+  const all = e.currentTarget;
+  all.disabled = true;
+  for (const button of document.querySelectorAll("button[data-repo]")) await refreshRepo(button);
+  all.disabled = false;
+});
+document.getElementById("fortnite")?.addEventListener("click", async (e) => {
+  const button = e.currentTarget;
+  const out = document.getElementById("fortnite-out");
+  button.disabled = true;
+  out.className = "out";
+  out.textContent = "lädt …";
+  try {
+    await api("/admin/refresh/fortnite");
+    out.textContent = "Gerade abgerufen.";
+  } catch (err) {
+    out.className = "out bad";
+    out.textContent = why(err);
+  } finally {
+    button.disabled = false;
+  }
+});
+document.getElementById("add").addEventListener("click", (e) => busy(e.currentTarget, async () => {
+  say("Warte auf den Passkey …");
+  await passkeyRegister({});
+  location.href = "/admin?ok=added";
+}));`,
+  });
+}
+

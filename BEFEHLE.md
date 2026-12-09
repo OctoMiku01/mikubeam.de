@@ -39,6 +39,7 @@ War der PC zu der Zeit aus, laufen sie, sobald er wieder an ist (nur angemeldet 
 | Befehl | Was er tut |
 |---|---|
 | `node scripts/fix-ui.mjs` | Öffnet die lokale Korrekturseite (`http://127.0.0.1:5178`) mit den Reitern Suspicious songs, Not on VocaDB, Search, Corrections und Clean history |
+| `https://mikubeam.de/admin/music` | Dieselbe Seite online, angemeldet per Passkey statt Token (auch vom Handy) |
 | `node scripts/fix-ui.mjs --port 5200` | Startet die Seite auf einem anderen Port |
 | `node scripts/fix-ui.mjs --no-open` | Startet sie, ohne den Browser zu öffnen |
 
@@ -138,7 +139,8 @@ Jeweils mit `npx wrangler secret put <NAME>` setzen. Der Befehl fragt den Wert a
 |---|---|
 | `SCROBBLE_TOKEN` | Scrobbler-Apps, alle Skripte oben |
 | `PRESENCE_TOKEN` | discord-presence (Status, Cover-Rückmeldung) |
-| `DISCORD_WEBHOOK_URL` | Scrobble-Wächter und Wochenrückblick |
+| `DISCORD_WEBHOOK_URL` | Scrobble-Wächter, Wochenrückblick und Passkey-Reset-Links |
+| `AUTH_SETUP_TOKEN` | Login: ersten Passkey einrichten, Notfall-Zugang (mind. 16 Zeichen, z. B. aus `node -e "console.log(crypto.randomBytes(32).toString('base64url'))"`) |
 | `YOUTUBE_API_KEY` | Cover-Suche über YouTube als letzte Möglichkeit |
 | `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET` | LIVE-Button |
 | `GITHUB_TOKEN` | Projekt-Infos von GitHub (höheres Limit) |

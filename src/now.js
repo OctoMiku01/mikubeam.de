@@ -291,12 +291,16 @@ async function musicTrack(env, ctx) {
 // Top songs of the last 7 days, counted from the listens in D1 (a week of listens, so kept 5 minutes
 // rather than read on every visit). Covers come from the same search as the "right now" box (cached
 // per song); a slow one shows up on a later visit.
-export async function getTopSongs(config, env, ctx) {
+// skip(track) leaves songs out (the owner's block list for visitors, auth.js); `extra` more are
+// read so the list still gets full.
+export async function getTopSongs(config, env, ctx, { skip = null, extra = 0 } = {}) {
   const limit = Math.min(10, Math.max(0, Number(config.now?.topSongs ?? 0)));
   if (!config.now?.music || !limit) return null;
   try {
-    const list = await Promise.race([cached(`music-top-${limit}`, 300, () => getTopListens(env, limit)), timeout(TIMEOUT_MS)]);
+    const count = Math.min(30, limit + extra);
+    let list = await Promise.race([cached(`music-top-${count}`, 300, () => getTopListens(env, count)), timeout(TIMEOUT_MS)]);
     if (!list) return null;
+    list = (skip ? list.filter((t) => !skip(t)) : list).slice(0, limit);
     return Promise.all(list.map(async (track) => ({
       ...track,
       cover: coverPath(await coverFor(track.artist, track.name, track.url, env, ctx)),
@@ -473,10 +477,12 @@ const safe = (promise, label) =>
   });
 
 // "Top games this week": play time per game from the Discord status (counted in presence.js).
-export async function getTopGames(config, env) {
+// skip(game) / extra: as for getTopSongs.
+export async function getTopGames(config, env, { skip = null, extra = 0 } = {}) {
   const limit = Math.min(10, Math.max(0, Number(config.now?.topGames ?? 0)));
   if (!config.now?.discord || !limit) return null;
-  const load = async () => (await topGamesFromDb(env, limit))?.map((g) => ({ ...g, icon: coverPath(g.icon) })) ?? null;
+  const load = async () => (await topGamesFromDb(env, Math.min(30, limit + extra)))
+    ?.filter((g) => !skip?.(g)).slice(0, limit).map((g) => ({ ...g, icon: coverPath(g.icon) })) ?? null;
   return safe(load(), "Top games");
 }
 

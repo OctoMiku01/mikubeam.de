@@ -11,6 +11,7 @@ import { renderMarkdown } from "./markdown.js";
 import { privacyContent } from "./privacy.js";
 import { fromDesktopProgram, savePresence } from "./presence.js";
 import { getFortnite, refreshFortnite } from "./fortnite.js";
+import { areaOf, getSession, getSettings, handleAuth, isAuthPath, needsLogin, safeNext, visitorFilter } from "./auth.js";
 import { checkScrobbles } from "./watchdog.js";
 import { CHECK_MINUTE, SEND_HOUR as WEEKLY_HOUR, sendWeeklyRecap } from "./weekly.js";
 import { SEND_HOUR as MONTHLY_HOUR, sendMonthlyRecap } from "./monthly.js";
@@ -26,9 +27,9 @@ function recapRun(ms) {
 }
 
 // Date shown under the privacy policy; update it whenever src/privacy.js changes.
-const PRIVACY_UPDATED = "7. Dezember 2026";
+const PRIVACY_UPDATED = "9. Dezember 2026";
 
-export default {
+const worker = {
   // Cron trigger (wrangler.jsonc): looks up covers whose search failed earlier, warns on Discord
   // when no scrobbles have come in for two days (watchdog.js), and sends the weekly recap on Sunday
   // evening (weekly.js) and the monthly one on the 1st (monthly.js).
@@ -50,7 +51,8 @@ export default {
     after(() => sendMonthlyRecap(env));
   },
 
-  async fetch(request, env, ctx) {
+  // Everything except the login pages; access = { session, hidden, filter } from serve() below.
+  async route(request, env, ctx, access) {
     const { pathname, origin, searchParams } = new URL(request.url);
     // Games from the owner's Discord status, sent by the desktop program discord-presence.
     if (pathname === "/api/presence" && request.method === "POST") {
@@ -61,6 +63,8 @@ export default {
     if (pathname.startsWith("/1/")) {
       return listenBrainz(request, env, {
         onNowPlaying: (artist, track, url) => ctx.waitUntil(lookupCover(artist, track, env, videoId(url)).catch(() => {})),
+        // /1/admin/… also takes the owner's login (the history page /admin/music).
+        isOwner: () => getSession(request, env, ctx),
       });
     }
     // A cover the desktop program found itself after the site's search failed: { artist, track, url }.
@@ -110,28 +114,31 @@ export default {
       const isHome = page === homePage;
       const isMusic = page === musicPage || page === yearPage;
       const isFortnite = page === fortnitePage;
+      // Boxes the owner hid from visitors (/admin) are neither looked up nor shown.
+      const show = (box) => !access.hidden.includes(box);
+      const { filter } = access;
       const [stats, visitors, now, topSongs, topGames, music, streak, fortnite] = await Promise.all([
         // Only /mods needs the release notes; leaving them out keeps the other pages light.
         // /music and /fortnite show no links, so they need no GitHub data at all.
         isMusic || isFortnite ? {} : getAllStats(config.links ?? [], env, ctx, { notes: page === modsPage }),
-        isHome && config.counter ? countVisit(request, env, ctx) : null,
-        isHome && config.now ? getNow(config, env, ctx) : null,
-        isHome && config.now ? getTopSongs(config, env, ctx) : null,
-        isHome && config.now ? getTopGames(config, env) : null,
+        // The owner's own visits (logged in) aren't counted.
+        isHome && config.counter ? countVisit(request, env, ctx, "home", { count: !access.session }) : null,
+        isHome && config.now && show("now") ? getNow(config, env, ctx).then((n) => forVisitors(n, filter)) : null,
+        isHome && config.now && show("topSongs")
+          ? getTopSongs(config, env, ctx, filter ? { skip: (t) => filter.songBlocked(t.artist, t.name), extra: filter.extraSongs } : {})
+          : null,
+        isHome && config.now && show("topGames")
+          ? getTopGames(config, env, filter ? { skip: (g) => filter.gameBlocked(g.name), extra: filter.extraGames } : {})
+          : null,
         page === musicPage ? getMusicPage(config, env, ctx, searchParams.get("range"))
           : page === yearPage ? getYearPage(config, env, ctx, reviewYear) : null,
-        isHome && config.now ? getStreak(config, env) : null,
+        isHome && config.now && show("topSongs") ? getStreak(config, env) : null,
         // A single stored row (fortnite.js), refreshed hourly by the cron run.
-        isHome || isFortnite ? getFortnite(config, env) : null,
+        (isHome && show("fortnite")) || isFortnite ? getFortnite(config, env) : null,
       ]);
       const fnRange = searchParams.get("window") === "season" ? "season" : "lifetime";
-      return new Response(renderPage(config, origin, page(config, stats, { visitors, now, topSongs, topGames, music, year: reviewYear, streak, fortnite, fnRange })), {
-        headers: {
-          "content-type": "text/html; charset=utf-8",
-          "cache-control": "public, max-age=300",
-          "x-content-type-options": "nosniff",
-          "referrer-policy": "strict-origin-when-cross-origin",
-        },
+      return new Response(renderPage(config, origin, page(config, stats, { visitors, now, topSongs, topGames, music, year: reviewYear, streak, fortnite, fnRange, hidden: access.hidden })), {
+        headers: PAGE_HEADERS,
       });
     }
     // Atom feed of the latest mod releases, built from the same GitHub data as /mods.
@@ -147,7 +154,7 @@ export default {
     }
     // "Right now" box as an HTML fragment; the start page reloads it every 30 seconds.
     if (pathname === "/now" && config.now) {
-      return new Response(renderNow(await getNow(config, env, ctx)), {
+      return new Response(access.hidden.includes("now") ? "" : renderNow(forVisitors(await getNow(config, env, ctx), access.filter)), {
         headers: {
           "content-type": "text/html; charset=utf-8",
           "cache-control": "no-store",
@@ -188,6 +195,63 @@ export default {
     // Static files from public/ never reach the worker, so anything else is a 404.
     return new Response("Not Found", { status: 404 });
   },
+};
+
+// Entry point: the login pages first, then the access check (auth.js), then the site itself.
+// Visitors without the session cookie cost nothing extra here: the settings are cached per worker
+// instance and the session is only looked up when the cookie is there.
+async function serve(request, env, ctx) {
+  const url = new URL(request.url);
+  if (isAuthPath(url.pathname)) {
+    return handleAuth(request, env, ctx, {
+      config,
+      esc,
+      renderIcon,
+      renderFooter,
+      render: (page, { status = 200 } = {}) => new Response(renderPage(config, url.origin, page), {
+        status,
+        headers: { ...PAGE_HEADERS, "cache-control": "no-store", "x-robots-tag": "noindex" },
+      }),
+    });
+  }
+  const area = areaOf(url.pathname);
+  let session = null;
+  let settings = null;
+  let locked = false;
+  if (area !== "api" && area !== "public") {
+    [settings, session] = await Promise.all([getSettings(env), getSession(request, env, ctx)]);
+    // Settings unreadable (database trouble, nothing cached): don't guess, a private site would go public.
+    if (!settings && !session) return new Response("Temporarily unavailable", { status: 503, headers: { "retry-after": "30", "cache-control": "no-store" } });
+    locked = !!settings && needsLogin(settings, area);
+    if (locked && !session) {
+      const page = (request.method === "GET" || request.method === "HEAD") && !["/now", "/cover", "/feed.xml"].includes(url.pathname);
+      return page
+        ? new Response(null, { status: 302, headers: { location: `/login?next=${encodeURIComponent(safeNext(url.pathname + url.search, "/"))}`, "cache-control": "no-store" } })
+        : new Response("Login required", { status: 401, headers: { "cache-control": "no-store" } });
+    }
+  }
+  // Visitors: hidden boxes and the owner's privacy choices for the "right now" box (auth.js).
+  const res = await worker.route(request, env, ctx, {
+    session,
+    hidden: session ? [] : settings?.hidden ?? [],
+    filter: session ? null : visitorFilter(settings),
+  });
+  if (!session && !locked) return res;
+  // Personal or protected: no shared or later reuse of the response.
+  const out = new Response(res.body, res);
+  out.headers.set("cache-control", "private, no-store");
+  if (!session || !(out.headers.get("content-type") || "").startsWith("text/html")) return out;
+  // Logged in: a small link to /admin in the top left corner of every page.
+  return new HTMLRewriter().on("body", {
+    element(body) {
+      body.append('<a class="admin-chip" href="/admin" title="Verwaltung">Admin</a>', { html: true });
+    },
+  }).transform(out);
+}
+
+export default {
+  scheduled: (event, env, ctx) => worker.scheduled(event, env, ctx),
+  fetch: serve,
 };
 
 // Built-in icons (Feather style). Anything else is looked up on simpleicons.org by slug.
@@ -487,6 +551,21 @@ function duration(ms) {
   return minutes % 60 ? `${hours} h ${minutes % 60} min` : `${hours} h`;
 }
 
+// The "right now" data as visitors may see it (filter from auth.js visitorFilter, null = all):
+// during a pause no music and no games; blocked songs and games never; and a song or game from the
+// latest pause stays hidden afterwards as "last listened / last played" too. The Twitch row stays.
+function forVisitors(now, filter) {
+  if (!now || !filter) return now;
+  let { music, games } = now;
+  if (music && (filter.paused || filter.songBlocked(music.artist, music.name) || filter.inPause(music.playedAt))) music = null;
+  if (games) {
+    const playing = filter.paused ? [] : (games.games ?? []).filter((g) => !filter.gameBlocked(g.name));
+    const last = games.last && !filter.paused && !filter.gameBlocked(games.last.name) && !filter.inPause(games.last.endedAt) ? games.last : null;
+    games = { games: playing, last };
+  }
+  return { ...now, music, games };
+}
+
 // Inner HTML of the "right now" box; empty when there is nothing to show.
 function renderNow(now) {
   if (!now) return "";
@@ -606,7 +685,7 @@ function renderFortniteBox(fn, anim) {
     </div>`;
 }
 
-function homePage(c, stats, { visitors, now, topSongs, topGames, streak, fortnite } = {}) {
+function homePage(c, stats, { visitors, now, topSongs, topGames, streak, fortnite, hidden = [] } = {}) {
   const bio = esc(c.bio).replace(/\n/g, "<br>");
   return {
     path: "/",
@@ -619,12 +698,12 @@ function homePage(c, stats, { visitors, now, topSongs, topGames, streak, fortnit
     ${c.socials?.length ? `<nav class="socials" aria-label="Social Media">
       ${c.socials.map((s) => renderSocial(s, anim)).join("\n      ")}
     </nav>` : ""}
-    ${c.now ? `<div class="now" aria-live="polite"${anim()}>${renderNow(now)}</div>` : ""}
+    ${c.now && !hidden.includes("now") ? `<div class="now" aria-live="polite"${anim()}>${renderNow(now)}</div>` : ""}
     ${topSongs?.length || topGames?.length || fortnite?.lifetime ? `<div class="top-wrap">${renderTopSongs(topSongs, anim, streak)}${renderFortniteBox(fortnite, anim)}${renderTopGames(topGames, anim)}</div>` : ""}
     <div class="links">
       ${(c.links ?? []).map((l) => renderLink(l, anim, stats)).join("\n      ")}
     </div>
-    ${c.counter ? renderCounter(visitors, anim) : ""}
+    ${c.counter && !hidden.includes("counter") ? renderCounter(visitors, anim) : ""}
     ${renderFooter(c, anim)}`,
   };
 }
@@ -1247,9 +1326,12 @@ function fromPath(encoded) {
   }
 }
 
+// serve() switches cache-control to "private, no-store" for the owner and for protected pages.
+// Vary: Cookie keeps a browser from showing its cached visitor copy after logging in or out.
 const PAGE_HEADERS = {
   "content-type": "text/html; charset=utf-8",
   "cache-control": "public, max-age=300",
+  vary: "Cookie",
   "x-content-type-options": "nosniff",
   "referrer-policy": "strict-origin-when-cross-origin",
 };
@@ -1566,6 +1648,7 @@ function renderPage(c, origin, page) {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${esc(title)}</title>
+  ${page.noindex ? '<meta name="robots" content="noindex">' : ""}
   <meta name="description" content="${esc(description)}">
   <meta name="theme-color" content="${esc(css(themeColor))}">
   <meta property="og:type" content="profile">
@@ -2295,6 +2378,15 @@ function renderPage(c, origin, page) {
       .loader { display: none; }
       .entrance [data-anim], .entrance::before { animation: none !important; opacity: 1 !important; }
     }
+    /* Link to /admin while the owner is logged in (added by serve()) */
+    .admin-chip {
+      position: fixed; top: 14px; left: 14px; z-index: 20; padding: 6px 12px; border-radius: 99px;
+      font-size: .8rem; font-weight: 600; color: var(--text); text-decoration: none;
+      background: rgba(0, 0, 0, .45); border: 1px solid color-mix(in srgb, var(--accent) 60%, transparent);
+      -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+    }
+    .admin-chip:hover, .admin-chip:focus-visible { color: var(--accent); }
+    ${page.style ?? ""}
   </style>
   ${entrance ? `<noscript><style>
     .loader { display: none; }
@@ -2443,6 +2535,7 @@ function renderPage(c, origin, page) {
       setTimeout(ready, ${Number(animation.maxDuration ?? 4000)});` : ""}
     })();
   </script>` : ""}
+  ${page.script ? `<script>${page.script}</script>` : ""}
 </body>
 </html>`;
 }

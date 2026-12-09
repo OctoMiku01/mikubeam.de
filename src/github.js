@@ -193,6 +193,16 @@ export async function getRepoStats(repo, env, ctx, { notes: wantNotes = false, b
   }
 }
 
+// "Refresh now" on /admin: fetches one repo right away (with the full release list for the download
+// total) and returns its stats. Only the cache of the Cloudflare location serving the request is
+// updated; the other locations follow within the hour as usual. One repo per request, as every
+// release list costs CPU time to read.
+export async function refreshRepoNow(repo, env) {
+  const base = CACHE_PREFIX + repo.toLowerCase();
+  const { stats } = await refresh(repo, env, caches.default, { stats: new Request(base), notes: new Request(`${base}/notes`) });
+  return stats;
+}
+
 // At most this many repos are refreshed in the background per page view, to keep its CPU time low.
 const REFRESHES_PER_REQUEST = 2;
 

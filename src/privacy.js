@@ -15,7 +15,7 @@ export function privacyContent({ controller, esc, updated }) {
 
     <h2>2. Das Wichtigste in Kürze</h2>
     <ul>
-      <li>Diese Website setzt <strong>keine Cookies</strong> und verwendet <strong>kein Tracking</strong> und keine Analyse-Werkzeuge.</li>
+      <li>Diese Website setzt Besuchern <strong>keine Cookies</strong> und verwendet <strong>kein Tracking</strong> und keine Analyse-Werkzeuge. Nur der Betreiber erhält beim Anmelden in seinen Verwaltungsbereich ein technisch notwendiges Sitzungs-Cookie.</li>
       <li>Ihr Browser lädt beim Besuch <strong>nur Dateien von mikubeam.de</strong>. Schriften, Icons und Bilder werden nicht von fremden Servern (z.&nbsp;B. Google) geladen.</li>
       <li>Daten von anderen Diensten (GitHub, Twitch, Discord, Fortnite-API, Apple iTunes, Deezer, YouTube) ruft der Server ab. Dabei werden <strong>keine Daten über Sie</strong> an diese Dienste übermittelt.</li>
     </ul>

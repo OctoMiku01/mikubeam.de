@@ -174,14 +174,15 @@ function dailyHistory(rows, today) {
 
 // Cron: refreshes the stored stats when they are an hour old. Does nothing without the secret or
 // the config entry. Errors are logged; the page keeps showing the last good stats.
-export async function refreshFortnite(config, env, now = Date.now()) {
+// force: "Refresh now" on /admin – skips the hourly limit.
+export async function refreshFortnite(config, env, now = Date.now(), { force = false } = {}) {
   const account = config.fortnite;
   if (!account?.name || !env.FORTNITE_API_KEY || !env.DB) return;
   const db = env.DB;
   const row = await withTables(db, () => db.prepare(READ).first());
   const since = row ? now - row.checked : Infinity;
   const due = since >= (row?.updated === row?.checked ? REFRESH_MS : RETRY_MS);
-  if (!due && !(row?.updated === row?.checked && since >= FAST_MS && (await playingFortnite(env, now)))) return;
+  if (!force && !due && !(row?.updated === row?.checked && since >= FAST_MS && (await playingFortnite(env, now)))) return;
 
   const old = row ? JSON.parse(row.data) : null;
   const ask = (w) => callApi(env, account.name, account.accountType || "epic", w);

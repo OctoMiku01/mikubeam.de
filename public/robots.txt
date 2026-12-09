@@ -11,4 +11,7 @@ User-agent: *
 Disallow: /music/song/
 Disallow: /music/artist/
 Disallow: /music/voice/
+# Login and administration of the site owner.
+Disallow: /login
+Disallow: /admin
 Allow: /

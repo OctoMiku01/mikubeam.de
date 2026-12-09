@@ -11,8 +11,13 @@
 // to send at most about one request per second, which getJson() keeps to (per site, also when the
 // page asks for many songs at once); a busy answer (503) is retried a little later. Answers are
 // cached in scripts/.cache/song-lookup.json (not in git): found songs 30 days, nothing found 7 days.
+// The same code runs in the browser on the site's /admin/music: there the cache sits in
+// localStorage, and the browser's own User-Agent is sent (it can't be replaced).
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+// node:fs only in Node (no import statement, so the module also loads in a browser).
+const fs = globalThis.process?.getBuiltinModule?.("node:fs") ?? null;
+const BROWSER_CACHE_KEY = "song-lookup-cache";
+const BROWSER_CACHE_MAX = 3000; // entries; localStorage only holds a few MB
 
 const USER_AGENT = "mikubeam-listens/1.0 ( https://github.com/OctoMiku01/mikubeam.de )";
 const GAP_MS = { "vocadb.net": 1000, "musicbrainz.org": 1100 };
@@ -32,7 +37,8 @@ let cache = null;
 function loadCache() {
   if (cache) return cache;
   try {
-    cache = new Map(Object.entries(JSON.parse(readFileSync(CACHE_FILE, "utf8"))));
+    const text = fs ? fs.readFileSync(CACHE_FILE, "utf8") : globalThis.localStorage?.getItem(BROWSER_CACHE_KEY);
+    cache = new Map(Object.entries(JSON.parse(text || "{}")));
   } catch {
     cache = new Map();
   }
@@ -47,8 +53,14 @@ function cached(url) {
 function remember(url, data) {
   loadCache().set(url, { at: Date.now(), data });
   try {
-    mkdirSync(CACHE_DIR, { recursive: true });
-    writeFileSync(CACHE_FILE, JSON.stringify(Object.fromEntries(cache)));
+    if (fs) {
+      fs.mkdirSync(CACHE_DIR, { recursive: true });
+      fs.writeFileSync(CACHE_FILE, JSON.stringify(Object.fromEntries(cache)));
+    } else if (globalThis.localStorage) {
+      // Oldest entries go first (a Map keeps the order they were added in).
+      while (cache.size > BROWSER_CACHE_MAX) cache.delete(cache.keys().next().value);
+      globalThis.localStorage.setItem(BROWSER_CACHE_KEY, JSON.stringify(Object.fromEntries(cache)));
+    }
   } catch {
     // Without a cache file every lookup just asks again.
   }
@@ -69,7 +81,7 @@ async function getJson(url) {
   const host = new URL(url).hostname;
   for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
     const res = await inQueue(host, () =>
-      fetch(url, { headers: { "user-agent": USER_AGENT, accept: "application/json" }, signal: AbortSignal.timeout(TIMEOUT_MS) }));
+      fetch(url, { headers: { ...(fs ? { "user-agent": USER_AGENT } : {}), accept: "application/json" }, signal: AbortSignal.timeout(TIMEOUT_MS) }));
     if (res.status === 204 || res.status === 404) {
       remember(url, null);
       return null;
