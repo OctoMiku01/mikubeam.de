@@ -110,6 +110,11 @@ const STYLE = `
     border-radius: calc(var(--radius) * .7); background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .2);
   }
   .auth label.block { display: block; font-weight: 600; margin: 14px 0 6px; }
+  .auth .auth-select {
+    font: inherit; color: var(--text); padding: 7px 10px; border-radius: calc(var(--radius) * .7);
+    background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .2); color-scheme: dark;
+  }
+  .auth select option { background: #1b2430; }
   .auth .state { font-weight: 600; }
   .auth .state.on { color: var(--accent); }
   .auth a.auth-btn { display: inline-block; text-decoration: none; }
@@ -117,7 +122,7 @@ const STYLE = `
   .auth .out.bad { color: #ff8a8a; opacity: 1; }
 `;
 
-const page = (ui, { path, title, content, script }) => ({
+export const page = (ui, { path, title, content, script }) => ({
   path,
   title: `${title} · ${ui.config.meta?.title || ui.config.name}`,
   description: title,
@@ -129,7 +134,7 @@ const page = (ui, { path, title, content, script }) => ({
   content,
 });
 
-const back = (ui, anim, href = "/", label = null) =>
+export const back = (ui, anim, href = "/", label = null) =>
   `<a class="back" href="${href}"${anim()}>${ui.renderIcon("arrow-left")}${ui.esc(label ?? (ui.config.meta?.title || ui.config.name))}</a>`;
 
 // The "new passkey" block, shown after a setup secret or a reset link was accepted.
@@ -243,19 +248,23 @@ const NOTICES = {
   renamed: "Passkey umbenannt.",
   deleted: "Passkey gelöscht.",
   "signed-out": "Sitzung(en) abgemeldet.",
+  notice: "Statustext gespeichert – Besucher sehen ihn nach spätestens ein paar Minuten.",
+  "notice-cleared": "Statustext entfernt.",
   paused: "Musik und Spiele sind für Besucher verborgen (überall nach spätestens einer Minute).",
   "pause-ended": "Pause beendet. Was in der Pause lief, bleibt als „zuletzt“ verborgen.",
   added: "Passkey hinzugefügt.",
 };
 const ERRORS = {
   "last-passkey": "Der letzte Passkey kann nicht gelöscht werden – leg vorher einen neuen an.",
+  "notice-link": "Der Link muss mit https:// oder http:// beginnen oder ein Pfad auf dieser Seite sein (/…). Nichts gespeichert.",
+  "notice-date": "Das Datum liegt in der Vergangenheit. Nichts gespeichert.",
 };
 
-const when = (ms) => (ms
+export const when = (ms) => (ms
   ? new Date(ms).toLocaleString("de-DE", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Berlin" })
   : "nie");
 
-export function adminPage(ui, { settings, passkeys, sessions, current, notice, error, areas, boxes, pauseHours, repos, fortnite }) {
+export function adminPage(ui, { settings, passkeys, sessions, current, notice, error, areas, boxes, pauseHours, repos, fortnite, noticeDays }) {
   const { esc } = ui;
   const check = (name, value, checked, label, hint) =>
     `<label class="check"><input type="checkbox" name="${name}" value="${esc(value)}"${checked ? " checked" : ""}><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ""}</span></label>`;
@@ -270,7 +279,12 @@ export function adminPage(ui, { settings, passkeys, sessions, current, notice, e
     <h1${anim()}>Verwaltung</h1>
     <div class="auth"${anim()}>
       ${flash}
-      <p class="row"><a class="auth-btn secondary" href="/admin/status">Status &amp; Backup →</a><a class="auth-btn secondary" href="/admin/music">Hörverlauf →</a></p>
+      <p class="row">
+        <a class="auth-btn secondary" href="/admin/status">Status &amp; Backup →</a>
+        <a class="auth-btn secondary" href="/admin/music">Hörverlauf →</a>
+        <a class="auth-btn secondary" href="/admin/covers">Cover →</a>
+        <a class="auth-btn secondary" href="/admin/recaps">Rückblicke →</a>
+      </p>
       <form class="auth-card" method="post" action="/admin/settings">
         <h2>Zugriff</h2>
         <label class="check"><input type="checkbox" name="global" id="global"${settings.global ? " checked" : ""}><span>Ganze Seite nur mit Login<small>Datenschutz-Seite, Login und die Schnittstellen der Apps bleiben erreichbar, ebenso die Bilder aus public/.</small></span></label>
@@ -282,6 +296,27 @@ export function adminPage(ui, { settings, passkeys, sessions, current, notice, e
         <p class="hint">Abgehakt = für alle sichtbar. Ausgeblendete Boxen siehst nur du, solange du angemeldet bist.</p>
         ${boxes.map((b) => check("show", b.id, !settings.hidden.includes(b.id), b.label, b.hint)).join("\n        ")}
         <p><button class="auth-btn" type="submit">Speichern</button></p>
+      </form>
+
+      <form class="auth-card" method="post" action="/admin/notice">
+        <h2>Statustext auf der Startseite</h2>
+        ${settings.noticeText
+          ? `<p>Aktuell: <span class="state on">${esc(settings.noticeText)}</span>${settings.noticeUntil ? ` <span class="hint">(${settings.noticeUntil > Date.now() ? "bis" : "abgelaufen am"} ${when(settings.noticeUntil)})</span>` : ""}</p>`
+          : '<p class="hint">Gerade keiner. Eine kurze Zeile unter der Bio, z. B. „Im Urlaub bis 20.12.“ oder „Neue Mod-Version ist raus“.</p>'}
+        <label class="block" for="notice-text">Text</label>
+        <input type="text" id="notice-text" name="text" maxlength="160" value="${esc(settings.noticeText)}" style="width:100%" placeholder="Bis 160 Zeichen">
+        <label class="block" for="notice-link">Link (optional)</label>
+        <input type="text" id="notice-link" name="link" maxlength="300" value="${esc(settings.noticeLink)}" style="width:100%" placeholder="https://… oder /mods">
+        <label class="block" for="notice-days">Anzeigen</label>
+        <p class="row">
+          <select id="notice-days" name="days" class="auth-select">
+            <option value="0">ohne Ablauf</option>
+            ${noticeDays.map((d) => `<option value="${d}">${d === 1 ? "1 Tag" : `${d} Tage`}</option>`).join("")}
+          </select>
+          <span class="hint">oder bis einschließlich</span>
+          <input type="date" name="date" aria-label="Anzeigen bis Datum" class="auth-select">
+        </p>
+        <p class="row"><button class="auth-btn" type="submit">Speichern</button>${settings.noticeText ? '<button class="auth-btn secondary" type="submit" name="clear" value="1">Entfernen</button>' : ""}</p>
       </form>
 
       <section class="auth-card">

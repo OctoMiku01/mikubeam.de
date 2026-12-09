@@ -131,6 +131,9 @@ node scripts/import-lastfm.mjs ..\listening-history\listens.json
 | `git commit --allow-empty -m "Trigger a new build"` und dann `git push` | Startet einen neuen Build, falls Cloudflare keinen gestartet hat |
 | `npx wrangler deploy` | Deployt von Hand |
 | `npx wrangler tail` | Zeigt die Live-Logs des Workers im Terminal (alternativ im Dashboard unter Workers & Pages → mikubeam-de → Logs) |
+| `https://mikubeam.de/admin` | Verwaltung (Passkey): Zugriff, Statustext, Privatsphäre, Sofort aktualisieren, Passkeys, Sitzungen |
+| `https://mikubeam.de/admin/covers` | Cover von Hand setzen, „kein Cover“ oder neu suchen lassen |
+| `https://mikubeam.de/admin/recaps` | Wochen-/Monatsrückblick ansehen und von Hand an Discord senden |
 
 ### Secrets (Cloudflare)
 

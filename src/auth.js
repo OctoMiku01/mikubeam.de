@@ -18,10 +18,15 @@
 import { postToDiscord, webhookUrl } from "./watchdog.js";
 import { adminPage, loginPage, resetPage, statusPage } from "./admin.js";
 import { getStatus } from "./status.js";
-import { USER_NAME } from "./music.js";
+import { localOffset, USER_NAME } from "./music.js";
 import { linkRepo, refreshRepoNow } from "./github.js";
 import { getFortnite, refreshFortnite } from "./fortnite.js";
 import { fixPage } from "../scripts/lib/fix-page.mjs";
+import { coversPage, recapInfo, recapsPage } from "./admin-tools.js";
+import { setCoverByHand, songKey, storedCovers } from "./covers.js";
+import { coverFromInput, coverPath } from "./now.js";
+import { sendWeeklyRecapNow, weeklyRecapFor } from "./weekly.js";
+import { monthlyRecapFor, sendMonthlyRecapNow } from "./monthly.js";
 
 const SESSION_COOKIE = "__Host-mb_session";
 const GRANT_COOKIE = "__Host-mb_grant";
@@ -57,9 +62,14 @@ export const BOXES = [
 
 const AREA_IDS = new Set(AREAS.map((a) => a.id));
 const BOX_IDS = new Set(BOXES.map((b) => b.id));
-const DEFAULT_SETTINGS = Object.freeze({ global: false, areas: [], hidden: [], pauseFrom: 0, pauseUntil: 0, blockGames: [], blockSongs: [] });
+const DEFAULT_SETTINGS = Object.freeze({
+  global: false, areas: [], hidden: [], pauseFrom: 0, pauseUntil: 0, blockGames: [], blockSongs: [],
+  coverEpoch: 0, noticeText: "", noticeLink: "", noticeUntil: 0,
+});
 // "Hide music and games for …" on /admin.
 export const PAUSE_HOURS = [1, 3, 8, 24];
+// "Show the status text for …" on /admin (0 = until removed).
+const NOTICE_DAYS = [1, 3, 7, 14, 30];
 const BLOCK_MAX = 100;
 
 const SETUP = [
@@ -239,7 +249,29 @@ function normalizeSettings(value) {
     pauseUntil: time(value?.pauseUntil),
     blockGames: cleanList(value?.blockGames),
     blockSongs: cleanList(value?.blockSongs),
+    coverEpoch: time(value?.coverEpoch),
+    noticeText: String(value?.noticeText ?? "").replace(/\s+/g, " ").trim().slice(0, 160),
+    noticeLink: safeLink(value?.noticeLink),
+    noticeUntil: time(value?.noticeUntil),
   };
+}
+
+// A link for the status text: http(s) or a path on this site, anything else is dropped.
+function safeLink(value) {
+  const s = String(value ?? "").trim().slice(0, 300);
+  if (/^\/(?![/\\])/.test(s)) return s;
+  try {
+    const u = new URL(s);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.href : "";
+  } catch {
+    return "";
+  }
+}
+
+// The start page's status text, if one is set and not expired: { text, link } or null.
+export function activeNotice(settings, now = Date.now()) {
+  if (!settings?.noticeText || (settings.noticeUntil && settings.noticeUntil <= now)) return null;
+  return { text: settings.noticeText, link: settings.noticeLink || null };
 }
 
 // The access settings, or null if they can't be read (then the caller must not guess: a private
@@ -688,6 +720,45 @@ async function readJson(request) {
   }
 }
 
+// ---------- /admin/covers ----------
+
+const COVERS_LIST = 50;
+const COVER_STATE = (row) => (!row ? "missing" : row.checked === Number.MAX_SAFE_INTEGER ? (row.url ? "manual" : "none") : row.url ? "found" : "missing");
+
+// The most played songs without a cover, and the search results for q, each with its stored cover.
+// song_totals holds lower() names as its key, so the covers row is looked up by that (an index hit
+// per song) while walking the songs from most played down.
+async function coversData(env, q) {
+  const db = env.DB;
+  const tolerate = (promise, empty) => promise.catch((err) => {
+    if (/no such table/.test(err.message)) return empty;
+    throw err;
+  });
+  const MANUAL = Number.MAX_SAFE_INTEGER;
+  const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  const [missingRows, missingTotal, found] = await Promise.all([
+    tolerate(db.prepare(`SELECT s.name_artist AS artist, s.name_track AS track, s.plays FROM song_totals s
+      JOIN covers c ON c.song = substr(s.artist || '|' || s.track, 1, 400)
+      WHERE c.url IS NULL AND c.checked != ?1 ORDER BY s.plays DESC, s.last DESC LIMIT ?2`).bind(MANUAL, COVERS_LIST).all().then((r) => r.results), []),
+    tolerate(db.prepare("SELECT COUNT(*) AS n FROM covers WHERE url IS NULL AND checked != ?1").bind(MANUAL).first("n"), 0),
+    q ? tolerate(db.prepare(`SELECT name_artist AS artist, name_track AS track, plays FROM song_totals
+      WHERE name_artist LIKE ?1 ESCAPE '\\' OR name_track LIKE ?1 ESCAPE '\\' ORDER BY plays DESC, last DESC LIMIT 30`).bind(like).all().then((r) => r.results), []) : [],
+  ]);
+  const keys = [...new Set(found.map((s) => songKey(s.artist, s.track)))];
+  const stored = new Map();
+  if (keys.length) {
+    const rows = await tolerate(db.prepare(`SELECT song, url, checked FROM covers WHERE song IN (${keys.map((_, i) => `?${i + 1}`).join(", ")})`)
+      .bind(...keys).all().then((r) => r.results), []);
+    for (const row of rows) stored.set(row.song, row);
+  }
+  const results = found.map((s) => {
+    const row = stored.get(songKey(s.artist, s.track));
+    return { ...s, cover: coverPath(row?.url), state: COVER_STATE(row) };
+  });
+  const missing = missingRows.map((s) => ({ ...s, cover: null, state: "missing" }));
+  return { results, missing, missingTotal: Math.max(missingTotal ?? 0, missing.length) };
+}
+
 // /login, /login/reset, /admin and the /auth/* + /admin/* actions.
 // ui = { config, render(page, { status }) → Response, ...helpers for admin.js }.
 export async function handleAuth(request, env, ctx, ui) {
@@ -713,6 +784,15 @@ export async function handleAuth(request, env, ctx, ui) {
       if (!session) return redirect(`/login?next=${encodeURIComponent("/admin/music")}`);
       return musicFixPage();
     }
+    if (pathname === "/admin/covers") {
+      if (!session) return redirect(`/login?next=${encodeURIComponent("/admin/covers")}`);
+      const q = (url.searchParams.get("q") ?? "").trim().slice(0, 100);
+      return ui.render(coversPage(ui, { q, ...(await coversData(env, q)), notice: url.searchParams.get("ok"), error: url.searchParams.get("error") }));
+    }
+    if (pathname === "/admin/recaps") {
+      if (!session) return redirect(`/login?next=${encodeURIComponent("/admin/recaps")}`);
+      return ui.render(recapsPage(ui, { webhook: !!webhookUrl(env) }));
+    }
     if (pathname === "/admin") {
       if (!session) return redirect(`/login?next=${encodeURIComponent("/admin")}`);
       const [settings, passkeys, sessions, fortnite] = await Promise.all([
@@ -731,6 +811,7 @@ export async function handleAuth(request, env, ctx, ui) {
         areas: AREAS,
         boxes: BOXES,
         pauseHours: PAUSE_HOURS,
+        noticeDays: NOTICE_DAYS,
         repos: siteRepos(config),
         fortnite: config.fortnite?.name ? { updated: fortnite?.updated ?? null, error: fortnite?.error ?? null } : null,
       }));
@@ -785,8 +866,22 @@ export async function handleAuth(request, env, ctx, ui) {
     }
 
     // ----- form actions of /admin (session required) -----
-    if (pathname.startsWith("/admin/refresh/")) {
+    if (pathname.startsWith("/admin/refresh/") || pathname.startsWith("/admin/recap/")) {
       if (!(await getSession(request, env, ctx))) return json({ error: "Nicht angemeldet. Bitte die Seite neu laden." }, 401);
+      // Weekly / monthly recap: preview (the Discord message) or send it now.
+      if (pathname === "/admin/recap/preview" || pathname === "/admin/recap/send") {
+        const { kind, which } = await readJson(request);
+        if (!["weekly", "monthly"].includes(kind) || !["current", "last"].includes(which)) fail("Unbekannter Rückblick.");
+        const now = Date.now();
+        if (pathname === "/admin/recap/send") {
+          const recap = await (kind === "weekly" ? sendWeeklyRecapNow(env, which, now) : sendMonthlyRecapNow(env, which, now))
+            .catch((err) => fail(err.message));
+          return json({ ok: true, info: recapInfo(kind, recap, true) });
+        }
+        const recap = kind === "weekly" ? await weeklyRecapFor(env, which, now) : await monthlyRecapFor(env.DB, which, now);
+        if (!recap) fail("Noch keine Wiedergaben gespeichert.");
+        return json({ ok: true, message: recap.message, info: recapInfo(kind, recap) });
+      }
       // "Refresh now": one repo per request (each release list costs CPU time), or Fortnite.
       if (pathname === "/admin/refresh/github") {
         const { repo } = await readJson(request);
@@ -809,6 +904,50 @@ export async function handleAuth(request, env, ctx, ui) {
       const form = await request.formData();
       const db = env.DB;
       const done = (ok) => redirect(`/admin?ok=${ok}`);
+      if (pathname === "/admin/notice") {
+        const text = String(form.get("text") ?? "").trim();
+        if (form.get("clear") || !text) {
+          await updateSettings(env, { noticeText: "", noticeLink: "", noticeUntil: 0 });
+          return done("notice-cleared");
+        }
+        const link = String(form.get("link") ?? "").trim();
+        if (link && !safeLink(link)) return redirect("/admin?error=notice-link");
+        let until = 0;
+        const date = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(form.get("date") ?? ""));
+        const days = Number(form.get("days"));
+        if (date) {
+          // Until the end of that day, German time.
+          const end = Date.UTC(Number(date[1]), Number(date[2]) - 1, Number(date[3]) + 1);
+          until = end - localOffset(end);
+          if (until <= Date.now()) return redirect("/admin?error=notice-date");
+        } else if (NOTICE_DAYS.includes(days)) {
+          until = Date.now() + days * 86_400_000;
+        }
+        await updateSettings(env, { noticeText: text, noticeLink: link, noticeUntil: until });
+        return done("notice");
+      }
+      if (pathname === "/admin/covers/set") {
+        const artist = String(form.get("artist") ?? "").trim();
+        const track = String(form.get("track") ?? "").trim();
+        const q = String(form.get("q") ?? "").trim().slice(0, 100);
+        const back = (params) => redirect(`/admin/covers?${new URLSearchParams({ ...params, ...(q ? { q } : {}) })}`);
+        if (!artist || !track) return back({});
+        const action = form.get("action");
+        if (action === "save") {
+          const cover = coverFromInput(form.get("url"));
+          if (!cover) return back({ error: "url" });
+          await setCoverByHand(env, songKey(artist, track), cover);
+        } else if (action === "none") {
+          await setCoverByHand(env, songKey(artist, track), { url: null });
+        } else if (action === "search") {
+          await setCoverByHand(env, songKey(artist, track), { remove: true });
+        } else {
+          return back({});
+        }
+        // New cache keys for the covers everywhere (each Cloudflare location keeps its own copy).
+        await updateSettings(env, { coverEpoch: Date.now() });
+        return back({ ok: action === "save" ? "saved" : action });
+      }
       if (pathname === "/admin/settings") {
         const shown = new Set(form.getAll("show"));
         await updateSettings(env, {

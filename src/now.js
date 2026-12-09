@@ -82,9 +82,17 @@ const COVER_TIMEOUT_MS = 1000;
 // for now (a service unreachable, YouTube quota used up); that is retried after 10 minutes.
 const RETRY_CACHE_S = 10 * 60;
 
+// Bumped by a cover change on /admin/covers (site settings, auth.js); serve() passes it in on every
+// request. Part of the cache key, so every Cloudflare location reads the songs from D1 again
+// instead of showing its cached cover for up to a week.
+let coverEpoch = 0;
+export function setCoverEpoch(value) {
+  coverEpoch = Number(value) || 0;
+}
+
 const coverCacheRequest = (artist, name) =>
   // cover5: since results must be by the song's artist (pickResult); older keys may hold wrong ones.
-  new Request(`${CACHE}cover5-${encodeURIComponent(`${artist}|${name}`.toLowerCase()).slice(0, 400)}`);
+  new Request(`${CACHE}cover5-${coverEpoch ? `${coverEpoch}-` : ""}${encodeURIComponent(`${artist}|${name}`.toLowerCase()).slice(0, 400)}`);
 
 async function findCover(artist, name, env, video = null) {
   const request = coverCacheRequest(artist, name);
@@ -115,7 +123,7 @@ async function loadCover(song, artist, name, env, video) {
     console.warn(`Stored cover: ${err.message}`);
     return null;
   });
-  if (stored && (stored.url || !video)) return stored;
+  if (stored && (stored.url || !video || stored.manual)) return stored;
   const result = await searchCover(artist, name, env, video);
   if (!result.retry) await storeCover(env, song, result).catch((err) => console.warn(`Store cover: ${err.message}`));
   return result;
@@ -218,7 +226,7 @@ export async function rememberCover(artist, name, url, env) {
   if (!isCoverUrl(url) || !/^is\d+-ssl\.mzstatic\.com$|\.dzcdn\.net$/.test(new URL(url).hostname)) return false;
   const song = songKey(artist, name);
   const stored = await storedCover(env, song).catch(() => null);
-  if (stored?.url) return false;
+  if (stored?.url || stored?.manual) return false;
   const result = { url, wide: false };
   await storeCover(env, song, result);
   await caches.default.put(coverCacheRequest(artist, name), new Response(JSON.stringify(result), {
@@ -265,7 +273,18 @@ export async function catchUpCovers(env) {
   console.log(`Cover catch-up: ${missing.length} songs without a result; tried ${picked.length}: ${results.join(", ")}`);
 }
 
-const coverPath = (url) => (url ? `/cover?src=${encodeURIComponent(url)}` : null);
+export const coverPath = (url) => (url ? `/cover?src=${encodeURIComponent(url)}` : null);
+
+// What can be set by hand on /admin/covers: an image on one of the allowed servers (iTunes,
+// Deezer, YouTube thumbnails – the ones /cover serves) or a YouTube link, which becomes the video's
+// thumbnail as for songs played on YouTube. { url, wide } or null.
+export function coverFromInput(input) {
+  const s = String(input ?? "").trim();
+  const yt = /^https:\/\/(?:(?:www\.|m\.|music\.)?youtube\.com\/(?:watch\?(?:[^#]*&)?v=|shorts\/|embed\/|live\/)|youtu\.be\/)([\w-]{11})/.exec(s);
+  if (yt) return { url: `https://i.ytimg.com/vi/${yt[1]}/mqdefault.jpg`, wide: true };
+  if (!isCoverUrl(s)) return null;
+  return { url: s, wide: new URL(s).hostname === "i.ytimg.com" };
+}
 
 // A slow artwork search must not hold up the song itself. It still finishes in the background
 // (waitUntil) and lands in the cache, so the next refresh shows the cover.

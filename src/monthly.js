@@ -171,3 +171,44 @@ export async function sendMonthlyRecap(env, now = Date.now()) {
     console.warn(`Monthly recap: ${err.message}`);
   }
 }
+
+// ---------- by hand (/admin/recaps) ----------
+
+// The recap for `which` = "current" (the 1st until now) or "last" (the previous month), built like
+// the one on the 1st; a running month counts its days so far. sent: whether the automatic recap
+// already went out for that month.
+export async function monthlyRecapFor(db, which, now = Date.now()) {
+  const d = new Date(now + localOffset(now));
+  const first = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - (which === "last" ? 1 : 0), 1));
+  const year = first.getUTCFullYear();
+  const month = first.getUTCMonth();
+  const end = monthStart(year, month + 1);
+  const firstDay = Math.floor(first.getTime() / DAY_MS);
+  const full = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  const today = Math.floor((now + localOffset(now)) / DAY_MS);
+  const m = {
+    year,
+    month,
+    key: year * 100 + month + 1,
+    start: monthStart(year, month),
+    end: Math.min(now, end),
+    previousStart: monthStart(year, month - 1),
+    firstDay,
+    days: now >= end ? full : Math.min(full, today - firstDay + 1),
+    now: Math.min(now, end),
+  };
+  const stats = await monthStats(db, m);
+  if (!stats) return null;
+  return { month: m, message: monthMessage(m, stats), sent: (await readFlag(db, FLAG)) === m.key, complete: now >= end };
+}
+
+// Sends it now; for a finished month this also sets the flag (no second automatic one).
+export async function sendMonthlyRecapNow(env, which, now = Date.now()) {
+  const url = webhookUrl(env);
+  if (!url) throw new Error("Kein DISCORD_WEBHOOK_URL gesetzt.");
+  const recap = await monthlyRecapFor(env.DB, which, now);
+  if (!recap) throw new Error("Noch keine Wiedergaben gespeichert.");
+  if (!(await postToDiscord(url, recap.message, "Monthly recap (by hand)"))) throw new Error("Discord hat die Nachricht nicht angenommen.");
+  if (recap.complete) await env.DB.prepare(WRITE_FLAG).bind(FLAG, recap.month.key).run();
+  return recap;
+}

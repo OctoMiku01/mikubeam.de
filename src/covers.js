@@ -6,6 +6,9 @@
 
 const RECHECK_MS = 30 * 86_400_000;
 const KEEP_MS = 365 * 86_400_000;
+// "checked" of a cover set by hand on /admin/covers: never searched again, never pruned, and no
+// automatic result (video thumbnail, desktop program) replaces it.
+export const MANUAL = Number.MAX_SAFE_INTEGER;
 
 const SETUP = [
   "CREATE TABLE IF NOT EXISTS covers (song TEXT PRIMARY KEY, url TEXT, wide INTEGER NOT NULL DEFAULT 0, checked INTEGER NOT NULL)",
@@ -28,13 +31,22 @@ async function withTables(db, query) {
   }
 }
 
-// The stored result for a song ("artist|title" in lower case): { url, wide } – url null for
-// "no cover" – or null when the song still has to be searched.
+// The stored result for a song ("artist|title" in lower case): { url, wide, manual } – url null
+// for "no cover" – or null when the song still has to be searched.
 export async function storedCover(env, song) {
   if (!env.DB) return null;
   const row = await withTables(env.DB, () => env.DB.prepare(READ).bind(song).first());
   if (!row || (!row.url && row.checked < Date.now() - RECHECK_MS)) return null;
-  return { url: row.url, wide: Boolean(row.wide) };
+  return { url: row.url, wide: Boolean(row.wide), manual: row.checked === MANUAL };
+}
+
+// /admin/covers: a cover set by hand ({ url, wide }; url null = "no cover"), or remove = true to
+// forget the song's result so it is searched again.
+export async function setCoverByHand(env, song, { url = null, wide = false, remove = false }) {
+  const db = env.DB;
+  await withTables(db, () => (remove
+    ? db.prepare("DELETE FROM covers WHERE song = ?1").bind(song)
+    : db.prepare(WRITE).bind(song, url, wide ? 1 : 0, MANUAL)).run());
 }
 
 // Saves a search result. New entries are rare (a song heard for the first time), so year-old

@@ -200,7 +200,7 @@ export function recapMessage(week, stats) {
   if (ago) embed.fields.push(ago);
   if (stats.toCheck) {
     const n = stats.toCheck;
-    embed.fields.push({ name: "🔍 To check", value: `${n} new song${n === 1 ? "" : "s"} look${n === 1 ? "s" : ""} split wrongly from a video title – \`node scripts/fix-ui.mjs\`` });
+    embed.fields.push({ name: "🔍 To check", value: `${n} new song${n === 1 ? "" : "s"} look${n === 1 ? "s" : ""} split wrongly from a video title – ${SITE}/admin/music` });
   }
   if (review) embed.fields.push(review);
   return { embeds: [embed] };
@@ -312,4 +312,38 @@ export async function sendWeeklyRecap(env, now = Date.now()) {
   } catch (err) {
     console.warn(`Weekly recap: ${err.message}`);
   }
+}
+
+// ---------- by hand (/admin/recaps) ----------
+
+// The recap for `which` = "current" (Monday 00:00 until now) or "last" (the previous full week),
+// built like the Sunday one. "To check" is the count the Sunday check stored for that week, if any
+// (counting it here would cost too much CPU next to the rest). auto: whether the automatic recap
+// already went out for this week (only known for "last" and on Sunday evening for "current").
+export async function weeklyRecapFor(env, which, now = Date.now()) {
+  const local = now + localOffset(now);
+  const today = Math.floor(local / DAY_MS);
+  let monday = today - ((new Date(local).getUTCDay() + 6) % 7);
+  if (which === "last") monday -= 7;
+  const sunday = monday + 6;
+  const start = monday * DAY_MS - localOffset(monday * DAY_MS);
+  const after = (sunday + 1) * DAY_MS - localOffset((sunday + 1) * DAY_MS);
+  const week = { monday, sunday, start, end: Math.min(now, after), send: true };
+  const stats = await weekStats(env, week);
+  if (!stats) return null;
+  const [checked, sent] = await Promise.all([readFlag(env.DB, CHECK_FLAG + monday), readFlag(env.DB, FLAG)]);
+  stats.toCheck = Math.max(0, checked ?? 0);
+  return { week, message: recapMessage(week, stats), sent: sent === monday, complete: week.end === after };
+}
+
+// Sends it now. For the last full week this also sets the flag, so the Monday catch-up doesn't send
+// it a second time; a running week's recap leaves the flag alone (Sunday's still goes out).
+export async function sendWeeklyRecapNow(env, which, now = Date.now()) {
+  const url = webhookUrl(env);
+  if (!url) throw new Error("Kein DISCORD_WEBHOOK_URL gesetzt.");
+  const recap = await weeklyRecapFor(env, which, now);
+  if (!recap) throw new Error("Noch keine Wiedergaben gespeichert.");
+  if (!(await postToDiscord(url, recap.message, "Weekly recap (by hand)"))) throw new Error("Discord hat die Nachricht nicht angenommen.");
+  if (recap.complete) await env.DB.prepare(WRITE_FLAG).bind(FLAG, recap.week.monday).run();
+  return recap;
 }

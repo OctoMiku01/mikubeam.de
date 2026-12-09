@@ -6,12 +6,12 @@ import assets from "./generated/assets.json";
 const AVATAR = assets.avatar || config.avatar;
 import { getAllStats, linkRepo } from "./github.js";
 import { countVisit } from "./counter.js";
-import { catchUpCovers, getArtistPage, getMusicPage, getNow, getSongPage, getStreak, getTopGames, getTopSongs, getVoicePage, getYearPage, lookupCover, rememberCover, serveCover } from "./now.js";
+import { catchUpCovers, getArtistPage, setCoverEpoch, getMusicPage, getNow, getSongPage, getStreak, getTopGames, getTopSongs, getVoicePage, getYearPage, lookupCover, rememberCover, serveCover } from "./now.js";
 import { renderMarkdown } from "./markdown.js";
 import { privacyContent } from "./privacy.js";
 import { fromDesktopProgram, savePresence } from "./presence.js";
 import { getFortnite, refreshFortnite } from "./fortnite.js";
-import { areaOf, getSession, getSettings, handleAuth, isAuthPath, needsLogin, safeNext, visitorFilter } from "./auth.js";
+import { activeNotice, areaOf, getSession, getSettings, handleAuth, isAuthPath, needsLogin, safeNext, visitorFilter } from "./auth.js";
 import { checkScrobbles } from "./watchdog.js";
 import { CHECK_MINUTE, SEND_HOUR as WEEKLY_HOUR, sendWeeklyRecap } from "./weekly.js";
 import { SEND_HOUR as MONTHLY_HOUR, sendMonthlyRecap } from "./monthly.js";
@@ -137,7 +137,7 @@ const worker = {
         (isHome && show("fortnite")) || isFortnite ? getFortnite(config, env) : null,
       ]);
       const fnRange = searchParams.get("window") === "season" ? "season" : "lifetime";
-      return new Response(renderPage(config, origin, page(config, stats, { visitors, now, topSongs, topGames, music, year: reviewYear, streak, fortnite, fnRange, hidden: access.hidden })), {
+      return new Response(renderPage(config, origin, page(config, stats, { visitors, now, topSongs, topGames, music, year: reviewYear, streak, fortnite, fnRange, hidden: access.hidden, notice: access.notice })), {
         headers: PAGE_HEADERS,
       });
     }
@@ -223,6 +223,8 @@ async function serve(request, env, ctx) {
     // Settings unreadable (database trouble, nothing cached): don't guess, a private site would go public.
     if (!settings && !session) return new Response("Temporarily unavailable", { status: 503, headers: { "retry-after": "30", "cache-control": "no-store" } });
     locked = !!settings && needsLogin(settings, area);
+    // Covers set by hand on /admin/covers change this, so cached covers are looked up again.
+    if (settings) setCoverEpoch(settings.coverEpoch);
     if (locked && !session) {
       const page = (request.method === "GET" || request.method === "HEAD") && !["/now", "/cover", "/feed.xml"].includes(url.pathname);
       return page
@@ -235,6 +237,7 @@ async function serve(request, env, ctx) {
     session,
     hidden: session ? [] : settings?.hidden ?? [],
     filter: session ? null : visitorFilter(settings),
+    notice: activeNotice(settings),
   });
   if (!session && !locked) return res;
   // Personal or protected: no shared or later reuse of the response.
@@ -685,7 +688,7 @@ function renderFortniteBox(fn, anim) {
     </div>`;
 }
 
-function homePage(c, stats, { visitors, now, topSongs, topGames, streak, fortnite, hidden = [] } = {}) {
+function homePage(c, stats, { visitors, now, topSongs, topGames, streak, fortnite, hidden = [], notice = null } = {}) {
   const bio = esc(c.bio).replace(/\n/g, "<br>");
   return {
     path: "/",
@@ -695,6 +698,9 @@ function homePage(c, stats, { visitors, now, topSongs, topGames, streak, fortnit
     <h1${anim()}>${esc(c.name)}</h1>
     ${c.handle ? `<p class="handle"${anim()}>${esc(c.handle)}</p>` : ""}
     ${c.bio ? `<p class="bio"${anim()}>${bio}</p>` : ""}
+    ${notice ? `<p class="status-note"${anim()}>${notice.link
+      ? `<a href="${esc(safeUrl(notice.link))}"${/^https?:/i.test(notice.link) ? ' target="_blank" rel="noopener noreferrer"' : ""}>${esc(notice.text)}</a>`
+      : esc(notice.text)}</p>` : ""}
     ${c.socials?.length ? `<nav class="socials" aria-label="Social Media">
       ${c.socials.map((s) => renderSocial(s, anim)).join("\n      ")}
     </nav>` : ""}
@@ -1749,6 +1755,18 @@ function renderPage(c, origin, page) {
     h1 { margin: 16px 0 2px; font-size: 1.6rem; font-weight: 700; }
     .handle { margin: 0; opacity: .7; font-size: .95rem; }
     .bio { margin: 14px 0 0; line-height: 1.5; max-width: 46ch; opacity: .92; }
+    .status-note {
+      margin: 12px 0 0;
+      padding: 6px 14px;
+      max-width: 46ch;
+      border-radius: 999px;
+      font-size: .9rem;
+      line-height: 1.4;
+      background: color-mix(in srgb, var(--accent) 16%, transparent);
+      border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+      overflow-wrap: anywhere;
+    }
+    .status-note a { color: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 70%, transparent); text-underline-offset: 3px; }
     .socials {
       display: flex;
       flex-wrap: wrap;
