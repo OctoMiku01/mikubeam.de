@@ -11,6 +11,7 @@ import { renderMarkdown } from "./markdown.js";
 import { privacyContent } from "./privacy.js";
 import { fromDesktopProgram, savePresence } from "./presence.js";
 import { getFortnite, refreshFortnite } from "./fortnite.js";
+import { renderCard } from "./fortnite-card.js";
 // Finished seasons, copied once from Fortnite Tracker (the APIs have no past seasons).
 import pastSeasons from "./fortnite-seasons.json";
 import { activeNotice, areaOf, getSession, getSettings, handleAuth, isAuthPath, needsLogin, safeNext, visitorFilter } from "./auth.js";
@@ -85,6 +86,10 @@ const worker = {
     }
     if (request.method !== "GET" && request.method !== "HEAD") {
       return new Response("Method Not Allowed", { status: 405 });
+    }
+    // The Fortnite link preview image (season stats), see fortniteCardResponse.
+    if (pathname === "/fortnite/card.png") {
+      return fortniteCardResponse(request, env, ctx, origin, (searchParams.get("window") || "").slice(0, 60));
     }
     // /music/artist/<name>: one artist's plays, songs and history (a 404 page if never scrobbled).
     const artistName = /^\/music\/artist\/([^/]+)\/?$/.exec(pathname)?.[1];
@@ -1225,39 +1230,57 @@ function renderPastSeasons(fn, anim) {
     <p class="year-ago-note fn-sum"${anim()}>Pick a season in the menu at the top. Seasons up to Ch.7 Season 3 from <a href="https://fortnitetracker.com" target="_blank" rel="noopener noreferrer">Fortnite Tracker</a> (matchmaking playlists only), later ones archived from Fortnite-API at the end of each season.</p>`;
 }
 
-// One line of stats for the link preview, e.g. "Ch.8 Season 1: 12 matches · 2 wins (16.7 %) · …".
-function fortniteSummary(label, s) {
-  if (!s?.matches) return `${label}: no matches yet`;
-  const n = (v) => v.toLocaleString("en-US");
-  return `${label}: ${n(s.matches)} ${s.matches === 1 ? "match" : "matches"} · ${n(s.wins)} ${s.wins === 1 ? "win" : "wins"} (${winRate(s)}) · ${n(s.kills)} kills · K/D ${kd(s)}`;
+// The season shown on the link preview image (/fortnite/card.png): a linked past season, otherwise
+// the current one. Returns { id, name, values } with the six tile values, or null without stats.
+function fortniteCard(fn, range) {
+  if (!fn) return null;
+  const chosen = allPastSeasons(fn).find((p) => p.id === range);
+  const name = chosen ? chosen.name : fn.seasonName || "This season";
+  const s = (chosen ? chosen.overall : fn.season?.overall) ?? { matches: 0, wins: 0, kills: 0, deaths: 0, minutes: 0 };
+  const n = (v) => (v >= 1e6 ? compactNumber(v) : (v ?? 0).toLocaleString("en-US"));
+  const values = [n(s.matches), n(s.wins), winRate(s), n(s.kills), kd(s), listenTime((s.minutes ?? 0) * 60_000)];
+  return { id: chosen?.id ?? null, name, values };
 }
 
-// Text for the link preview (Discord, Telegram, …): a linked past season shows that season,
-// otherwise the current season first and lifetime below.
-function fortniteEmbed(fn, range) {
-  if (!fn) return "";
-  const chosen = allPastSeasons(fn).find((p) => p.id === range);
-  if (chosen) return fortniteSummary(chosen.name, chosen.overall);
-  return [
-    fortniteSummary(fn.seasonName || "This season", fn.season?.overall),
-    fortniteSummary("Lifetime", fn.lifetime?.overall),
-  ].join("\n");
+// Short hash of the card's content for its URL, so Discord & co. load a new image when it changes.
+function cardVersion(card) {
+  let h = 2166136261;
+  for (const ch of `${CONFIG_VERSION}|${card.name}|${card.values.join("|")}`) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+  return (h >>> 0).toString(36);
+}
+
+// /fortnite/card.png: rendered in a few ms (fortnite-card.js) and kept in the edge cache, so each
+// version of the card is drawn only once per data center.
+async function fortniteCardResponse(request, env, ctx, origin, range) {
+  const cache = caches.default;
+  const key = new Request(request.url);
+  const hit = await cache.match(key);
+  if (hit) return hit;
+  const card = fortniteCard(await getFortnite(config, env), range);
+  if (!card) return new Response("Not Found", { status: 404 });
+  const png = await renderCard(env, origin, card.name, card.values);
+  const res = new Response(png, {
+    headers: { "content-type": "image/png", "cache-control": "public, max-age=86400", "x-content-type-options": "nosniff" },
+  });
+  ctx.waitUntil(cache.put(key, res.clone()));
+  return res;
 }
 
 function fortnitePage(c, _stats, { fortnite, fnRange } = {}) {
   const name = c.meta?.title || c.name;
   const fn = fortnite?.lifetime ? fortnite : null;
-  const embed = fortniteEmbed(fn, fnRange);
-  const chosen = fn && allPastSeasons(fn).find((p) => p.id === fnRange);
+  const card = fortniteCard(fn, fnRange);
   // Stats set to private (or the API down): the last good numbers stay, with a note.
   const stale = fortnite?.error
     ? { private: "The stats are set to private in Fortnite right now", "not found": "The account wasn't found", "no matches": "No Battle Royale matches on record yet", unavailable: "Fortnite-API isn't reachable right now" }[fortnite.error]
     : "";
   const updated = fn?.updated ? `updated ${timeAgo(fn.updated)}` : "";
   return {
-    path: chosen ? `/fortnite?window=${encodeURIComponent(chosen.id)}` : "/fortnite",
+    path: card?.id ? `/fortnite?window=${encodeURIComponent(card.id)}` : "/fortnite",
     title: `Fortnite · ${name}`,
-    description: embed || `${name}'s Fortnite Battle Royale stats: wins, kills, K/D and matches per mode.`,
+    description: `${name}'s Fortnite Battle Royale stats: wins, kills, K/D and matches per mode.`,
+    // Link previews show the season's stats as an image.
+    image: card ? `/fortnite/card.png?${card.id ? `window=${encodeURIComponent(card.id)}&` : ""}v=${cardVersion(card)}` : null,
     wide: true,
     content: (anim) => `
     <a class="back" href="/"${anim()}>${renderIcon("arrow-left")}${esc(name)}</a>
@@ -1700,10 +1723,11 @@ function renderPage(c, origin, page) {
   const title = page.title || meta.title || c.name;
   const description = page.description || meta.description || c.bio || "";
   const themeColor = meta.themeColor || theme.accent || bg.color || "#000000";
-  // A dedicated meta.image is shown as a large banner, otherwise the avatar as a small thumbnail.
-  const ogImage = meta.image
-    ? `${meta.image}${meta.image.includes("?") ? "&" : "?"}v=${CONFIG_VERSION}`
-    : AVATAR;
+  // A page's own image (already versioned) or a dedicated meta.image is shown as a large banner,
+  // otherwise the avatar as a small thumbnail.
+  const largeImage = Boolean(page.image || meta.image);
+  const ogImage = page.image
+    || (meta.image ? `${meta.image}${meta.image.includes("?") ? "&" : "?"}v=${CONFIG_VERSION}` : AVATAR);
   const font = theme.font && theme.font !== "system" ? theme.font : null;
   const animation = c.animation ?? {};
   const entrance = animation.entrance !== false;
@@ -1743,8 +1767,8 @@ function renderPage(c, origin, page) {
   <meta property="og:title" content="${esc(title)}">
   <meta property="og:description" content="${esc(description)}">
   ${ogImage ? `<meta property="og:image" content="${esc(absoluteUrl(ogImage, origin))}">` : ""}
-  <meta name="twitter:card" content="${meta.image ? "summary_large_image" : "summary"}">
-  ${meta.image ? `<meta property="og:image:width" content="1200">
+  <meta name="twitter:card" content="${largeImage ? "summary_large_image" : "summary"}">
+  ${largeImage ? `<meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta name="twitter:image" content="${esc(absoluteUrl(ogImage, origin))}">` : ""}
   <link rel="icon" type="image/png" sizes="192x192" href="/favicon.png">
