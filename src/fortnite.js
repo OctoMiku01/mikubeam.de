@@ -18,7 +18,9 @@
 import { localOffset } from "./music.js";
 import { getGames } from "./presence.js";
 
-const API = "https://fortnite-api.com/v2/stats/br/v2";
+const BASE = "https://fortnite-api.com";
+const API = `${BASE}/v2/stats/br/v2`;
+const NAME_RETRY_MS = 6 * 60 * 60 * 1000; // a season name not found yet: look again after 6 h
 const REFRESH_MS = 55 * 60 * 1000; // a few minutes short of an hour, so the 5-minute cron hits it
 const RETRY_MS = 15 * 60 * 1000; // after a failed call
 const FAST_MS = 4 * 60 * 1000; // while playing: every cron run (5 minutes)
@@ -131,11 +133,11 @@ async function playingFortnite(env, now) {
   return /fortnite/i.test(games?.last?.name ?? "") && now - (games.last.endedAt ?? 0) < AFTER_PLAY_MS;
 }
 
-// Season archive: when the season stats start over (fewer matches than stored, after a phase in
-// which the API had no season stats at all or straight away), the last stored season is kept as
-// { id, name, ended, overall, modes, inputs } in data.archive, newest first. The name comes from
-// config.fortnite.season while that season ran ("Infinite, Season 1"); without one, or when that
-// name is archived already (config not updated for the new season), it is named by its end date.
+// Season archive: the last stored season is kept as { id, name, ended, overall, modes, inputs } in
+// data.archive, newest first, as soon as a new season begins – seen either from the game version
+// (/v2/aes: "Release-44.00" → season 44; a new major version is a new season) or from the season
+// stats starting over (fewer matches than stored). The name ("Ch.8 Season 1") comes from the newest
+// cosmetics, which say which chapter and season introduced them; it is looked up once per season.
 const slug = (name) => String(name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 function seasonEnded(prev, next) {
   return Boolean(prev?.overall && next?.overall && next.overall.matches < prev.overall.matches);
@@ -147,6 +149,27 @@ function archiveEntry(season, name, ended, archive) {
   let id = slug(label) || `season-${date}`;
   while (archive.some((a) => a.id === id)) id += "-2";
   return { id, name: label, ended, overall: season.overall, modes: season.modes, inputs: season.inputs };
+}
+
+const apiGet = (env, path) => fetch(`${BASE}${path}`, {
+  headers: { authorization: env.FORTNITE_API_KEY, "user-agent": "mikubeam.de" },
+  signal: AbortSignal.timeout(8000),
+}).then((res) => (res.ok ? res.json() : null));
+
+// The season number from the game version, or null when the call fails.
+async function seasonKeyNow(env) {
+  const body = await apiGet(env, "/v2/aes").catch(() => null);
+  const major = Number(/Release-(\d+)\./.exec(body?.data?.build ?? "")?.[1]);
+  return major > 0 ? major : null;
+}
+
+// "Ch.8 Season 1" for season 44, from the cosmetics added in the latest update (about 200 KB,
+// fetched once per season), or null.
+async function seasonNameOf(env, key) {
+  const body = await apiGet(env, "/v2/cosmetics/new").catch(() => null);
+  const items = Object.values(body?.data?.items ?? {}).flat().filter(Boolean);
+  const intro = items.map((i) => i.introduction).find((i) => Number(i?.backendValue) === key && i.chapter && i.season);
+  return intro ? `Ch.${intro.chapter} Season ${intro.season}` : null;
 }
 
 class ApiError extends Error {
@@ -212,9 +235,9 @@ export async function refreshFortnite(config, env, now = Date.now(), { force = f
     console.warn(`Fortnite season stats: ${err.message}`);
     return undefined; // keep the stored season
   });
-  let lifetime, season;
+  let lifetime, season, seasonKey;
   try {
-    [lifetime, season] = await Promise.all([ask("lifetime"), seasonCall]);
+    [lifetime, season, seasonKey] = await Promise.all([ask("lifetime"), seasonCall, seasonKeyNow(env)]);
   } catch (err) {
     console.warn(`Fortnite stats: ${err.message}`);
     // Remember the failure (e.g. stats set to private) and try again in 15 minutes.
@@ -247,23 +270,42 @@ export async function refreshFortnite(config, env, now = Date.now(), { force = f
   let currentSeason = season === undefined ? old?.season ?? null : pickWindow(season?.stats);
   let pendingSeason = old?.pendingSeason ?? null;
   let archive = old?.archive ?? [];
-  let seasonName = old?.seasonName ?? null;
-  if (season !== undefined) {
-    const previous = old?.season ?? pendingSeason;
+  let lastArchived = old?.lastArchived ?? null;
+  const previous = old?.season ?? pendingSeason;
+  // Without a name found, an archived season is called by its number ("Season 44").
+  const numberName = old?.seasonKey ? `Season ${old.seasonKey}` : null;
+  const previousName = (old?.season ? old?.seasonName : old?.pendingName ?? old?.seasonName) ?? numberName;
+  const keep = (s, name) => {
+    const entry = archiveEntry(s, name, now, archive);
+    archive = [entry, ...archive];
+    lastArchived = { matches: s.overall.matches, kills: s.overall.kills };
+    console.log(`Fortnite: archived season "${entry.name}"`);
+  };
+  // A new game version (season number) ends the stored season right away.
+  const newVersion = Boolean(seasonKey && old?.seasonKey && seasonKey !== old.seasonKey);
+  if (newVersion && previous) {
+    keep(previous, previousName);
+    pendingSeason = null;
+  }
+  // Stats that still show the season just archived (the API switching a bit later) don't count.
+  const stale = (s) => s && lastArchived && s.overall.matches === lastArchived.matches && s.overall.kills === lastArchived.kills;
+  if (stale(currentSeason)) currentSeason = null;
+  if (season !== undefined && !(newVersion && previous)) {
     if (!currentSeason) {
       pendingSeason = previous;
     } else {
-      if (seasonEnded(previous, currentSeason)) {
-        const entry = archiveEntry(previous, old?.season ? seasonName : old?.pendingName ?? seasonName, now, archive);
-        archive = [entry, ...archive];
-        console.log(`Fortnite: archived season "${entry.name}"`);
-      }
+      if (seasonEnded(previous, currentSeason)) keep(previous, previousName);
       pendingSeason = null;
     }
   }
-  // The name of the season running now – unless the config still names one that is archived.
-  const configured = account.season || null;
-  seasonName = configured && !archive.some((a) => a.name === configured) ? configured : null;
+  // The name of the season running now, looked up when the season number is new (or not found yet).
+  const key = seasonKey ?? old?.seasonKey ?? null;
+  let seasonName = old?.seasonKey === key ? old?.seasonName ?? null : null;
+  let nameChecked = old?.seasonKey === key ? old?.nameChecked ?? 0 : 0;
+  if (key && !seasonName && now - nameChecked >= NAME_RETRY_MS) {
+    seasonName = await seasonNameOf(env, key);
+    nameChecked = now;
+  }
 
   const data = {
     name: lifetime?.account?.name || account.name,
@@ -271,10 +313,13 @@ export async function refreshFortnite(config, env, now = Date.now(), { force = f
     level: num(lifetime?.battlePass?.level) > 1 ? num(lifetime.battlePass.level) : null,
     lifetime: life,
     season: currentSeason,
-    seasonName,
+    seasonKey: key,
+    seasonName, // null until the name is found (looked up again after 6 h)
+    nameChecked,
     pendingSeason,
-    pendingName: pendingSeason ? (old?.pendingName ?? (old?.season ? old?.seasonName : null)) : null,
+    pendingName: pendingSeason ? previousName ?? null : null,
     archive,
+    lastArchived,
     history,
     historyDay: life && changed ? today : old?.historyDay ?? null,
     since: historySince,
