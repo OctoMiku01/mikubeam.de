@@ -2144,8 +2144,10 @@ function renderPage(c, origin, page) {
     .fn-modes thead th { font-size: .75rem; font-weight: 700; opacity: .65; }
     .fn-modes tbody tr + tr { border-top: 1px solid rgba(255, 255, 255, .1); }
     .fn-sum { margin-top: 8px; }
-    /* Input devices: the name column as wide as "Keyboard & mouse" instead of a third of the box */
-    .fn-inputs .voice-list li { grid-template-columns: max-content 1fr auto; }
+    /* Input devices: one grid for all rows (subgrid), so the name column is as wide as the longest
+       name ("Keyboard & mouse") and every bar starts and ends at the same place */
+    .fn-inputs .voice-list { display: grid; grid-template-columns: max-content 1fr auto; gap: 6px 10px; }
+    .fn-inputs .voice-list li { grid-column: 1 / -1; grid-template-columns: subgrid; }
     /* Phones: the six columns of the modes table fit without scrolling sideways */
     @media (max-width: 520px) {
       .fn-modes { padding-left: 6px; padding-right: 6px; }
