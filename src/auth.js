@@ -308,7 +308,7 @@ export function areaOf(pathname) {
   if (/^\/music\/(song|artist|voice)\//.test(pathname)) return "music-details";
   if (pathname === "/music" || pathname.startsWith("/music/")) return "music";
   if (pathname === "/mods" || pathname === "/mods/" || pathname === "/feed.xml") return "mods";
-  if (pathname === "/fortnite" || pathname === "/fortnite/") return "fortnite";
+  if (pathname === "/fortnite" || pathname.startsWith("/fortnite/")) return "fortnite";
   return "site";
 }
 

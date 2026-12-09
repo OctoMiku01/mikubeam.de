@@ -87,6 +87,13 @@ const worker = {
     if (request.method !== "GET" && request.method !== "HEAD") {
       return new Response("Method Not Allowed", { status: 405 });
     }
+    // The recent matches as an HTML fragment for the auto-refresh switch on /fortnite (one row read).
+    if (pathname === "/fortnite/recent") {
+      const fn = await getFortnite(config, env);
+      return new Response(renderRecentList(fn?.recent, () => ""), {
+        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" },
+      });
+    }
     // The Fortnite link preview image (season stats), see fortniteCardResponse.
     if (pathname === "/fortnite/card.png") {
       return fortniteCardResponse(request, env, ctx, origin, (searchParams.get("window") || "").slice(0, 60));
@@ -234,7 +241,7 @@ async function serve(request, env, ctx) {
     // Covers set by hand on /admin/covers change this, so cached covers are looked up again.
     if (settings) setCoverEpoch(settings.coverEpoch);
     if (locked && !session) {
-      const page = (request.method === "GET" || request.method === "HEAD") && !["/now", "/cover", "/feed.xml"].includes(url.pathname);
+      const page = (request.method === "GET" || request.method === "HEAD") && !["/now", "/cover", "/feed.xml", "/fortnite/recent", "/fortnite/card.png"].includes(url.pathname);
       return page
         ? new Response(null, { status: 302, headers: { location: `/login?next=${encodeURIComponent(safeNext(url.pathname + url.search, "/"))}`, "cache-control": "no-store" } })
         : new Response("Login required", { status: 401, headers: { "cache-control": "no-store" } });
@@ -1066,11 +1073,18 @@ function musicPage(c, _stats, { music } = {}) {
 // newest first. A single match shows its placement, kills and time; several matches of a mode
 // between two refreshes are one grouped row.
 const FN_MODE_ONE = { solo: "Solo", duo: "Duos", squad: "Squads", ltm: "Other mode" };
+// "Recent matches" with an auto-refresh switch (shown by the script in renderPage, which reloads
+// the list from /fortnite/recent every minute while it is on).
 function renderRecentMatches(recent, anim) {
-  const heading = `<h2 class="section"${anim()}>Recent matches</h2>`;
+  return `<h2 class="section"${anim()}>Recent matches</h2>
+    <button type="button" class="fn-live" aria-pressed="false" hidden${anim()}><span class="fn-live-dot" aria-hidden="true"></span>Auto-refresh</button>
+    <div class="fn-recent-list">${renderRecentList(recent, anim)}</div>`;
+}
+
+// The list itself (also the answer of /fortnite/recent, then without animation).
+function renderRecentList(recent, anim) {
   if (!recent?.length) {
-    return `${heading}
-    <p class="empty-note"${anim()}>No matches tracked yet – the next one shows up here a few minutes after it ends.</p>`;
+    return `<p class="empty-note"${anim()}>No matches tracked yet – the next one shows up here a few minutes after it ends.</p>`;
   }
   const plural = (n, one, many = `${one}s`) => `${compactNumber(n)} ${n === 1 ? one : many}`;
   const rows = recent.slice(0, 15).map((m) => {
@@ -1086,14 +1100,13 @@ function renderRecentMatches(recent, anim) {
       FN_INPUTS[m.input] ?? "",
     ].filter(Boolean).join(" · ");
     const when = Date.now() - m.at < 86_400_000 ? timeAgo(m.at) : localDateTime(m.at);
-    return `<li><div class="top-row${m.wins > 0 ? " fn-win" : ""}">
+    return `<li data-at="${m.at}"><div class="top-row${m.wins > 0 ? " fn-win" : ""}">
         <span class="cover cover-empty" aria-hidden="true">${badge}</span>
         <span class="now-text"><span class="now-title">${esc(title)}</span><span class="now-sub">${esc(sub)}</span></span>
         <span class="plays" title="${esc(localDateTime(m.at))}">${esc(when)}</span>
       </div></li>`;
   });
-  return `${heading}
-    <ol class="top-songs recent fn-recent"${anim()}>
+  return `<ol class="top-songs recent fn-recent"${anim()}>
       ${rows.join("\n      ")}
     </ol>
     <p class="year-ago-note fn-sum"${anim()}>Checked every 5 minutes while I'm playing; several matches in between are grouped.</p>`;
@@ -2424,6 +2437,33 @@ function renderPage(c, origin, page) {
       .fn-modes tbody th { white-space: normal; }
     }
     .fn-recent .fn-win .now-title { color: var(--accent); }
+    .fn-live {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 10px;
+      padding: 5px 13px;
+      border-radius: 999px;
+      color: var(--text);
+      font: inherit;
+      font-size: .85rem;
+      background: rgba(255, 255, 255, .1);
+      border: 1px solid rgba(255, 255, 255, .16);
+      cursor: pointer;
+      transition: background-color .15s ease;
+    }
+    .fn-live[hidden] { display: none; }
+    .fn-live:hover, .fn-live:focus-visible { background: rgba(255, 255, 255, .2); }
+    .fn-live-dot { width: 8px; height: 8px; border-radius: 50%; background: rgba(255, 255, 255, .45); }
+    .fn-live[aria-pressed="true"] { border-color: var(--accent); }
+    .fn-live[aria-pressed="true"] .fn-live-dot { background: var(--accent); animation: fn-pulse 2s ease-in-out infinite; }
+    .fn-recent-list { width: 100%; }
+    .fn-recent li.fn-new .top-row { animation: fn-new 2.4s ease-out; }
+    @keyframes fn-pulse { 50% { opacity: .35; } }
+    @keyframes fn-new { from { background: color-mix(in srgb, var(--accent) 35%, transparent); } }
+    @media (prefers-reduced-motion: reduce) {
+      .fn-live[aria-pressed="true"] .fn-live-dot, .fn-recent li.fn-new .top-row { animation: none; }
+    }
 
     /* Retro visitor counter */
     .counter { margin-top: 40px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
@@ -2629,6 +2669,49 @@ function renderPage(c, origin, page) {
         if (document.hidden) stop(); else { refresh(); start(); }
       });
       if (!document.hidden) start();
+    })();
+  </script>` : ""}
+  ${page.path === "/fortnite" ? `<script>
+    (() => {
+      // Auto-refresh of "Recent matches": while switched on (remembered in the browser), the list is
+      // reloaded every minute from /fortnite/recent, paused while the tab is in the background.
+      // New entries light up briefly.
+      const button = document.querySelector(".fn-live");
+      const list = document.querySelector(".fn-recent-list");
+      if (!button || !list) return;
+      let on = false;
+      let timer = null;
+      try { on = localStorage.getItem("fnAutoRefresh") === "1"; } catch {}
+      const label = () => {
+        button.setAttribute("aria-pressed", String(on));
+        button.lastChild.textContent = on ? "Auto-refresh on" : "Auto-refresh";
+        button.title = on ? "Checks for new matches every minute – click to stop" : "Check for new matches every minute";
+      };
+      async function refresh() {
+        try {
+          const res = await fetch("/fortnite/recent", { cache: "no-store" });
+          if (!res.ok || res.redirected) return;
+          const html = (await res.text()).trim();
+          if (html === list.innerHTML.trim()) return;
+          const seen = new Set([...list.querySelectorAll("li[data-at]")].map((li) => li.dataset.at));
+          list.innerHTML = html;
+          if (seen.size) list.querySelectorAll("li[data-at]").forEach((li) => { if (!seen.has(li.dataset.at)) li.classList.add("fn-new"); });
+        } catch {}
+      }
+      const start = () => { if (on && !timer && !document.hidden) timer = setInterval(refresh, 60000); };
+      const stop = () => { clearInterval(timer); timer = null; };
+      button.addEventListener("click", () => {
+        on = !on;
+        try { localStorage.setItem("fnAutoRefresh", on ? "1" : "0"); } catch {}
+        label();
+        if (on) { refresh(); start(); } else stop();
+      });
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) stop(); else if (on) { refresh(); start(); }
+      });
+      label();
+      button.hidden = false;
+      if (on) { refresh(); start(); }
     })();
   </script>` : ""}
   ${c.easterEgg ? `<script>
