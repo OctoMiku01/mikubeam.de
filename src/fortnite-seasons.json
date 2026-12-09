@@ -1,213 +1,935 @@
 {
- "_source": "Fortnite Tracker (fortnitetracker.com), Matchmaking, all playlists – copied once on 9 Dec 2026. topSmall = Top 3/5/10, topBig = Top 6/12/25.",
+ "_source": "Fortnite Tracker (fortnitetracker.com), Matchmaking, all playlists, overview per season – copied once on 9 Dec 2026. topSmall = Top 3/5/10, topBig = Top 6/12/25. Before Chapter 3 the overview total leaves out LTMs (shown as their own mode).",
  "seasons": [
   {
-   "season": "Ch.7 Season 3",
-   "matches": 10,
-   "wins": 0,
-   "topSmall": 3,
-   "topBig": 5,
-   "minutes": 99
+   "id": "ch7-s3",
+   "name": "Ch.7 Season 3",
+   "overall": {
+    "matches": 10,
+    "wins": 0,
+    "kills": 29,
+    "kd": 2.9,
+    "minutes": 99,
+    "topSmall": 3,
+    "topBig": 5
+   },
+   "modes": {
+    "trio": {
+     "matches": 7,
+     "wins": 0,
+     "kills": 15,
+     "kd": 2.14
+    },
+    "squad": {
+     "matches": 3,
+     "wins": 0,
+     "kills": 14,
+     "kd": 4.67
+    }
+   }
   },
   {
-   "season": "Ch.7 Season 2",
-   "matches": 9,
-   "wins": 2,
-   "topSmall": 4,
-   "topBig": 6,
-   "minutes": 90
+   "id": "ch7-s2",
+   "name": "Ch.7 Season 2",
+   "overall": {
+    "matches": 9,
+    "wins": 2,
+    "kills": 25,
+    "kd": 3.57,
+    "minutes": 90,
+    "topSmall": 4,
+    "topBig": 6
+   },
+   "modes": {
+    "trio": {
+     "matches": 3,
+     "wins": 0,
+     "kills": 4,
+     "kd": 1.33
+    },
+    "squad": {
+     "matches": 6,
+     "wins": 2,
+     "kills": 21,
+     "kd": 5.25
+    }
+   }
   },
   {
-   "season": "Ch.7 Season 1",
-   "matches": 58,
-   "wins": 11,
-   "topSmall": 26,
-   "topBig": 37,
-   "minutes": 680
+   "id": "ch7-s1",
+   "name": "Ch.7 Season 1",
+   "overall": {
+    "matches": 56,
+    "wins": 11,
+    "kills": 218,
+    "kd": 4.84,
+    "minutes": 647,
+    "topSmall": 26,
+    "topBig": 37
+   },
+   "modes": {
+    "solo": {
+     "matches": 9,
+     "wins": 1,
+     "kills": 29,
+     "kd": 3.62
+    },
+    "duo": {
+     "matches": 24,
+     "wins": 2,
+     "kills": 77,
+     "kd": 3.5
+    },
+    "trio": {
+     "matches": 13,
+     "wins": 7,
+     "kills": 78,
+     "kd": 13.0
+    },
+    "squad": {
+     "matches": 10,
+     "wins": 1,
+     "kills": 34,
+     "kd": 3.78
+    },
+    "ltm": {
+     "matches": 2,
+     "wins": 0,
+     "kills": 12,
+     "kd": 6.0
+    }
+   }
   },
   {
-   "season": "Ch.6 Season 4",
-   "matches": 15,
-   "wins": 7,
-   "topSmall": 9,
-   "topBig": 10,
-   "minutes": 208
+   "id": "ch6-s4",
+   "name": "Ch.6 Season 4",
+   "overall": {
+    "matches": 15,
+    "wins": 7,
+    "kills": 88,
+    "kd": 11.0,
+    "minutes": 208,
+    "topSmall": 9,
+    "topBig": 10
+   },
+   "modes": {
+    "solo": {
+     "matches": 6,
+     "wins": 1,
+     "kills": 13,
+     "kd": 2.6
+    },
+    "duo": {
+     "matches": 2,
+     "wins": 2,
+     "kills": 19,
+     "kd": 19.0
+    },
+    "trio": {
+     "matches": 5,
+     "wins": 3,
+     "kills": 42,
+     "kd": 21.0
+    },
+    "squad": {
+     "matches": 2,
+     "wins": 1,
+     "kills": 14,
+     "kd": 14.0
+    }
+   }
   },
   {
-   "season": "Ch.6 Season MS1",
-   "matches": 6,
-   "wins": 0,
-   "topSmall": 1,
-   "topBig": 5,
-   "minutes": 77
+   "id": "ch6-ms1",
+   "name": "Ch.6 Season MS1",
+   "overall": {
+    "matches": 6,
+    "wins": 0,
+    "kills": 17,
+    "kd": 2.83,
+    "minutes": 77,
+    "topSmall": 1,
+    "topBig": 5
+   },
+   "modes": {
+    "duo": {
+     "matches": 4,
+     "wins": 0,
+     "kills": 11,
+     "kd": 2.75
+    },
+    "trio": {
+     "matches": 2,
+     "wins": 0,
+     "kills": 6,
+     "kd": 3.0
+    }
+   }
   },
   {
-   "season": "Ch.6 Season 2",
-   "matches": 72,
-   "wins": 10,
-   "topSmall": 24,
-   "topBig": 31,
-   "minutes": 841
+   "id": "ch6-s2",
+   "name": "Ch.6 Season 2",
+   "overall": {
+    "matches": 72,
+    "wins": 10,
+    "kills": 287,
+    "kd": 4.63,
+    "minutes": 841,
+    "topSmall": 24,
+    "topBig": 31
+   },
+   "modes": {
+    "solo": {
+     "matches": 10,
+     "wins": 0,
+     "kills": 21,
+     "kd": 2.1
+    },
+    "duo": {
+     "matches": 11,
+     "wins": 4,
+     "kills": 57,
+     "kd": 8.14
+    },
+    "trio": {
+     "matches": 39,
+     "wins": 4,
+     "kills": 178,
+     "kd": 5.09
+    },
+    "squad": {
+     "matches": 12,
+     "wins": 2,
+     "kills": 31,
+     "kd": 3.1
+    }
+   }
   },
   {
-   "season": "Ch.6 Season 1",
-   "matches": 118,
-   "wins": 14,
-   "topSmall": 38,
-   "topBig": 54,
-   "minutes": 1279
+   "id": "ch6-s1",
+   "name": "Ch.6 Season 1",
+   "overall": {
+    "matches": 118,
+    "wins": 14,
+    "kills": 391,
+    "kd": 3.76,
+    "minutes": 1279,
+    "topSmall": 38,
+    "topBig": 54
+   },
+   "modes": {
+    "solo": {
+     "matches": 24,
+     "wins": 0,
+     "kills": 41,
+     "kd": 1.71
+    },
+    "duo": {
+     "matches": 39,
+     "wins": 2,
+     "kills": 124,
+     "kd": 3.35
+    },
+    "trio": {
+     "matches": 24,
+     "wins": 3,
+     "kills": 74,
+     "kd": 3.52
+    },
+    "squad": {
+     "matches": 31,
+     "wins": 9,
+     "kills": 152,
+     "kd": 6.91
+    }
+   }
   },
   {
-   "season": "Ch.5 Season 5",
-   "matches": 11,
-   "wins": 2,
-   "topSmall": 4,
-   "topBig": 5,
-   "minutes": 100
+   "id": "ch5-s5",
+   "name": "Ch.5 Season 5",
+   "overall": {
+    "matches": 11,
+    "wins": 2,
+    "kills": 9,
+    "kd": 1.0,
+    "minutes": 100,
+    "topSmall": 4,
+    "topBig": 5
+   },
+   "modes": {
+    "duo": {
+     "matches": 10,
+     "wins": 1,
+     "kills": 5,
+     "kd": 0.56
+    }
+   }
   },
   {
-   "season": "Ch.5 Season 4",
-   "matches": 16,
-   "wins": 1,
-   "topSmall": 2,
-   "topBig": 2,
-   "minutes": 61
+   "id": "ch5-s4",
+   "name": "Ch.5 Season 4",
+   "overall": {
+    "matches": 16,
+    "wins": 1,
+    "kills": 11,
+    "kd": 0.73,
+    "minutes": 61,
+    "topSmall": 2,
+    "topBig": 2
+   },
+   "modes": {
+    "solo": {
+     "matches": 10,
+     "wins": 0,
+     "kills": 0,
+     "kd": 0.0
+    },
+    "duo": {
+     "matches": 2,
+     "wins": 0,
+     "kills": 2,
+     "kd": 1.0
+    },
+    "trio": {
+     "matches": 3,
+     "wins": 1,
+     "kills": 9,
+     "kd": 4.5
+    }
+   }
   },
   {
-   "season": "Ch.5 Season 3",
-   "matches": 171,
-   "wins": 10,
-   "topSmall": 44,
-   "topBig": 74,
-   "minutes": 1516
+   "id": "ch5-s3",
+   "name": "Ch.5 Season 3",
+   "overall": {
+    "matches": 171,
+    "wins": 10,
+    "kills": 422,
+    "kd": 2.62,
+    "minutes": 1516,
+    "topSmall": 44,
+    "topBig": 74
+   },
+   "modes": {
+    "solo": {
+     "matches": 51,
+     "wins": 1,
+     "kills": 121,
+     "kd": 2.42
+    },
+    "duo": {
+     "matches": 47,
+     "wins": 1,
+     "kills": 92,
+     "kd": 2.0
+    },
+    "trio": {
+     "matches": 41,
+     "wins": 4,
+     "kills": 118,
+     "kd": 3.19
+    },
+    "squad": {
+     "matches": 32,
+     "wins": 4,
+     "kills": 91,
+     "kd": 3.25
+    }
+   }
   },
   {
-   "season": "Ch.5 Season 2",
-   "matches": 179,
-   "wins": 24,
-   "topSmall": 55,
-   "topBig": 78,
-   "minutes": 1849
+   "id": "ch5-s2",
+   "name": "Ch.5 Season 2",
+   "overall": {
+    "matches": 179,
+    "wins": 24,
+    "kills": 523,
+    "kd": 3.37,
+    "minutes": 1849,
+    "topSmall": 55,
+    "topBig": 78
+   },
+   "modes": {
+    "solo": {
+     "matches": 46,
+     "wins": 3,
+     "kills": 86,
+     "kd": 2.0
+    },
+    "duo": {
+     "matches": 64,
+     "wins": 7,
+     "kills": 219,
+     "kd": 3.84
+    },
+    "trio": {
+     "matches": 51,
+     "wins": 8,
+     "kills": 147,
+     "kd": 3.42
+    },
+    "squad": {
+     "matches": 18,
+     "wins": 6,
+     "kills": 71,
+     "kd": 5.92
+    }
+   }
   },
   {
-   "season": "Ch.5 Season 1",
-   "matches": 384,
-   "wins": 30,
-   "topSmall": 110,
-   "topBig": 159,
-   "minutes": 3809
+   "id": "ch5-s1",
+   "name": "Ch.5 Season 1",
+   "overall": {
+    "matches": 384,
+    "wins": 30,
+    "kills": 863,
+    "kd": 2.44,
+    "minutes": 3809,
+    "topSmall": 110,
+    "topBig": 159
+   },
+   "modes": {
+    "solo": {
+     "matches": 85,
+     "wins": 5,
+     "kills": 195,
+     "kd": 2.44
+    },
+    "duo": {
+     "matches": 131,
+     "wins": 5,
+     "kills": 292,
+     "kd": 2.32
+    },
+    "trio": {
+     "matches": 102,
+     "wins": 11,
+     "kills": 213,
+     "kd": 2.34
+    },
+    "squad": {
+     "matches": 66,
+     "wins": 9,
+     "kills": 163,
+     "kd": 2.86
+    }
+   }
   },
   {
-   "season": "Ch.4 Season OG",
-   "matches": 49,
-   "wins": 5,
-   "topSmall": 13,
-   "topBig": 24,
-   "minutes": 529
+   "id": "ch4-og",
+   "name": "Ch.4 Season OG",
+   "overall": {
+    "matches": 49,
+    "wins": 5,
+    "kills": 138,
+    "kd": 3.14,
+    "minutes": 529,
+    "topSmall": 13,
+    "topBig": 24
+   },
+   "modes": {
+    "solo": {
+     "matches": 10,
+     "wins": 0,
+     "kills": 37,
+     "kd": 3.7
+    },
+    "duo": {
+     "matches": 24,
+     "wins": 3,
+     "kills": 67,
+     "kd": 3.19
+    },
+    "trio": {
+     "matches": 10,
+     "wins": 1,
+     "kills": 25,
+     "kd": 2.78
+    },
+    "squad": {
+     "matches": 5,
+     "wins": 1,
+     "kills": 9,
+     "kd": 2.25
+    }
+   }
   },
   {
-   "season": "Ch.4 Season 4",
-   "matches": 107,
-   "wins": 17,
-   "topSmall": 35,
-   "topBig": 50,
-   "minutes": 1317
+   "id": "ch4-s4",
+   "name": "Ch.4 Season 4",
+   "overall": {
+    "matches": 107,
+    "wins": 17,
+    "kills": 400,
+    "kd": 4.44,
+    "minutes": 1317,
+    "topSmall": 35,
+    "topBig": 50
+   },
+   "modes": {
+    "solo": {
+     "matches": 26,
+     "wins": 2,
+     "kills": 83,
+     "kd": 3.46
+    },
+    "duo": {
+     "matches": 12,
+     "wins": 1,
+     "kills": 53,
+     "kd": 4.82
+    },
+    "trio": {
+     "matches": 26,
+     "wins": 5,
+     "kills": 95,
+     "kd": 4.52
+    },
+    "squad": {
+     "matches": 43,
+     "wins": 9,
+     "kills": 169,
+     "kd": 4.97
+    }
+   }
   },
   {
-   "season": "Ch.4 Season 3",
-   "matches": 68,
-   "wins": 11,
-   "topSmall": 25,
-   "topBig": 32,
-   "minutes": 793
+   "id": "ch4-s3",
+   "name": "Ch.4 Season 3",
+   "overall": {
+    "matches": 68,
+    "wins": 11,
+    "kills": 231,
+    "kd": 4.05,
+    "minutes": 793,
+    "topSmall": 25,
+    "topBig": 32
+   },
+   "modes": {
+    "solo": {
+     "matches": 15,
+     "wins": 1,
+     "kills": 24,
+     "kd": 1.71
+    },
+    "duo": {
+     "matches": 26,
+     "wins": 3,
+     "kills": 85,
+     "kd": 3.7
+    },
+    "trio": {
+     "matches": 16,
+     "wins": 4,
+     "kills": 78,
+     "kd": 6.5
+    },
+    "squad": {
+     "matches": 11,
+     "wins": 3,
+     "kills": 44,
+     "kd": 5.5
+    }
+   }
   },
   {
-   "season": "Ch.4 Season 2",
-   "matches": 70,
-   "wins": 5,
-   "topSmall": 17,
-   "topBig": 34,
-   "minutes": 780
+   "id": "ch4-s2",
+   "name": "Ch.4 Season 2",
+   "overall": {
+    "matches": 70,
+    "wins": 5,
+    "kills": 177,
+    "kd": 2.72,
+    "minutes": 780,
+    "topSmall": 17,
+    "topBig": 34
+   },
+   "modes": {
+    "solo": {
+     "matches": 22,
+     "wins": 1,
+     "kills": 33,
+     "kd": 1.57
+    },
+    "duo": {
+     "matches": 31,
+     "wins": 1,
+     "kills": 99,
+     "kd": 3.3
+    },
+    "trio": {
+     "matches": 11,
+     "wins": 2,
+     "kills": 31,
+     "kd": 3.44
+    },
+    "squad": {
+     "matches": 6,
+     "wins": 1,
+     "kills": 14,
+     "kd": 2.8
+    }
+   }
   },
   {
-   "season": "Ch.4 Season 1",
-   "matches": 32,
-   "wins": 2,
-   "topSmall": 5,
-   "topBig": 10,
-   "minutes": 183
+   "id": "ch4-s1",
+   "name": "Ch.4 Season 1",
+   "overall": {
+    "matches": 32,
+    "wins": 2,
+    "kills": 26,
+    "kd": 0.87,
+    "minutes": 183,
+    "topSmall": 5,
+    "topBig": 10
+   },
+   "modes": {
+    "solo": {
+     "matches": 20,
+     "wins": 0,
+     "kills": 12,
+     "kd": 0.6
+    },
+    "duo": {
+     "matches": 4,
+     "wins": 0,
+     "kills": 3,
+     "kd": 0.75
+    },
+    "trio": {
+     "matches": 5,
+     "wins": 1,
+     "kills": 5,
+     "kd": 1.25
+    },
+    "squad": {
+     "matches": 3,
+     "wins": 1,
+     "kills": 6,
+     "kd": 3.0
+    }
+   }
   },
   {
-   "season": "Ch.3 Season 3",
-   "matches": 101,
-   "wins": 12,
-   "topSmall": 28,
-   "topBig": 49,
-   "minutes": 1014
+   "id": "ch3-s3",
+   "name": "Ch.3 Season 3",
+   "overall": {
+    "matches": 101,
+    "wins": 12,
+    "kills": 234,
+    "kd": 2.63,
+    "minutes": 1014,
+    "topSmall": 28,
+    "topBig": 49
+   },
+   "modes": {
+    "solo": {
+     "matches": 31,
+     "wins": 1,
+     "kills": 53,
+     "kd": 1.77
+    },
+    "duo": {
+     "matches": 29,
+     "wins": 3,
+     "kills": 98,
+     "kd": 3.77
+    },
+    "trio": {
+     "matches": 18,
+     "wins": 2,
+     "kills": 34,
+     "kd": 2.12
+    },
+    "squad": {
+     "matches": 23,
+     "wins": 6,
+     "kills": 49,
+     "kd": 2.88
+    }
+   }
   },
   {
-   "season": "Ch.3 Season 2",
-   "matches": 89,
-   "wins": 12,
-   "topSmall": 30,
-   "topBig": 45,
-   "minutes": 925
+   "id": "ch3-s2",
+   "name": "Ch.3 Season 2",
+   "overall": {
+    "matches": 89,
+    "wins": 12,
+    "kills": 159,
+    "kd": 2.06,
+    "minutes": 925,
+    "topSmall": 30,
+    "topBig": 45
+   },
+   "modes": {
+    "solo": {
+     "matches": 28,
+     "wins": 3,
+     "kills": 57,
+     "kd": 2.28
+    },
+    "duo": {
+     "matches": 22,
+     "wins": 2,
+     "kills": 40,
+     "kd": 2.0
+    },
+    "trio": {
+     "matches": 26,
+     "wins": 1,
+     "kills": 40,
+     "kd": 1.6
+    },
+    "squad": {
+     "matches": 13,
+     "wins": 6,
+     "kills": 22,
+     "kd": 3.14
+    }
+   }
   },
   {
-   "season": "Ch.3 Season 1",
-   "matches": 15,
-   "wins": 2,
-   "topSmall": 8,
-   "topBig": 9,
-   "minutes": 190
+   "id": "ch3-s1",
+   "name": "Ch.3 Season 1",
+   "overall": {
+    "matches": 15,
+    "wins": 2,
+    "kills": 28,
+    "kd": 2.15,
+    "minutes": 190,
+    "topSmall": 8,
+    "topBig": 9
+   },
+   "modes": {
+    "solo": {
+     "matches": 3,
+     "wins": 0,
+     "kills": 11,
+     "kd": 3.67
+    },
+    "trio": {
+     "matches": 5,
+     "wins": 1,
+     "kills": 8,
+     "kd": 2.0
+    },
+    "squad": {
+     "matches": 6,
+     "wins": 1,
+     "kills": 2,
+     "kd": 0.4
+    }
+   }
   },
   {
-   "season": "Ch.2 Season 5",
-   "matches": 18,
-   "wins": 5,
-   "topSmall": 8,
-   "topBig": 9,
-   "minutes": 181
+   "id": "ch2-s5",
+   "name": "Ch.2 Season 5",
+   "overall": {
+    "matches": 18,
+    "wins": 5,
+    "kills": 60,
+    "kd": 4.62,
+    "minutes": 181,
+    "topSmall": 8,
+    "topBig": 9
+   },
+   "modes": {
+    "duo": {
+     "matches": 10,
+     "wins": 1,
+     "kills": 39,
+     "kd": 4.33
+    },
+    "squad": {
+     "matches": 7,
+     "wins": 4,
+     "kills": 21,
+     "kd": 7.0
+    }
+   }
   },
   {
-   "season": "Ch.2 Season 4",
-   "matches": 24,
-   "wins": 4,
-   "topSmall": 8,
-   "topBig": 10,
-   "minutes": 211
+   "id": "ch2-s4",
+   "name": "Ch.2 Season 4",
+   "overall": {
+    "matches": 23,
+    "wins": 4,
+    "kills": 46,
+    "kd": 2.42,
+    "minutes": 200,
+    "topSmall": 8,
+    "topBig": 10
+   },
+   "modes": {
+    "solo": {
+     "matches": 5,
+     "wins": 0,
+     "kills": 4,
+     "kd": 0.8
+    },
+    "squad": {
+     "matches": 17,
+     "wins": 3,
+     "kills": 40,
+     "kd": 2.86
+    }
+   }
   },
   {
-   "season": "Ch.2 Season 3",
-   "matches": 179,
-   "wins": 22,
-   "topSmall": 41,
-   "topBig": 55,
-   "minutes": 1520
+   "id": "ch2-s3",
+   "name": "Ch.2 Season 3",
+   "overall": {
+    "matches": 127,
+    "wins": 22,
+    "kills": 199,
+    "kd": 1.9,
+    "minutes": 1136,
+    "topSmall": 39,
+    "topBig": 52
+   },
+   "modes": {
+    "solo": {
+     "matches": 56,
+     "wins": 0,
+     "kills": 26,
+     "kd": 0.46
+    },
+    "duo": {
+     "matches": 19,
+     "wins": 3,
+     "kills": 38,
+     "kd": 2.38
+    },
+    "squad": {
+     "matches": 52,
+     "wins": 19,
+     "kills": 135,
+     "kd": 4.09
+    },
+    "ltm": {
+     "matches": 52,
+     "wins": 0,
+     "kills": 106,
+     "kd": 2.04
+    }
+   }
   },
   {
-   "season": "Ch.2 Season 2",
-   "matches": 259,
-   "wins": 38,
-   "topSmall": 79,
-   "topBig": 107,
-   "minutes": 2706
+   "id": "ch2-s2",
+   "name": "Ch.2 Season 2",
+   "overall": {
+    "matches": 216,
+    "wins": 38,
+    "kills": 404,
+    "kd": 2.27,
+    "minutes": 2129,
+    "topSmall": 76,
+    "topBig": 103
+   },
+   "modes": {
+    "solo": {
+     "matches": 68,
+     "wins": 7,
+     "kills": 158,
+     "kd": 2.59
+    },
+    "duo": {
+     "matches": 90,
+     "wins": 16,
+     "kills": 109,
+     "kd": 1.47
+    },
+    "squad": {
+     "matches": 58,
+     "wins": 15,
+     "kills": 137,
+     "kd": 3.19
+    },
+    "ltm": {
+     "matches": 43,
+     "wins": 0,
+     "kills": 358,
+     "kd": 8.33
+    }
+   }
   },
   {
-   "season": "Ch.2 Season 1",
-   "matches": 508,
-   "wins": 85,
-   "topSmall": 161,
-   "topBig": 220,
-   "minutes": 4920
+   "id": "ch2-s1",
+   "name": "Ch.2 Season 1",
+   "overall": {
+    "matches": 443,
+    "wins": 84,
+    "kills": 1045,
+    "kd": 2.91,
+    "minutes": 4320,
+    "topSmall": 160,
+    "topBig": 215
+   },
+   "modes": {
+    "solo": {
+     "matches": 90,
+     "wins": 20,
+     "kills": 391,
+     "kd": 5.59
+    },
+    "duo": {
+     "matches": 203,
+     "wins": 25,
+     "kills": 277,
+     "kd": 1.56
+    },
+    "squad": {
+     "matches": 150,
+     "wins": 39,
+     "kills": 377,
+     "kd": 3.4
+    },
+    "ltm": {
+     "matches": 65,
+     "wins": 1,
+     "kills": 245,
+     "kd": 3.83
+    }
+   }
   },
   {
-   "season": "Ch.1 Season 10",
-   "matches": 206,
-   "wins": 2,
-   "topSmall": 11,
-   "topBig": 24,
-   "minutes": 1798
+   "id": "ch1-s10",
+   "name": "Ch.1 Season 10",
+   "overall": {
+    "matches": 74,
+    "wins": 2,
+    "kills": 36,
+    "kd": 0.5,
+    "minutes": 526,
+    "topSmall": 9,
+    "topBig": 21
+   },
+   "modes": {
+    "solo": {
+     "matches": 44,
+     "wins": 2,
+     "kills": 22,
+     "kd": 0.52
+    },
+    "duo": {
+     "matches": 16,
+     "wins": 0,
+     "kills": 5,
+     "kd": 0.31
+    },
+    "squad": {
+     "matches": 14,
+     "wins": 0,
+     "kills": 9,
+     "kd": 0.64
+    },
+    "ltm": {
+     "matches": 132,
+     "wins": 0,
+     "kills": 789,
+     "kd": 5.98
+    }
+   }
   }
  ]
 }

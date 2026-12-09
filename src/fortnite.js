@@ -131,6 +131,24 @@ async function playingFortnite(env, now) {
   return /fortnite/i.test(games?.last?.name ?? "") && now - (games.last.endedAt ?? 0) < AFTER_PLAY_MS;
 }
 
+// Season archive: when the season stats start over (fewer matches than stored, after a phase in
+// which the API had no season stats at all or straight away), the last stored season is kept as
+// { id, name, ended, overall, modes, inputs } in data.archive, newest first. The name comes from
+// config.fortnite.season while that season ran ("Infinite, Season 1"); without one, or when that
+// name is archived already (config not updated for the new season), it is named by its end date.
+const slug = (name) => String(name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+function seasonEnded(prev, next) {
+  return Boolean(prev?.overall && next?.overall && next.overall.matches < prev.overall.matches);
+}
+function archiveEntry(season, name, ended, archive) {
+  const date = new Date(ended + localOffset(ended)).toISOString().slice(0, 10);
+  const taken = new Set(archive.map((a) => a.name));
+  const label = name && !taken.has(name) ? name : `Season until ${date}`;
+  let id = slug(label) || `season-${date}`;
+  while (archive.some((a) => a.id === id)) id += "-2";
+  return { id, name: label, ended, overall: season.overall, modes: season.modes, inputs: season.inputs };
+}
+
 class ApiError extends Error {
   constructor(status, message) {
     super(message);
@@ -224,12 +242,39 @@ export async function refreshFortnite(config, env, now = Date.now(), { force = f
     historySince ??= today;
   }
 
+  // Season: a failed call keeps the stored one; "no matches" keeps it as the candidate for the
+  // archive (pendingSeason) until the new season's first stats show whether it really ended.
+  let currentSeason = season === undefined ? old?.season ?? null : pickWindow(season?.stats);
+  let pendingSeason = old?.pendingSeason ?? null;
+  let archive = old?.archive ?? [];
+  let seasonName = old?.seasonName ?? null;
+  if (season !== undefined) {
+    const previous = old?.season ?? pendingSeason;
+    if (!currentSeason) {
+      pendingSeason = previous;
+    } else {
+      if (seasonEnded(previous, currentSeason)) {
+        const entry = archiveEntry(previous, old?.season ? seasonName : old?.pendingName ?? seasonName, now, archive);
+        archive = [entry, ...archive];
+        console.log(`Fortnite: archived season "${entry.name}"`);
+      }
+      pendingSeason = null;
+    }
+  }
+  // The name of the season running now – unless the config still names one that is archived.
+  const configured = account.season || null;
+  seasonName = configured && !archive.some((a) => a.name === configured) ? configured : null;
+
   const data = {
     name: lifetime?.account?.name || account.name,
     // The API answers level 1 for every account (December 2026), so only a higher level is shown.
     level: num(lifetime?.battlePass?.level) > 1 ? num(lifetime.battlePass.level) : null,
     lifetime: life,
-    season: season === undefined ? old?.season ?? null : pickWindow(season?.stats),
+    season: currentSeason,
+    seasonName,
+    pendingSeason,
+    pendingName: pendingSeason ? (old?.pendingName ?? (old?.season ? old?.seasonName : null)) : null,
+    archive,
     history,
     historyDay: life && changed ? today : old?.historyDay ?? null,
     since: historySince,
