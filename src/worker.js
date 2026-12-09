@@ -1043,7 +1043,7 @@ function renderFortnite(fn, range, anim) {
   const inputTotal = inputs.reduce((sum, i) => sum + i.matches, 0);
   const inputMax = Math.max(1, ...inputs.map((i) => i.matches));
   const inputHtml = inputs.length ? `<h2 class="section"${anim()}>Input devices</h2>
-    <figure class="chart voices"${anim()}>
+    <figure class="chart voices fn-inputs"${anim()}>
       <ol class="voice-list">${inputs.map((i) => `<li title="${esc(`${i.label}: ${i.matches} matches, ${i.wins} wins, ${i.kills} kills`)}">
         <span class="voice-name">${esc(i.label)}</span>
         <span class="voice-bar" aria-hidden="true"><i style="--w:${((i.matches / inputMax) * 100).toFixed(1)}%"></i></span>
@@ -2144,6 +2144,16 @@ function renderPage(c, origin, page) {
     .fn-modes thead th { font-size: .75rem; font-weight: 700; opacity: .65; }
     .fn-modes tbody tr + tr { border-top: 1px solid rgba(255, 255, 255, .1); }
     .fn-sum { margin-top: 8px; }
+    /* Input devices: the name column as wide as "Keyboard & mouse" instead of a third of the box */
+    .fn-inputs .voice-list li { grid-template-columns: max-content 1fr auto; }
+    /* Phones: the six columns of the modes table fit without scrolling sideways */
+    @media (max-width: 520px) {
+      .fn-modes { padding-left: 6px; padding-right: 6px; }
+      .fn-modes table { font-size: .8rem; }
+      .fn-modes th, .fn-modes td { padding: 6px 4px; }
+      .fn-modes thead th { font-size: .65rem; white-space: normal; }
+      .fn-modes tbody th { white-space: normal; }
+    }
     .fn-recent .fn-win .now-title { color: var(--accent); }
 
     /* Retro visitor counter */
