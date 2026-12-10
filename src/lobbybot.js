@@ -18,8 +18,8 @@ import { sameSecret } from "./presence.js";
 // Settings the owner changes on the page; sent to the bot on connect and on every change.
 const SETTINGS = {
   // Fortnite only finds a match while the bot sits out (it can't take part in the search). "always"
-  // sits out all the time; "onReady" only while someone else is ready – sitting out puts a white
-  // effect over the bot's outfit.
+  // sits out all the time; "onReady" only while someone else is ready or in a match (plus a minute) – sitting out puts a
+  // white effect over the bot's outfit.
   sitOut: { values: ["onReady", "always"], fallback: "onReady" },
   // Copy the owner's outfit, backpack and pickaxe whenever they change.
   copyOutfit: { values: [true, false], fallback: false },
@@ -381,7 +381,7 @@ function botPage(ui, hasToken) {
       <section class="auth-card">
         <h2>Einstellungen</h2>
         <div class="lb-settings">
-          <label class="lb-lock"><span><strong>Aussetzen</strong><small>Mit dem Bot in der Gruppe findet Fortnite nur ein Match, solange er aussetzt – mitspielen kann er nicht. Aussetzen legt einen weißen Effekt über sein Outfit, deshalb standardmäßig erst, sobald jemand bereit ist.</small></span>
+          <label class="lb-lock"><span><strong>Aussetzen</strong><small>Mit dem Bot in der Gruppe findet Fortnite nur ein Match, solange er aussetzt – mitspielen kann er nicht. Aussetzen legt einen weißen Effekt über sein Outfit, deshalb standardmäßig erst, sobald jemand bereit ist – und bis eine Minute, nachdem keiner mehr bereit und niemand mehr im Match ist.</small></span>
             ${select("sitOut", [["onReady", "sobald jemand bereit ist"], ["always", "immer"]])}</label>
           <label><span>Dein Outfit automatisch kopieren<small>Outfit, Rucksack und Spitzhacke, sobald du sie änderst (bist du nicht in der Gruppe: von einem Admin)</small></span>
             ${select("copyOutfit", [["false", "aus"], ["true", "an"]])}</label>
