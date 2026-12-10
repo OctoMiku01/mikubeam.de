@@ -31,7 +31,7 @@ const SETTINGS = {
 const cleanSettings = (raw) => Object.fromEntries(Object.entries(SETTINGS).map(([key, { values, fallback }]) =>
   [key, values.includes(raw?.[key]) ? raw[key] : fallback]));
 
-const ACTIONS = new Set(["join", "invite", "leave", "ready", "unready", "cosmetic", "clearEmote", "copy", "kick", "promote"]);
+const ACTIONS = new Set(["join", "invite", "leave", "ready", "unready", "cosmetic", "clearEmote", "copy", "kick", "promote", "addFriend", "acceptFriend", "removeFriend"]);
 const KINDS = new Set(["outfit", "backpack", "pickaxe", "emote"]);
 const LOG_KEEP = 40;
 const MAX_MESSAGE = 64 * 1024;
@@ -172,6 +172,16 @@ export async function lobbybotAdmin(request, env, ctx, ui, url) {
       if (!/^[0-9a-f]{32}$/i.test(String(body.member ?? ""))) return json({ error: "Ungültiges Mitglied." }, 400);
       cmd.member = String(body.member);
     }
+    if (body.action === "acceptFriend" || body.action === "removeFriend") {
+      if (!/^[0-9a-f]{32}$/i.test(String(body.id ?? ""))) return json({ error: "Ungültiger Account." }, 400);
+      cmd.id = String(body.id);
+    }
+    if (body.action === "addFriend") {
+      // Epic display names: 3–16 characters; a bit of slack, no control characters.
+      const name = String(body.name ?? "").trim();
+      if (name.length < 2 || name.length > 40 || /[\u0000-\u001f\u007f]/.test(name)) return json({ error: "Ungültiger Name." }, 400);
+      cmd.name = name;
+    }
     const result = await stub(env).command(cmd);
     return json(result, result.ok ? 200 : 409);
   }
@@ -207,6 +217,13 @@ const STYLE = `
   .lb-settings label { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; }
   .lb-settings label > span small { display: block; opacity: .6; font-size: .8rem; }
   .lb-lock { border-color: #ffb36680 !important; }
+  .lb-friends { list-style: none; margin: 8px 0 0; padding: 0; }
+  .lb-friends li { display: flex; gap: 10px; align-items: center; padding: 7px 0; border-top: 1px solid rgba(255, 255, 255, .08); }
+  .lb-friends li:first-child { border-top: 0; }
+  .lb-friends .who { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .lb-friends .dot { width: 8px; height: 8px; border-radius: 50%; background: rgba(255, 255, 255, .25); flex: none; }
+  .lb-friends .dot.on { background: var(--accent); }
+  .lb-sub { font-weight: 600; margin: 14px 0 0; font-size: .9rem; }
   .lb-log { list-style: none; margin: 0; padding: 0; font-size: .82rem; max-height: 260px; overflow: auto; }
   .lb-log li { padding: 5px 0; border-top: 1px solid rgba(255, 255, 255, .08); }
   .lb-log li.bad { color: #ff8a8a; }
@@ -278,6 +295,20 @@ function botPage(ui, hasToken) {
       </section>
 
       <section class="auth-card">
+        <h2>Freunde</h2>
+        <form class="lb-search" id="addfriend">
+          <input type="text" id="friendname" placeholder="Epic-Name" maxlength="40" autocomplete="off" aria-label="Epic-Name">
+          <button class="auth-btn small" type="submit">Anfrage senden</button>
+        </form>
+        <p class="lb-sub" id="incoming-title" hidden>Anfragen an den Bot</p>
+        <ul class="lb-friends" id="incoming"></ul>
+        <p class="lb-sub" id="outgoing-title" hidden>Gesendet, noch offen</p>
+        <ul class="lb-friends" id="outgoing"></ul>
+        <p class="lb-sub">Freundesliste</p>
+        <ul class="lb-friends" id="friends"><li class="hint">–</li></ul>
+      </section>
+
+      <section class="auth-card">
         <h2>Einstellungen</h2>
         <div class="lb-settings">
           <label class="lb-lock"><span><strong>Bot-Lobbys</strong><small>Erlaubt: der Bot sitzt nicht aus, wird mit dir bereit und geht mit in die Warteschlange. Gesperrt: er sitzt aus und reagiert nicht auf !ready.</small></span>
@@ -313,6 +344,7 @@ const icon = (id) => id ? "https://fortnite-api.com/images/cosmetics/br/" + enco
 const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const time = (ms) => new Date(ms).toLocaleString("de-DE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 let state = null;
+let armed = null;
 async function post(path, body) {
   const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
@@ -337,6 +369,19 @@ function draw() {
     "<small>" + (m.sittingOut ? "sitzt aus" : m.ready ? "bereit" : "nicht bereit") + "</small></span>" +
     (st.party.botIsLeader && !m.bot ? '<button class="auth-btn secondary small" type="button" data-member="' + esc(m.id) + '" data-do="promote">Leiter</button><button class="auth-btn danger small" type="button" data-member="' + esc(m.id) + '" data-do="kick">Kicken</button>' : "") +
     "</li>").join("") : '<li class="hint">' + (s.online ? "Allein in seiner Gruppe" : "–") + "</li>";
+  const pending = (s.online && st.pending) || [];
+  const row = (p, buttons) => "<li>" + (p.online != null ? '<span class="dot' + (p.online ? " on" : "") + '"></span>' : "") + '<span class="who">' + esc(p.name || p.id) + "</span>" + buttons + "</li>";
+  const btn = (action, id, label, cls) => '<button class="auth-btn ' + cls + ' small" type="button" data-friend="' + esc(id) + '" data-do="' + action + '"' + (cls === "danger" ? " data-confirm" : "") + ">" + (cls === "danger" && armed === id ? "Sicher?" : label) + "</button>";
+  const incoming = pending.filter((p) => p.incoming);
+  const outgoing = pending.filter((p) => !p.incoming);
+  $("incoming-title").hidden = !incoming.length;
+  $("outgoing-title").hidden = !outgoing.length;
+  $("incoming").innerHTML = incoming.map((p) => row(p, btn("acceptFriend", p.id, "Annehmen", "") + btn("removeFriend", p.id, "Ablehnen", "secondary"))).join("");
+  $("outgoing").innerHTML = outgoing.map((p) => row(p, btn("removeFriend", p.id, "Zurückziehen", "secondary"))).join("");
+  const friends = ((s.online && st.friendList) || []).slice().sort((a, b) => (b.online - a.online) || String(a.name).localeCompare(String(b.name)));
+  $("friends").innerHTML = friends.length
+    ? friends.map((f) => row(f, f.owner ? "" : btn("removeFriend", f.id, "Entfernen", "danger"))).join("")
+    : '<li class="hint">' + (s.online ? "Noch keine Freunde" : "–") + "</li>";
   $("log").innerHTML = s.log.length ? s.log.map((e) => '<li class="' + (e.bad ? "bad" : "") + '"><time>' + time(e.at) + "</time>" + esc(e.text) + "</li>").join("") : '<li class="hint">Noch nichts</li>';
   for (const sel of document.querySelectorAll("[data-setting]")) {
     if (document.activeElement !== sel) sel.value = String(s.settings[sel.dataset.setting]);
@@ -361,12 +406,24 @@ async function command(body, label) {
     setTimeout(load, 1200);
   } catch (err) { say(err.message, true); }
 }
-const LABELS = { join: "Zu dir kommen", invite: "Einladung", ready: "Bereit", unready: "Nicht bereit", copy: "Outfit kopieren", clearEmote: "Emote stoppen", leave: "Gruppe verlassen", kick: "Kicken", promote: "Leiter übergeben" };
+const LABELS = { addFriend: "Freundschaftsanfrage", acceptFriend: "Annehmen", removeFriend: "Entfernen", join: "Zu dir kommen", invite: "Einladung", ready: "Bereit", unready: "Nicht bereit", copy: "Outfit kopieren", clearEmote: "Emote stoppen", leave: "Gruppe verlassen", kick: "Kicken", promote: "Leiter übergeben" };
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-action]");
   if (b) return command({ action: b.dataset.action }, LABELS[b.dataset.action]);
   const m = e.target.closest("[data-member]");
   if (m) return command({ action: m.dataset.do, member: m.dataset.member }, LABELS[m.dataset.do]);
+  const f = e.target.closest("[data-friend]");
+  if (f) {
+    // Removing a friend needs a second click within 4 s (no browser dialog).
+    if (f.hasAttribute("data-confirm") && armed !== f.dataset.friend) {
+      armed = f.dataset.friend;
+      draw();
+      setTimeout(() => { armed = null; if (state) draw(); }, 4000);
+      return;
+    }
+    armed = null;
+    return command({ action: f.dataset.do, id: f.dataset.friend }, LABELS[f.dataset.do]);
+  }
   const c = e.target.closest("[data-cosmetic]");
   if (c) return command({ action: "cosmetic", kind: c.dataset.kind, id: c.dataset.cosmetic }, c.title);
 });
@@ -380,6 +437,13 @@ for (const sel of document.querySelectorAll("[data-setting]")) {
     } catch (err) { say(err.message, true); }
   });
 }
+$("addfriend").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const name = $("friendname").value.trim();
+  if (name.length < 2) return;
+  command({ action: "addFriend", name }, "Anfrage an " + name);
+  $("friendname").value = "";
+});
 $("search").addEventListener("submit", async (e) => {
   e.preventDefault();
   const kind = $("kind").value;
