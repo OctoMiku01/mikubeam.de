@@ -14,6 +14,10 @@
 // one match lands between two refreshes and its kills, time and placement are exact. Several
 // matches of a mode between two refreshes become one grouped entry. Costs one more row read (the
 // presence row) per cron run while the stats aren't due anyway.
+// The same 5-minute checks can be switched on by hand (owner only, a switch on /fortnite) for
+// playing without the Discord status, e.g. on a console: the column live holds the time of the
+// owner's last activity on the site, and the checks stop 2 hours after it (0 = off).
+// The column runs switches the Infinite run tracking (trackRuns) on and off (/admin).
 
 import { localOffset } from "./music.js";
 import { getGames } from "./presence.js";
@@ -25,6 +29,8 @@ const REFRESH_MS = 55 * 60 * 1000; // a few minutes short of an hour, so the 5-m
 const RETRY_MS = 15 * 60 * 1000; // after a failed call
 const FAST_MS = 4 * 60 * 1000; // while playing: every cron run (5 minutes)
 const AFTER_PLAY_MS = 20 * 60 * 1000; // the last match's stats can come in a few minutes late
+const LIVE_IDLE_MS = 2 * 60 * 60 * 1000; // switch on by hand: off after 2 h without owner activity
+const LIVE_TOUCH_MS = 10 * 60 * 1000; // owner activity is written at most every 10 min per instance
 const RECENT_KEEP = 30;
 // Placement thresholds per mode, best first (the API counts e.g. top3/top6 for squads only).
 const TOPS = { solo: [10, 25], duo: [5, 12], squad: [3, 6], ltm: [] };
@@ -33,10 +39,19 @@ const MODES = ["solo", "duo", "squad", "ltm"];
 const INPUTS = ["keyboardMouse", "gamepad", "touch"];
 
 const SETUP = [
-  "CREATE TABLE IF NOT EXISTS fortnite (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL, updated INTEGER NOT NULL, checked INTEGER NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS fortnite (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL, updated INTEGER NOT NULL, checked INTEGER NOT NULL, live INTEGER NOT NULL DEFAULT 0, runs INTEGER NOT NULL DEFAULT 1)",
   "CREATE TABLE IF NOT EXISTS fortnite_days (day INTEGER PRIMARY KEY, matches INTEGER NOT NULL, wins INTEGER NOT NULL, kills INTEGER NOT NULL, deaths INTEGER NOT NULL, minutes INTEGER NOT NULL)",
 ];
-const READ = "SELECT data, updated, checked FROM fortnite WHERE id = 1";
+const READ = "SELECT data, updated, checked, live, runs FROM fortnite WHERE id = 1";
+// Tables from before the switches get the columns on first use (withTables).
+const ADD_COLUMNS = [
+  "ALTER TABLE fortnite ADD COLUMN live INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE fortnite ADD COLUMN runs INTEGER NOT NULL DEFAULT 1",
+];
+const SET_RUNS = "UPDATE fortnite SET runs = ?1 WHERE id = 1";
+const SET_LIVE = "UPDATE fortnite SET live = ?1 WHERE id = 1";
+const TOUCH_LIVE = "UPDATE fortnite SET live = ?1 WHERE id = 1 AND live > ?2";
+const READ_LIVE = "SELECT live FROM fortnite WHERE id = 1";
 const WRITE = "INSERT INTO fortnite (id, data, updated, checked) VALUES (1, ?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated = excluded.updated, checked = excluded.checked";
 const CHECKED = "UPDATE fortnite SET checked = ?1 WHERE id = 1";
 const WRITE_DAY = "INSERT INTO fortnite_days (day, matches, wins, kills, deaths, minutes) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(day) DO UPDATE SET matches = excluded.matches, wins = excluded.wins, kills = excluded.kills, deaths = excluded.deaths, minutes = excluded.minutes";
@@ -50,10 +65,47 @@ async function withTables(db, query) {
   try {
     return await query();
   } catch (err) {
-    if (!/no such table/i.test(err.message)) throw err;
-    for (const sql of SETUP) await db.exec(sql);
+    if (/no such table/i.test(err.message)) {
+      for (const sql of SETUP) await db.exec(sql);
+    } else if (/no such column/i.test(err.message)) {
+      // One may be there already (or another instance just added it).
+      for (const sql of ADD_COLUMNS) await db.exec(sql).catch(() => {});
+    } else {
+      throw err;
+    }
     return query();
   }
+}
+
+// ---------- 5-minute checks switched on by hand ----------
+const liveUntil = (live, now) => (live > 0 && now - live < LIVE_IDLE_MS ? live + LIVE_IDLE_MS : null);
+let lastTouch = 0;
+
+// The switch on /fortnite: { on: true/false } switches, { touch: true } counts as activity, {} only
+// asks. Returns { on, until } (until: when the checks stop without further activity).
+export async function fortniteLive(env, { on, touch = false } = {}, now = Date.now()) {
+  const db = env.DB;
+  if (typeof on === "boolean") await withTables(db, () => db.prepare(SET_LIVE).bind(on ? now : 0).run());
+  else if (touch) await withTables(db, () => db.prepare(TOUCH_LIVE).bind(now, now - LIVE_IDLE_MS).run());
+  if (on || touch) lastTouch = now;
+  const row = await withTables(db, () => db.prepare(READ_LIVE).first());
+  const until = liveUntil(row?.live ?? 0, now);
+  return { on: Boolean(until), until };
+}
+
+// The switch on /admin: Infinite run tracking on or off. While off, new matches neither add to
+// the current run nor end it; the stored runs stay.
+export async function setFortniteRuns(env, on) {
+  await withTables(env.DB, () => env.DB.prepare(SET_RUNS).bind(on ? 1 : 0).run());
+}
+
+// A page the owner opened: keeps switched-on checks going (one write at most every 10 minutes per
+// worker instance; nothing changes while they are off or already ran out).
+export async function touchFortniteLive(env, now = Date.now()) {
+  if (!env.DB || now - lastTouch < LIVE_TOUCH_MS) return;
+  lastTouch = now;
+  await withTables(env.DB, () => env.DB.prepare(TOUCH_LIVE).bind(now, now - LIVE_IDLE_MS).run())
+    .catch((err) => console.warn(`Fortnite live: ${err.message}`));
 }
 
 const num = (value) => (Number.isFinite(Number(value)) ? Number(value) : 0);
@@ -92,6 +144,32 @@ function pickWindow(stats) {
     if (o) inputs[input] = { matches: o.matches, wins: o.wins, kills: o.kills };
   }
   return { overall, modes, inputs, lastModified: Date.parse(all?.overall?.lastModified) || null };
+}
+
+// Infinite runs: Victory Royales in a row (since December 2026 a win drops the player into the next
+// running match – a "run"). The API knows nothing about them, so they are counted from the recent
+// matches: a win adds to the current run, any other result ends it; pauses (even for days) don't.
+// A grouped entry with only wins adds all of them; one with wins and other results ends the run
+// (the order inside is unknown). All modes count – Infinite Royale First Person (and trios) show up
+// as ltm; rounds outside Infinite are left out by pausing the tracking on /admin.
+// State: { current, startedAt, best, bestAt, since }.
+function trackRuns(state, entries) {
+  let { current = 0, startedAt = null, best = 0, bestAt = null, since = null } = state ?? {};
+  for (const e of [...entries].sort((a, b) => a.at - b.at)) {
+    since ??= e.at;
+    if (e.wins > 0 && e.wins === e.matches) {
+      if (!current) startedAt = e.at;
+      current += e.wins;
+      if (current > best) {
+        best = current;
+        bestAt = e.at;
+      }
+    } else {
+      current = 0;
+      startedAt = null;
+    }
+  }
+  return { current, startedAt, best, bestAt, since };
 }
 
 // The matches since the previous refresh, one entry per mode: { at, mode, matches, wins, kills,
@@ -223,7 +301,9 @@ export async function refreshFortnite(config, env, now = Date.now(), { force = f
   const row = await withTables(db, () => db.prepare(READ).first());
   const since = row ? now - row.checked : Infinity;
   const due = since >= (row?.updated === row?.checked ? REFRESH_MS : RETRY_MS);
-  if (!force && !due && !(row?.updated === row?.checked && since >= FAST_MS && (await playingFortnite(env, now)))) return;
+  // Every 5 minutes while playing: switched on by hand (no extra read) or seen in the Discord status.
+  const fast = () => liveUntil(row?.live ?? 0, now) || playingFortnite(env, now);
+  if (!force && !due && !(row?.updated === row?.checked && since >= FAST_MS && (await fast()))) return;
 
   const old = row ? JSON.parse(row.data) : null;
   const ask = (w) => callApi(env, account.name, account.accountType || "epic", w);
@@ -307,6 +387,8 @@ export async function refreshFortnite(config, env, now = Date.now(), { force = f
     nameChecked = now;
   }
 
+  const fresh = newMatches(old?.lifetime, life, now);
+  const runsBefore = old?.infinite ?? trackRuns(null, old?.recent ?? []);
   const data = {
     name: lifetime?.account?.name || account.name,
     // The API answers level 1 for every account (December 2026), so only a higher level is shown.
@@ -323,7 +405,9 @@ export async function refreshFortnite(config, env, now = Date.now(), { force = f
     history,
     historyDay: life && changed ? today : old?.historyDay ?? null,
     since: historySince,
-    recent: [...newMatches(old?.lifetime, life, now), ...(old?.recent ?? [])].slice(0, RECENT_KEEP),
+    recent: [...fresh, ...(old?.recent ?? [])].slice(0, RECENT_KEEP),
+    // First time: worked out from the matches still in the recent list. Switched off (/admin): kept.
+    infinite: row?.runs === 0 ? runsBefore : trackRuns(runsBefore, fresh),
     error: null,
   };
   await db.prepare(WRITE).bind(JSON.stringify(data), now, now).run();
@@ -337,5 +421,5 @@ export async function getFortnite(config, env) {
     return null;
   });
   if (!row) return null;
-  return { ...JSON.parse(row.data), updated: row.updated };
+  return { ...JSON.parse(row.data), updated: row.updated, liveUntil: liveUntil(row.live ?? 0, Date.now()), runsOn: row.runs !== 0 };
 }

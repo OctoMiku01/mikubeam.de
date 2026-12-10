@@ -253,6 +253,8 @@ const NOTICES = {
   paused: "Musik und Spiele sind für Besucher verborgen (überall nach spätestens einer Minute).",
   "pause-ended": "Pause beendet. Was in der Pause lief, bleibt als „zuletzt“ verborgen.",
   added: "Passkey hinzugefügt.",
+  "runs-on": "Infinite-Runs werden wieder erfasst – ab dem nächsten Match.",
+  "runs-off": "Infinite-Runs pausiert: neue Matches zählen weder für noch gegen den Run.",
 };
 const ERRORS = {
   "last-passkey": "Der letzte Passkey kann nicht gelöscht werden – leg vorher einen neuen an.",
@@ -345,6 +347,16 @@ export function adminPage(ui, { settings, passkeys, sessions, current, notice, e
           <p><button class="auth-btn" type="submit">Sperrliste speichern</button></p>
         </form>
       </section>
+
+      ${fortnite ? `<section class="auth-card">
+        <h2>Fortnite: Infinite-Runs</h2>
+        <p>Erfassung: ${fortnite.runsOn ? '<span class="state on">aktiv</span>' : '<span class="state">pausiert</span>'}
+          ${fortnite.infinite?.best ? `<span class="hint">· Rekord ${fortnite.infinite.best} Siege (${when(fortnite.infinite.bestAt)}) · aktueller Run ${fortnite.infinite.current}</span>` : '<span class="hint">· noch kein Run</span>'}</p>
+        <form class="row" method="post" action="/admin/fortnite/runs">
+          <button class="auth-btn${fortnite.runsOn ? " secondary" : ""}" type="submit" name="on" value="${fortnite.runsOn ? "0" : "1"}">${fortnite.runsOn ? "Erfassung pausieren" : "Erfassung aktivieren"}</button>
+        </form>
+        <p class="hint">Ein Run sind Victory Royales hintereinander (alle Modi, auch LTM wie Infinite Royale First Person), jedes andere Ergebnis beendet ihn, Pausen nicht. Pausiert zählen neue Matches weder dafür noch dagegen – z. B. für Runden, die nicht zu Infinite gehören. Rekord und aktueller Run bleiben stehen; auf /fortnite steht dann „paused“.</p>
+      </section>` : ""}
 
       <section class="auth-card">
         <h2>Sofort aktualisieren</h2>

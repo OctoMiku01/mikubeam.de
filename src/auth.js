@@ -20,7 +20,7 @@ import { adminPage, loginPage, resetPage, statusPage } from "./admin.js";
 import { getStatus } from "./status.js";
 import { localOffset, USER_NAME } from "./music.js";
 import { linkRepo, refreshRepoNow } from "./github.js";
-import { getFortnite, refreshFortnite } from "./fortnite.js";
+import { fortniteLive, getFortnite, refreshFortnite, setFortniteRuns, touchFortniteLive } from "./fortnite.js";
 import { fixPage } from "../scripts/lib/fix-page.mjs";
 import { coversPage, recapInfo, recapsPage } from "./admin-tools.js";
 import { setCoverByHand, songKey, storedCovers } from "./covers.js";
@@ -769,6 +769,8 @@ export async function handleAuth(request, env, ctx, ui) {
 
   if (request.method === "GET" || request.method === "HEAD") {
     const session = await getSession(request, env, ctx);
+    // Owner activity for the 5-minute Fortnite checks (fortnite.js), like the other pages (worker.js).
+    if (session && request.headers.get("sec-fetch-mode") === "navigate") ctx.waitUntil(touchFortniteLive(env));
     if (pathname === "/login") {
       const next = safeNext(url.searchParams.get("next"));
       if (session) return redirect(next);
@@ -813,7 +815,9 @@ export async function handleAuth(request, env, ctx, ui) {
         pauseHours: PAUSE_HOURS,
         noticeDays: NOTICE_DAYS,
         repos: siteRepos(config),
-        fortnite: config.fortnite?.name ? { updated: fortnite?.updated ?? null, error: fortnite?.error ?? null } : null,
+        fortnite: config.fortnite?.name
+          ? { updated: fortnite?.updated ?? null, error: fortnite?.error ?? null, runsOn: fortnite?.runsOn ?? true, infinite: fortnite?.infinite ?? null }
+          : null,
       }));
     }
     return new Response("Not Found", { status: 404 });
@@ -866,6 +870,12 @@ export async function handleAuth(request, env, ctx, ui) {
     }
 
     // ----- form actions of /admin (session required) -----
+    // The "5-min checks" switch on /fortnite: { on } switches, { touch } is activity, {} asks.
+    if (pathname === "/admin/fortnite/live") {
+      if (!(await getSession(request, env, ctx))) return json({ error: "Not logged in" }, 401);
+      const body = await readJson(request);
+      return json(await fortniteLive(env, { on: typeof body.on === "boolean" ? body.on : undefined, touch: body.touch === true }));
+    }
     if (pathname.startsWith("/admin/refresh/") || pathname.startsWith("/admin/recap/")) {
       if (!(await getSession(request, env, ctx))) return json({ error: "Nicht angemeldet. Bitte die Seite neu laden." }, 401);
       // Weekly / monthly recap: preview (the Discord message) or send it now.
@@ -904,6 +914,11 @@ export async function handleAuth(request, env, ctx, ui) {
       const form = await request.formData();
       const db = env.DB;
       const done = (ok) => redirect(`/admin?ok=${ok}`);
+      if (pathname === "/admin/fortnite/runs") {
+        const on = form.get("on") === "1";
+        await setFortniteRuns(env, on);
+        return done(on ? "runs-on" : "runs-off");
+      }
       if (pathname === "/admin/notice") {
         const text = String(form.get("text") ?? "").trim();
         if (form.get("clear") || !text) {

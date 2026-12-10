@@ -10,7 +10,7 @@ import { catchUpCovers, getArtistPage, setCoverEpoch, getMusicPage, getNow, getS
 import { renderMarkdown } from "./markdown.js";
 import { privacyContent } from "./privacy.js";
 import { fromDesktopProgram, savePresence } from "./presence.js";
-import { getFortnite, refreshFortnite } from "./fortnite.js";
+import { getFortnite, refreshFortnite, touchFortniteLive } from "./fortnite.js";
 import { renderCard } from "./fortnite-card.js";
 // Finished seasons, copied once from Fortnite Tracker (the APIs have no past seasons).
 import pastSeasons from "./fortnite-seasons.json";
@@ -90,7 +90,7 @@ const worker = {
     // The recent matches as an HTML fragment for the auto-refresh switch on /fortnite (one row read).
     if (pathname === "/fortnite/recent") {
       const fn = await getFortnite(config, env);
-      return new Response(renderRecentList(fn?.recent, () => ""), {
+      return new Response(renderRecentList(fn?.recent, () => "", fn?.infinite, fn?.runsOn === false), {
         headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" },
       });
     }
@@ -152,7 +152,7 @@ const worker = {
       ]);
       // /fortnite?window=season or =<past season id>; checked against the known seasons on the page.
       const fnRange = (searchParams.get("window") || "lifetime").slice(0, 60);
-      return new Response(renderPage(config, origin, page(config, stats, { visitors, now, topSongs, topGames, music, year: reviewYear, streak, fortnite, fnRange, hidden: access.hidden, notice: access.notice })), {
+      return new Response(renderPage(config, origin, page(config, stats, { visitors, now, topSongs, topGames, music, year: reviewYear, streak, fortnite, fnRange, owner: Boolean(access.session), hidden: access.hidden, notice: access.notice })), {
         headers: PAGE_HEADERS,
       });
     }
@@ -254,6 +254,8 @@ async function serve(request, env, ctx) {
     filter: session ? null : visitorFilter(settings),
     notice: activeNotice(settings),
   });
+  // A page the owner opens counts as activity for the 5-minute Fortnite checks (fortnite.js).
+  if (session && request.headers.get("sec-fetch-mode") === "navigate") ctx.waitUntil(touchFortniteLive(env));
   if (!session && !locked) return res;
   // Personal or protected: no shared or later reuse of the response.
   const out = new Response(res.body, res);
@@ -1074,17 +1076,36 @@ function musicPage(c, _stats, { music } = {}) {
 // between two refreshes are one grouped row.
 const FN_MODE_ONE = { solo: "Solo", duo: "Duos", squad: "Squads", ltm: "Other mode" };
 // "Recent matches" with an auto-refresh switch (shown by the script in renderPage, which reloads
-// the list from /fortnite/recent every minute while it is on).
-function renderRecentMatches(recent, anim) {
+// the list from /fortnite/recent every minute while it is on). The owner also gets a switch for
+// the 5-minute checks without the Discord status (fortnite.js); liveUntil: when they run out.
+function renderRecentMatches(recent, anim, { owner = false, liveUntil = null, run = null, paused = false } = {}) {
+  const fast = owner
+    ? `<button type="button" class="fn-live fn-fast" aria-pressed="${liveUntil ? "true" : "false"}" data-until="${liveUntil ?? ""}" hidden><span class="fn-live-dot" aria-hidden="true"></span>5-min checks</button>`
+    : "";
   return `<h2 class="section"${anim()}>Recent matches</h2>
-    <button type="button" class="fn-live" aria-pressed="false" hidden${anim()}><span class="fn-live-dot" aria-hidden="true"></span>Auto-refresh</button>
-    <div class="fn-recent-list">${renderRecentList(recent, anim)}</div>`;
+    <div class="fn-switches"${anim()}>
+      <button type="button" class="fn-live fn-auto" aria-pressed="false" hidden><span class="fn-live-dot" aria-hidden="true"></span>Auto-refresh</button>
+      ${fast}
+    </div>
+    <div class="fn-recent-list">${renderRecentList(recent, anim, run, paused)}</div>`;
+}
+
+// Best and current Infinite run (fortnite.js, trackRuns), above the recent matches.
+function renderRuns(run, anim, paused = false) {
+  if (!run?.best) return "";
+  const wins = (n) => `${n} ${n === 1 ? "win" : "wins"}`;
+  const title = `Victory Royales in a row (Infinite): any other result ends a run, pauses don't. Counted from the matches tracked here since ${dateLabel(run.since ?? run.bestAt)}.`;
+  return `<div class="fn-runs"${anim()} title="${esc(title)}">
+      <div class="fn-run"><strong>👑 ${esc(wins(run.best))}</strong><span>Best Infinite run · ${esc(dateLabel(run.bestAt))}</span></div>
+      ${run.current > 0 ? `<div class="fn-run${paused ? "" : " fn-run-live"}"><strong>${esc(wins(run.current))}</strong><span>Current run${run.current === run.best ? " · record" : ""}${paused ? " · paused" : ""}</span></div>` : ""}
+    </div>`;
 }
 
 // The list itself (also the answer of /fortnite/recent, then without animation).
-function renderRecentList(recent, anim) {
+function renderRecentList(recent, anim, run = null, paused = false) {
+  const runs = renderRuns(run, anim, paused);
   if (!recent?.length) {
-    return `<p class="empty-note"${anim()}>No matches tracked yet – the next one shows up here a few minutes after it ends.</p>`;
+    return `${runs}<p class="empty-note"${anim()}>No matches tracked yet – the next one shows up here a few minutes after it ends.</p>`;
   }
   const plural = (n, one, many = `${one}s`) => `${compactNumber(n)} ${n === 1 ? one : many}`;
   const rows = recent.slice(0, 15).map((m, i) => {
@@ -1113,7 +1134,7 @@ function renderRecentList(recent, anim) {
         <span class="plays" title="${esc(localDateTime(m.at))}">${esc(when)}</span>
       </div></li>`;
   });
-  return `<ol class="top-songs recent fn-recent"${anim()}>
+  return `${runs}<ol class="top-songs recent fn-recent"${anim()}>
       ${rows.join("\n      ")}
     </ol>
     <p class="year-ago-note fn-sum"${anim()}>Checked every 5 minutes while I'm playing; several matches in between are grouped.</p>`;
@@ -1149,7 +1170,7 @@ function renderFortniteTabs(range, past, current, anim) {
 // /fortnite: lifetime, the current season or a past one (tabs and menu), with the modes; for
 // lifetime and the current season also recent matches and input devices, for lifetime the last
 // 30 days.
-function renderFortnite(fn, range, anim) {
+function renderFortnite(fn, range, anim, owner = false) {
   const past = allPastSeasons(fn);
   const chosen = past.find((p) => p.id === range);
   if (!chosen && range !== "season") range = "lifetime";
@@ -1215,7 +1236,7 @@ function renderFortnite(fn, range, anim) {
   return `${tabs}
     ${tiles}
     ${note}
-    ${chosen ? "" : renderRecentMatches(fn.recent, anim)}
+    ${chosen ? "" : renderRecentMatches(fn.recent, anim, { owner, liveUntil: fn.liveUntil, run: fn.infinite, paused: fn.runsOn === false })}
     ${modes}
     ${inputHtml}
     ${range === "lifetime" ? renderFortniteHistory(fn, anim) : ""}`;
@@ -1296,7 +1317,7 @@ async function fortniteCardResponse(request, env, ctx, origin, range) {
   return res;
 }
 
-function fortnitePage(c, _stats, { fortnite, fnRange } = {}) {
+function fortnitePage(c, _stats, { fortnite, fnRange, owner = false } = {}) {
   const name = c.meta?.title || c.name;
   const fn = fortnite?.lifetime ? fortnite : null;
   const card = fortniteCard(fn, fnRange);
@@ -1317,7 +1338,7 @@ function fortnitePage(c, _stats, { fortnite, fnRange } = {}) {
     <h1${anim()}>Fortnite</h1>
     <p class="bio"${anim()}>My Battle Royale stats${fn?.name ? ` as <strong>${esc(fn.name)}</strong>` : ""}${fn?.level ? ` · level ${fn.level} this season` : ""}.</p>
     ${stale ? `<p class="empty-note"${anim()}>${esc(stale)}${fn ? " – showing the last known stats" : ""}.</p>` : ""}
-    ${fn ? renderFortnite(fn, fnRange, anim) : stale ? "" : `<p class="empty-note"${anim()}>The Fortnite stats aren't available yet.</p>`}
+    ${fn ? renderFortnite(fn, fnRange, anim, owner) : stale ? "" : `<p class="empty-note"${anim()}>The Fortnite stats aren't available yet.</p>`}
     ${renderPastSeasons(fortnite, anim)}
     <p class="credit"${anim()}>Stats from <a href="https://fortnite-api.com" target="_blank" rel="noopener noreferrer">Fortnite-API</a>${updated ? ` · ${esc(updated)}` : ""}. Not affiliated with Epic Games.</p>
     ${renderFooter(c, anim)}`,
@@ -2444,11 +2465,11 @@ function renderPage(c, origin, page) {
       .fn-modes tbody th { white-space: normal; }
     }
     .fn-recent .fn-win .now-title { color: var(--accent); }
+    .fn-switches { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
     .fn-live {
       display: inline-flex;
       align-items: center;
       gap: 8px;
-      margin-top: 10px;
       padding: 5px 13px;
       border-radius: 999px;
       color: var(--text);
@@ -2461,10 +2482,26 @@ function renderPage(c, origin, page) {
     }
     .fn-live[hidden] { display: none; }
     .fn-live:hover, .fn-live:focus-visible { background: rgba(255, 255, 255, .2); }
+    .fn-live:disabled { opacity: .6; cursor: progress; }
     .fn-live-dot { width: 8px; height: 8px; border-radius: 50%; background: rgba(255, 255, 255, .45); }
     .fn-live[aria-pressed="true"] { border-color: var(--accent); }
     .fn-live[aria-pressed="true"] .fn-live-dot { background: var(--accent); animation: fn-pulse 2s ease-in-out infinite; }
     .fn-recent-list { width: 100%; }
+    .fn-runs { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+    .fn-run {
+      flex: 1 1 200px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding: 10px 16px;
+      border-radius: 14px;
+      background: rgba(0, 0, 0, .35);
+      border: 1px solid rgba(255, 255, 255, .1);
+    }
+    .fn-run strong { font-size: 1.15rem; }
+    .fn-run span { font-size: .8rem; opacity: .75; }
+    .fn-run-live { border-color: var(--accent); }
+    .fn-run-live strong { color: var(--accent); }
     .fn-recent li.fn-new .top-row { animation: fn-new 2.4s ease-out; }
     @keyframes fn-pulse { 50% { opacity: .35; } }
     @keyframes fn-new { from { background: color-mix(in srgb, var(--accent) 35%, transparent); } }
@@ -2683,7 +2720,51 @@ function renderPage(c, origin, page) {
       // Auto-refresh of "Recent matches": while switched on (remembered in the browser), the list is
       // reloaded every minute from /fortnite/recent, paused while the tab is in the background.
       // New entries light up briefly.
-      const button = document.querySelector(".fn-live");
+      // The owner's "5-min checks" switch (fortnite.js): switched on, it is kept going by activity on
+      // the page (clicks, keys, scrolling – reported at most every 10 minutes) and runs out 2 hours
+      // after the last one; the label follows when that happens with the page open.
+      const fast = document.querySelector(".fn-fast");
+      if (fast) {
+        let fastOn = fast.getAttribute("aria-pressed") === "true";
+        let reported = Date.now(); // opening the page counted already
+        let expiry = null;
+        const fastLabel = (until) => {
+          fast.setAttribute("aria-pressed", String(fastOn));
+          fast.lastChild.textContent = fastOn ? "5-min checks on" : "5-min checks";
+          const end = fastOn && until ? new Date(until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+          fast.title = fastOn
+            ? "Fortnite is checked every 5 minutes, also without the Discord status. Turns off at " + end + " unless you're active on the site – click to stop now"
+            : "Check Fortnite every 5 minutes instead of hourly, e.g. when playing without the Discord status (only you see this)";
+          clearTimeout(expiry);
+          if (fastOn && until) expiry = setTimeout(() => send({}), Math.max(0, until - Date.now()) + 5000);
+        };
+        const send = async (body) => {
+          try {
+            const res = await fetch("/admin/fortnite/live", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+            const state = await res.json();
+            if (!res.ok) throw new Error(state.error || String(res.status));
+            fastOn = state.on;
+            fastLabel(state.until);
+          } catch (err) {
+            fast.title = "Couldn't reach the site: " + err.message;
+          }
+        };
+        fast.addEventListener("click", async () => {
+          fast.disabled = true;
+          reported = Date.now();
+          await send({ on: !fastOn });
+          fast.disabled = false;
+        });
+        const active = () => {
+          if (!fastOn || Date.now() - reported < 600000) return;
+          reported = Date.now();
+          send({ touch: true });
+        };
+        for (const type of ["pointerdown", "keydown", "scroll", "focus"]) addEventListener(type, active, { passive: true });
+        fastLabel(Number(fast.dataset.until) || null);
+        fast.hidden = false;
+      }
+      const button = document.querySelector(".fn-auto");
       const list = document.querySelector(".fn-recent-list");
       if (!button || !list) return;
       let on = false;
