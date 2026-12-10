@@ -19,6 +19,8 @@ import { sameSecret } from "./presence.js";
 const SETTINGS = {
   // Bot lobbies: the bot sits in, gets ready with the owner and joins the queue. false = locked.
   botLobbies: { values: [true, false], fallback: true },
+  // Bot lobbies: stay in the party while searching, or leave 3 s after the search started.
+  queueLeave: { values: ["stay", "leave"], fallback: "stay" },
   // Copy the owner's outfit, backpack and pickaxe whenever they change.
   copyOutfit: { values: [true, false], fallback: false },
   // Who may use the chat commands (!skin, !emote, …); admin commands (!kick, …) always need admin.
@@ -364,6 +366,8 @@ function botPage(ui, hasToken) {
         <div class="lb-settings">
           <label class="lb-lock"><span><strong>Bot-Lobbys</strong><small>Erlaubt: der Bot sitzt nicht aus, wird mit dir bereit und geht mit in die Warteschlange. Gesperrt: er sitzt aus und reagiert nicht auf !ready.</small></span>
             ${select("botLobbies", [["true", "erlaubt"], ["false", "gesperrt"]])}</label>
+          <label><span>Bei Matchmaking-Start<small>Findet die Suche kein Match, „Gruppe verlassen“ ausprobieren: der Bot geht 3 Sekunden nach Suchbeginn.</small></span>
+            ${select("queueLeave", [["stay", "in der Gruppe bleiben"], ["leave", "Gruppe verlassen"]])}</label>
           <label><span>Dein Outfit automatisch kopieren<small>Outfit, Rucksack und Spitzhacke, sobald du sie änderst (bist du nicht in der Gruppe: von einem Admin)</small></span>
             ${select("copyOutfit", [["false", "aus"], ["true", "an"]])}</label>
           <label><span>Chat-Befehle<small>!skin, !emote, !backpack, !pickaxe, !ready, !copy, !help …</small></span>
