@@ -1087,8 +1087,15 @@ function renderRecentList(recent, anim) {
     return `<p class="empty-note"${anim()}>No matches tracked yet – the next one shows up here a few minutes after it ends.</p>`;
   }
   const plural = (n, one, many = `${one}s`) => `${compactNumber(n)} ${n === 1 ? one : many}`;
-  const rows = recent.slice(0, 15).map((m) => {
+  const rows = recent.slice(0, 15).map((m, i) => {
     const mode = FN_MODE_ONE[m.mode] ?? m.mode;
+    // Epic counts the minutes of the whole match, also the part before joining it (Infinite Royale
+    // drops players into running matches). A match can't have lasted longer than the time since the
+    // previous one arrived, so the duration is capped there and marked as approximate.
+    const older = recent[i + 1];
+    const gap = older ? Math.max(1, Math.round((m.at - older.at) / 60_000)) : Infinity;
+    const capped = m.minutes > gap;
+    const duration = m.minutes > 0 ? (capped ? `~${listenTime(gap * 60_000)}` : listenTime(m.minutes * 60_000)) : "";
     const single = m.matches === 1;
     const place = m.top === 1 ? "Victory Royale" : m.top ? `Top ${m.top}` : "";
     const badge = m.wins > 0 ? "👑" : m.top ? "🏅" : "🎮";
@@ -1096,13 +1103,13 @@ function renderRecentList(recent, anim) {
     const sub = [
       single ? "" : plural(m.wins, "win"),
       plural(m.kills, "kill"),
-      m.minutes > 0 ? listenTime(m.minutes * 60_000) : "",
+      duration,
       FN_INPUTS[m.input] ?? "",
     ].filter(Boolean).join(" · ");
     const when = Date.now() - m.at < 86_400_000 ? timeAgo(m.at) : localDateTime(m.at);
     return `<li data-at="${m.at}"><div class="top-row${m.wins > 0 ? " fn-win" : ""}">
         <span class="cover cover-empty" aria-hidden="true">${badge}</span>
-        <span class="now-text"><span class="now-title">${esc(title)}</span><span class="now-sub">${esc(sub)}</span></span>
+        <span class="now-text"><span class="now-title">${esc(title)}</span><span class="now-sub"${capped ? ` title="${esc(`Epic counts ${listenTime(m.minutes * 60_000)}, the whole match from its start – at most ${listenTime(gap * 60_000)} since the previous match`)}"` : ""}>${esc(sub)}</span></span>
         <span class="plays" title="${esc(localDateTime(m.at))}">${esc(when)}</span>
       </div></li>`;
   });
