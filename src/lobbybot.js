@@ -51,10 +51,12 @@ function cleanSettings(raw) {
   return out;
 }
 
-const ACTIONS = new Set(["join", "invite", "leave", "ready", "unready", "cosmetic", "clearEmote", "copy", "kick", "promote", "addFriend", "acceptFriend", "removeFriend"]);
+const ACTIONS = new Set(["join", "invite", "leave", "ready", "unready", "cosmetic", "clearEmote", "copy", "kick", "promote", "addFriend", "acceptFriend", "removeFriend", "debug"]);
 const KINDS = new Set(["outfit", "backpack", "pickaxe", "emote"]);
 const LOG_KEEP = 40;
 const MAX_MESSAGE = 64 * 1024;
+// Debug snapshots (all party metadata + recent changes) are bigger; only the latest one is kept.
+const MAX_DEBUG = 1024 * 1024;
 
 export class LobbyBot extends DurableObject {
   constructor(ctx, env) {
@@ -76,9 +78,14 @@ export class LobbyBot extends DurableObject {
   }
 
   async webSocketMessage(ws, raw) {
-    if (typeof raw !== "string" || raw.length > MAX_MESSAGE) return;
+    if (typeof raw !== "string" || raw.length > MAX_DEBUG) return;
     let msg;
     try { msg = JSON.parse(raw); } catch { return; }
+    if (msg?.type === "debug" && msg.snapshot && typeof msg.snapshot === "object") {
+      await this.ctx.storage.put({ debug: JSON.stringify(msg.snapshot), debugAt: { at: Date.now(), reason: String(msg.snapshot.reason ?? "").slice(0, 100) } });
+      return;
+    }
+    if (raw.length > MAX_MESSAGE) return;
     if (msg?.type === "status" && msg.status && typeof msg.status === "object") {
       await this.ctx.storage.put("status", { ...msg.status, at: Date.now() });
     } else if (msg?.type === "log" && msg.text) {
@@ -107,15 +114,20 @@ export class LobbyBot extends DurableObject {
 
   // ----- called by the admin routes (RPC) -----
   async getState() {
-    const got = await this.ctx.storage.get(["status", "log", "connectedAt", "disconnectedAt"]);
+    const got = await this.ctx.storage.get(["status", "log", "connectedAt", "disconnectedAt", "debugAt"]);
     return {
       online: Boolean(this.socket()),
       status: got.get("status") ?? null,
       log: got.get("log") ?? [],
       connectedAt: got.get("connectedAt") ?? null,
       disconnectedAt: got.get("disconnectedAt") ?? null,
+      debugAt: got.get("debugAt") ?? null,
       settings: await this.settings(),
     };
+  }
+
+  async getDebug() {
+    return (await this.ctx.storage.get("debug")) ?? null;
   }
 
   async command(cmd) {
@@ -171,6 +183,11 @@ export async function lobbybotAdmin(request, env, ctx, ui, url) {
   if (request.method === "GET") {
     if (pathname === "/admin/lobbybot") return ui.render(botPage(ui, Boolean(env.LOBBYBOT_TOKEN)));
     if (pathname === "/admin/lobbybot/state") return json(await stub(env).getState());
+    if (pathname === "/admin/lobbybot/debug") {
+      const debug = await stub(env).getDebug();
+      if (!debug) return json({ error: "Noch kein Debug-Stand." }, 404);
+      return new Response(debug, { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+    }
     if (pathname === "/admin/lobbybot/cosmetics") {
       const q = (url.searchParams.get("q") || "").trim().slice(0, 60);
       const kind = url.searchParams.get("kind") || "outfit";
@@ -306,6 +323,8 @@ function botPage(ui, hasToken) {
           <button class="auth-btn secondary small" type="button" data-action="clearEmote">Emote stoppen</button>
           <button class="auth-btn danger small" type="button" data-action="leave">Gruppe verlassen</button>
         </div>
+        <p class="hint">Fehlersuche: <button class="auth-btn secondary small" type="button" data-action="debug" title="Der Bot schickt alle Gruppendaten und die letzten Änderungen an die Website – am besten während einer laufenden Suche">Debug-Stand speichern</button>
+          <a id="debug-link" href="/admin/lobbybot/debug" target="_blank" rel="noopener" hidden>Letzten ansehen</a> <span id="debug-at"></span></p>
         <p class="auth-msg" id="msg" role="status" aria-live="polite"></p>
       </section>
 
@@ -457,6 +476,8 @@ function draw() {
     if (document.activeElement !== sel) sel.value = String(s.settings[sel.dataset.setting]);
   }
   for (const b of document.querySelectorAll("[data-action]")) b.disabled = !s.online;
+  $("debug-link").hidden = !s.debugAt;
+  $("debug-at").textContent = s.debugAt ? "(" + time(s.debugAt.at) + (s.debugAt.reason ? ", " + s.debugAt.reason : "") + ")" : "";
 }
 async function saveSettings(changes, done) {
   try {
@@ -500,7 +521,7 @@ async function command(body, label) {
     setTimeout(load, 1200);
   } catch (err) { say(err.message, true); }
 }
-const LABELS = { addFriend: "Freundschaftsanfrage", acceptFriend: "Annehmen", removeFriend: "Entfernen", join: "Zu dir kommen", invite: "Einladung", ready: "Bereit", unready: "Nicht bereit", copy: "Outfit kopieren", clearEmote: "Emote stoppen", leave: "Gruppe verlassen", kick: "Kicken", promote: "Leiter übergeben" };
+const LABELS = { addFriend: "Freundschaftsanfrage", acceptFriend: "Annehmen", removeFriend: "Entfernen", join: "Zu dir kommen", invite: "Einladung", ready: "Bereit", unready: "Nicht bereit", copy: "Outfit kopieren", clearEmote: "Emote stoppen", leave: "Gruppe verlassen", debug: "Debug-Stand", kick: "Kicken", promote: "Leiter übergeben" };
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-action]");
   if (b) return command({ action: b.dataset.action }, LABELS[b.dataset.action]);
