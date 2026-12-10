@@ -21,15 +21,33 @@ const SETTINGS = {
   botLobbies: { values: [true, false], fallback: true },
   // Copy the owner's outfit, backpack and pickaxe whenever they change.
   copyOutfit: { values: [true, false], fallback: false },
-  // Who may use the chat commands (!skin, !emote, …).
-  commands: { values: ["owner", "party", "off"], fallback: "owner" },
+  // Who may use the chat commands (!skin, !emote, …); admin commands (!kick, …) always need admin.
+  commands: { values: ["owner", "admins", "party", "off"], fallback: "owner" },
   // Whose friend requests are accepted automatically.
-  friends: { values: ["owner", "all"], fallback: "owner" },
+  friends: { values: ["owner", "admins", "all"], fallback: "owner" },
   // Whose party invites and join requests are accepted.
-  invites: { values: ["owner", "friends"], fallback: "owner" },
+  invites: { values: ["owner", "admins", "friends"], fallback: "owner" },
 };
-const cleanSettings = (raw) => Object.fromEntries(Object.entries(SETTINGS).map(([key, { values, fallback }]) =>
-  [key, values.includes(raw?.[key]) ? raw[key] : fallback]));
+const COSMETIC_ID = /^[\w.-]{2,100}$/;
+const validName = (n) => n.length >= 2 && n.length <= 40 && !/[\u0000-\u001f\u007f]/.test(n);
+const MAX_ADMINS = 25;
+// Plus defaults ({ outfit, backpack, pickaxe, emote }: worn on start and in an empty party) and
+// admins (Epic names; the bot resolves them).
+function cleanSettings(raw) {
+  const out = Object.fromEntries(Object.entries(SETTINGS).map(([key, { values, fallback }]) =>
+    [key, values.includes(raw?.[key]) ? raw[key] : fallback]));
+  out.defaults = Object.fromEntries([...KINDS].map((k) => {
+    const id = raw?.defaults?.[k];
+    return [k, typeof id === "string" && COSMETIC_ID.test(id) ? id : null];
+  }));
+  const names = new Map();
+  for (const n of Array.isArray(raw?.admins) ? raw.admins : []) {
+    const name = String(n ?? "").trim();
+    if (validName(name) && !names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
+  }
+  out.admins = [...names.values()].slice(0, MAX_ADMINS);
+  return out;
+}
 
 const ACTIONS = new Set(["join", "invite", "leave", "ready", "unready", "cosmetic", "clearEmote", "copy", "kick", "promote", "addFriend", "acceptFriend", "removeFriend"]);
 const KINDS = new Set(["outfit", "backpack", "pickaxe", "emote"]);
@@ -165,7 +183,7 @@ export async function lobbybotAdmin(request, env, ctx, ui, url) {
     if (!ACTIONS.has(body.action)) return json({ error: "Unbekannte Aktion." }, 400);
     const cmd = { action: body.action };
     if (body.action === "cosmetic") {
-      if (!KINDS.has(body.kind) || !/^[\w.-]{2,100}$/.test(String(body.id ?? ""))) return json({ error: "Ungültiges Cosmetic." }, 400);
+      if (!KINDS.has(body.kind) || !COSMETIC_ID.test(String(body.id ?? ""))) return json({ error: "Ungültiges Cosmetic." }, 400);
       Object.assign(cmd, { kind: body.kind, id: String(body.id) });
     }
     if (body.action === "kick" || body.action === "promote") {
@@ -179,7 +197,7 @@ export async function lobbybotAdmin(request, env, ctx, ui, url) {
     if (body.action === "addFriend") {
       // Epic display names: 3–16 characters; a bit of slack, no control characters.
       const name = String(body.name ?? "").trim();
-      if (name.length < 2 || name.length > 40 || /[\u0000-\u001f\u007f]/.test(name)) return json({ error: "Ungültiger Name." }, 400);
+      if (!validName(name)) return json({ error: "Ungültiger Name." }, 400);
       cmd.name = name;
     }
     const result = await stub(env).command(cmd);
@@ -224,6 +242,14 @@ const STYLE = `
   .lb-friends .dot { width: 8px; height: 8px; border-radius: 50%; background: rgba(255, 255, 255, .25); flex: none; }
   .lb-friends .dot.on { background: var(--accent); }
   .lb-sub { font-weight: 600; margin: 14px 0 0; font-size: .9rem; }
+  .lb-slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; margin-top: 8px; }
+  .lb-slot { position: relative; text-align: center; font-size: .78rem; padding: 8px; border-radius: 12px; background: rgba(255, 255, 255, .05); }
+  .lb-slot img, .lb-slot .lb-icon { width: 64px; height: 64px; margin: 0 auto 4px; display: block; }
+  .lb-slot button { position: absolute; top: 4px; right: 4px; font: inherit; line-height: 1; padding: 2px 7px; border-radius: 99px; cursor: pointer;
+    color: var(--text); background: rgba(0, 0, 0, .5); border: 1px solid rgba(255, 255, 255, .2); }
+  /* Feedback as a toast at the bottom, visible from every section */
+  #msg:not(:empty) { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 20; max-width: calc(100vw - 32px);
+    padding: 8px 16px; border-radius: 99px; background: rgba(10, 14, 20, .92); border: 1px solid rgba(255, 255, 255, .18); }
   .lb-log { list-style: none; margin: 0; padding: 0; font-size: .82rem; max-height: 260px; overflow: auto; }
   .lb-log li { padding: 5px 0; border-top: 1px solid rgba(255, 255, 255, .08); }
   .lb-log li.bad { color: #ff8a8a; }
@@ -291,7 +317,32 @@ function botPage(ui, hasToken) {
           <input type="text" id="q" placeholder="Name, z. B. Renegade Raider" autocomplete="off" aria-label="Suche">
           <button class="auth-btn small" type="submit">Suchen</button>
         </form>
+        <p class="row" style="margin-top:10px"><span class="hint">Klick auf ein Ergebnis:</span>
+          <select class="auth-select" id="clickmode" aria-label="Klick auf ein Ergebnis">
+            <option value="wear">jetzt anziehen</option><option value="default">als Standard setzen</option><option value="both">beides</option>
+          </select></p>
         <div class="lb-results" id="results"></div>
+      </section>
+
+      <section class="auth-card">
+        <h2>Standard-Loadout</h2>
+        <p class="hint">Zieht der Bot beim Start an und sobald außer ihm niemand mehr in der Gruppe ist (auch per <code>!default</code>). Leere Plätze bleiben, wie sie sind; ohne Standard-Emote hört ein laufendes auf.</p>
+        <div class="lb-slots" id="defaults"></div>
+        <p class="row" style="margin-top:12px">
+          <button class="auth-btn secondary small" type="button" id="take-current">Aktuelles Loadout des Bots übernehmen</button>
+        </p>
+      </section>
+
+      <section class="auth-card">
+        <h2>Rollen</h2>
+        <p><strong>Besitzer:</strong> <span id="owner-name">–</span> <span class="hint">(config.json des Bots)</span></p>
+        <p class="lb-sub">Admins</p>
+        <ul class="lb-friends" id="admins"><li class="hint">Noch keine</li></ul>
+        <form class="lb-search" id="addadmin" style="margin-top:8px">
+          <input type="text" id="adminname" placeholder="Epic-Name" maxlength="40" autocomplete="off" aria-label="Epic-Name des Admins">
+          <button class="auth-btn small" type="submit">Als Admin hinzufügen</button>
+        </form>
+        <p class="hint">Admins dürfen je nach Einstellung Chat-Befehle nutzen, dazu immer <code>!leave</code>, <code>!default</code> und als Gruppenleiter <code>!kick</code> / <code>!promote</code> (nicht gegen dich). Der Bot folgt ihrem Bereit-Status und Outfit, wenn du nicht in der Gruppe bist. Die Website steuert nur der Besitzer.</p>
       </section>
 
       <section class="auth-card">
@@ -313,14 +364,14 @@ function botPage(ui, hasToken) {
         <div class="lb-settings">
           <label class="lb-lock"><span><strong>Bot-Lobbys</strong><small>Erlaubt: der Bot sitzt nicht aus, wird mit dir bereit und geht mit in die Warteschlange. Gesperrt: er sitzt aus und reagiert nicht auf !ready.</small></span>
             ${select("botLobbies", [["true", "erlaubt"], ["false", "gesperrt"]])}</label>
-          <label><span>Dein Outfit automatisch kopieren<small>Outfit, Rucksack und Spitzhacke, sobald du sie änderst</small></span>
+          <label><span>Dein Outfit automatisch kopieren<small>Outfit, Rucksack und Spitzhacke, sobald du sie änderst (bist du nicht in der Gruppe: von einem Admin)</small></span>
             ${select("copyOutfit", [["false", "aus"], ["true", "an"]])}</label>
           <label><span>Chat-Befehle<small>!skin, !emote, !backpack, !pickaxe, !ready, !copy, !help …</small></span>
-            ${select("commands", [["owner", "nur ich"], ["party", "alle in der Gruppe"], ["off", "aus"]])}</label>
+            ${select("commands", [["owner", "nur ich"], ["admins", "ich und Admins"], ["party", "alle in der Gruppe"], ["off", "aus"]])}</label>
           <label><span>Freundschaftsanfragen annehmen</span>
-            ${select("friends", [["owner", "nur von mir"], ["all", "von allen"]])}</label>
+            ${select("friends", [["owner", "nur von mir"], ["admins", "von mir und Admins"], ["all", "von allen"]])}</label>
           <label><span>Gruppen-Einladungen annehmen<small>auch Beitrittsanfragen</small></span>
-            ${select("invites", [["owner", "nur von mir"], ["friends", "von allen Freunden des Bots"]])}</label>
+            ${select("invites", [["owner", "nur von mir"], ["admins", "von mir und Admins"], ["friends", "von allen Freunden des Bots"]])}</label>
         </div>
         <p class="hint">Gilt sofort, auch wenn der Bot gerade offline ist (dann beim nächsten Verbinden). Der Bot-Account ist ein eigener Zweit-Account; Epic kann ihn jederzeit einschränken.</p>
       </section>
@@ -365,7 +416,7 @@ function draw() {
   const members = (s.online && st.party && st.party.members) || [];
   $("members").innerHTML = members.length ? members.map((m) =>
     "<li>" + (m.outfit ? '<img src="' + icon(m.outfit) + '" alt="" loading="lazy">' : '<span class="lb-icon"></span>') +
-    '<span class="who">' + (m.leader ? "👑 " : "") + esc(m.name || m.id) + (m.bot ? ' <span class="tag">Bot</span>' : m.owner ? ' <span class="tag">Du</span>' : "") +
+    '<span class="who">' + (m.leader ? "👑 " : "") + esc(m.name || m.id) + (m.bot ? ' <span class="tag">Bot</span>' : m.owner ? ' <span class="tag">Du</span>' : m.admin ? ' <span class="tag">Admin</span>' : "") +
     "<small>" + (m.sittingOut ? "sitzt aus" : m.ready ? "bereit" : "nicht bereit") + "</small></span>" +
     (st.party.botIsLeader && !m.bot ? '<button class="auth-btn secondary small" type="button" data-member="' + esc(m.id) + '" data-do="promote">Leiter</button><button class="auth-btn danger small" type="button" data-member="' + esc(m.id) + '" data-do="kick">Kicken</button>' : "") +
     "</li>").join("") : '<li class="hint">' + (s.online ? "Allein in seiner Gruppe" : "–") + "</li>";
@@ -380,13 +431,45 @@ function draw() {
   $("outgoing").innerHTML = outgoing.map((p) => row(p, btn("removeFriend", p.id, "Zurückziehen", "secondary"))).join("");
   const friends = ((s.online && st.friendList) || []).slice().sort((a, b) => (b.online - a.online) || String(a.name).localeCompare(String(b.name)));
   $("friends").innerHTML = friends.length
-    ? friends.map((f) => row(f, f.owner ? "" : btn("removeFriend", f.id, "Entfernen", "danger"))).join("")
+    ? friends.map((f) => row({ ...f, name: f.name + (f.owner ? " (du)" : "") }, f.owner ? "" :
+        '<button class="auth-btn secondary small" type="button" data-admin="' + esc(f.name) + '" data-on="' + (f.admin ? "0" : "1") + '">' + (f.admin ? "Admin entfernen" : "Zum Admin") + "</button>" +
+        btn("removeFriend", f.id, "Entfernen", "danger"))).join("")
     : '<li class="hint">' + (s.online ? "Noch keine Freunde" : "–") + "</li>";
+  const d = s.settings.defaults || {};
+  $("defaults").innerHTML = [["outfit", "Outfit"], ["backpack", "Rücken"], ["pickaxe", "Spitzhacke"], ["emote", "Emote"]].map(([k, l]) =>
+    '<div class="lb-slot">' + (d[k] ? '<img src="' + icon(d[k]) + '" alt="" loading="lazy"><button type="button" data-clear="' + k + '" title="Entfernen" aria-label="' + l + ' entfernen">×</button>' : '<span class="lb-icon"></span>') +
+    "<span>" + l + (d[k] ? "" : " – leer") + "</span></div>").join("");
+  $("take-current").disabled = !(s.online && st.me);
+  $("owner-name").textContent = st.owner || "–";
+  const admins = s.settings.admins || [];
+  const resolved = new Map((st.admins || []).map((a) => [String(a.name).toLowerCase(), a]));
+  $("admins").innerHTML = admins.length ? admins.map((name) => {
+    const a = resolved.get(name.toLowerCase());
+    return '<li><span class="who">' + esc(name) + (a && a.missing ? ' <span class="hint">– nicht gefunden</span>' : "") + "</span>" +
+      '<button class="auth-btn danger small" type="button" data-admin="' + esc(name) + '" data-on="0">Entfernen</button></li>';
+  }).join("") : '<li class="hint">Noch keine</li>';
   $("log").innerHTML = s.log.length ? s.log.map((e) => '<li class="' + (e.bad ? "bad" : "") + '"><time>' + time(e.at) + "</time>" + esc(e.text) + "</li>").join("") : '<li class="hint">Noch nichts</li>';
   for (const sel of document.querySelectorAll("[data-setting]")) {
     if (document.activeElement !== sel) sel.value = String(s.settings[sel.dataset.setting]);
   }
   for (const b of document.querySelectorAll("[data-action]")) b.disabled = !s.online;
+}
+async function saveSettings(changes, done) {
+  try {
+    const res = await post("/admin/lobbybot/settings", changes);
+    if (state) { state.settings = res.settings; draw(); }
+    say(done);
+  } catch (err) { say(err.message, true); }
+}
+function setAdmin(name, on) {
+  const list = (state && state.settings.admins) || [];
+  const rest = list.filter((n) => n.toLowerCase() !== name.toLowerCase());
+  saveSettings({ admins: on ? rest.concat([name]) : rest }, on ? name + " ist jetzt Admin." : name + " ist kein Admin mehr.");
+}
+function setDefault(kind, id) {
+  const d = Object.assign({}, (state && state.settings.defaults) || {});
+  d[kind] = id;
+  saveSettings({ defaults: d }, id ? "Als Standard gespeichert." : "Standard entfernt.");
 }
 async function load() {
   try {
@@ -398,7 +481,14 @@ async function load() {
     $("online").textContent = "Status nicht abrufbar: " + err.message;
   }
 }
-function say(text, bad) { const el = $("msg"); el.textContent = text; el.classList.toggle("bad", !!bad); }
+let sayTimer = null;
+function say(text, bad) {
+  const el = $("msg");
+  el.textContent = text;
+  el.classList.toggle("bad", !!bad);
+  clearTimeout(sayTimer);
+  sayTimer = setTimeout(() => { el.textContent = ""; }, bad ? 7000 : 3500);
+}
 async function command(body, label) {
   try {
     await post("/admin/lobbybot/command", body);
@@ -424,19 +514,36 @@ document.addEventListener("click", (e) => {
     armed = null;
     return command({ action: f.dataset.do, id: f.dataset.friend }, LABELS[f.dataset.do]);
   }
+  const a = e.target.closest("[data-admin]");
+  if (a) return setAdmin(a.dataset.admin, a.dataset.on === "1");
+  const x = e.target.closest("[data-clear]");
+  if (x) return setDefault(x.dataset.clear, null);
   const c = e.target.closest("[data-cosmetic]");
-  if (c) return command({ action: "cosmetic", kind: c.dataset.kind, id: c.dataset.cosmetic }, c.title);
+  if (c) {
+    const mode = $("clickmode").value;
+    if (mode !== "wear") setDefault(c.dataset.kind, c.dataset.cosmetic);
+    if (mode !== "default") command({ action: "cosmetic", kind: c.dataset.kind, id: c.dataset.cosmetic }, c.title);
+    return;
+  }
 });
 for (const sel of document.querySelectorAll("[data-setting]")) {
   sel.addEventListener("change", async () => {
     const v = sel.value === "true" ? true : sel.value === "false" ? false : sel.value;
-    try {
-      const res = await post("/admin/lobbybot/settings", { [sel.dataset.setting]: v });
-      if (state) { state.settings = res.settings; draw(); }
-      say("Einstellung gespeichert.");
-    } catch (err) { say(err.message, true); }
+    saveSettings({ [sel.dataset.setting]: v }, "Einstellung gespeichert.");
   });
 }
+$("addadmin").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const name = $("adminname").value.trim();
+  if (name.length < 2) return;
+  setAdmin(name, true);
+  $("adminname").value = "";
+});
+$("take-current").addEventListener("click", () => {
+  const me = state && state.status && state.status.me;
+  if (!me) return;
+  saveSettings({ defaults: { outfit: me.outfit || null, backpack: me.backpack || null, pickaxe: me.pickaxe || null, emote: me.emote || null } }, "Aktuelles Loadout ist jetzt Standard.");
+});
 $("addfriend").addEventListener("submit", (e) => {
   e.preventDefault();
   const name = $("friendname").value.trim();
