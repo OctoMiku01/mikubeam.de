@@ -42,6 +42,9 @@ function cleanSettings(raw) {
     const id = raw?.defaults?.[k];
     return [k, typeof id === "string" && COSMETIC_ID.test(id) ? id : null];
   }));
+  // The chosen style per default slot (only while that slot is set).
+  out.defaultStyles = Object.fromEntries([...STYLE_KINDS].map((k) =>
+    [k, out.defaults[k] ? cleanStyles(raw?.defaultStyles?.[k]) : []]));
   const names = new Map();
   for (const n of Array.isArray(raw?.admins) ? raw.admins : []) {
     const name = String(n ?? "").trim();
@@ -53,6 +56,15 @@ function cleanSettings(raw) {
 
 const ACTIONS = new Set(["join", "invite", "leave", "cosmetic", "clearEmote", "copy", "kick", "promote", "addFriend", "acceptFriend", "removeFriend", "debug"]);
 const KINDS = new Set(["outfit", "backpack", "pickaxe", "emote"]);
+// Styles: per style channel of the cosmetic (in Fortnite-API's order) the index of the chosen option.
+const STYLE_KINDS = new Set(["outfit", "backpack", "pickaxe"]);
+const MAX_CHANNELS = 16;
+function cleanStyles(raw) {
+  if (!Array.isArray(raw)) return [];
+  const styles = raw.slice(0, MAX_CHANNELS).map((v) => (Number.isInteger(v) && v >= 0 && v < 256 ? v : 0));
+  while (styles.length && styles.at(-1) === 0) styles.pop();
+  return styles;
+}
 const LOG_KEEP = 40;
 const MAX_MESSAGE = 64 * 1024;
 // Debug snapshots (all party metadata + recent changes) are bigger; only the latest one is kept.
@@ -162,13 +174,20 @@ const json = (data, status = 200) => Response.json(data, { status, headers: { "c
 async function searchCosmetics(q, kind, ctx) {
   const url = `https://fortnite-api.com/v2/cosmetics/br/search/all?${new URLSearchParams({ name: q, matchMethod: "contains", type: kind })}`;
   const cache = caches.default;
-  const key = new Request(url);
+  const key = new Request(url + "&_v=2"); // _v: the cached shape (2 = with styles)
   let res = await cache.match(key);
   if (!res) {
     const upstream = await fetch(url, { headers: { "user-agent": "mikubeam.de" }, signal: AbortSignal.timeout(8000) });
     // 404 = nothing found
     const body = upstream.ok ? await upstream.json() : { data: [] };
-    const items = (body.data ?? []).slice(0, 48).map((c) => ({ id: c.id, name: c.name, icon: c.images?.smallIcon ?? c.images?.icon ?? null }));
+    const items = (body.data ?? []).slice(0, 48).map((c) => ({
+      id: c.id, name: c.name, icon: c.images?.smallIcon ?? c.images?.icon ?? null,
+      // Style channels: name and options (name, picture); the index is what the bot sends.
+      styles: (c.variants ?? []).slice(0, MAX_CHANNELS).map((v) => ({
+        name: v.type || v.channel || "Stil",
+        options: (v.options ?? []).slice(0, 64).map((o) => ({ name: o.name || o.tag || "?", image: o.image ?? null })),
+      })),
+    }));
     res = Response.json(items, { headers: { "cache-control": "public, max-age=86400" } });
     if (upstream.ok || upstream.status === 404) ctx.waitUntil(cache.put(key, res.clone()));
   }
@@ -204,6 +223,7 @@ export async function lobbybotAdmin(request, env, ctx, ui, url) {
     if (body.action === "cosmetic") {
       if (!KINDS.has(body.kind) || !COSMETIC_ID.test(String(body.id ?? ""))) return json({ error: "Ungültiges Cosmetic." }, 400);
       Object.assign(cmd, { kind: body.kind, id: String(body.id) });
+      if (STYLE_KINDS.has(body.kind)) cmd.styles = cleanStyles(body.styles);
     }
     if (body.action === "kick" || body.action === "promote") {
       if (!/^[0-9a-f]{32}$/i.test(String(body.member ?? ""))) return json({ error: "Ungültiges Mitglied." }, 400);
@@ -250,6 +270,9 @@ const STYLE = `
     background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .12); display: flex; flex-direction: column; align-items: center; gap: 4px; }
   .lb-results button:hover { border-color: var(--accent); }
   .lb-results img { width: 64px; height: 64px; object-fit: contain; }
+  .lb-results button.on, .lb-styles button.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+  .lb-styles { margin-top: 14px; padding: 12px; border-radius: 12px; background: rgba(255, 255, 255, .04); }
+  .lb-styles .lb-results { margin-top: 6px; }
   .lb-settings { display: grid; gap: 12px; }
   .lb-settings label { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; }
   .lb-settings label > span small { display: block; opacity: .6; font-size: .8rem; }
@@ -339,8 +362,9 @@ function botPage(ui, hasToken) {
         <p class="row" style="margin-top:10px"><span class="hint">Klick auf ein Ergebnis:</span>
           <select class="auth-select" id="clickmode" aria-label="Klick auf ein Ergebnis">
             <option value="wear">jetzt anziehen</option><option value="default">als Standard setzen</option><option value="both">beides</option>
-          </select></p>
+          </select> <span class="hint">Hat es Stile, kannst du sie darunter wählen.</span></p>
         <div class="lb-results" id="results"></div>
+        <div class="lb-styles" id="styles" hidden></div>
       </section>
 
       <section class="auth-card">
@@ -385,7 +409,7 @@ function botPage(ui, hasToken) {
             ${select("sitOut", [["onReady", "sobald jemand bereit ist"], ["always", "immer"]])}</label>
           <label><span>Dein Outfit automatisch kopieren<small>Outfit, Rucksack und Spitzhacke, sobald du sie änderst (bist du nicht in der Gruppe: von einem Admin)</small></span>
             ${select("copyOutfit", [["false", "aus"], ["true", "an"]])}</label>
-          <label><span>Chat-Befehle<small>!skin, !emote, !backpack, !pickaxe, !copy, !help …</small></span>
+          <label><span>Chat-Befehle<small>!skin, !emote, !backpack, !pickaxe, !style, !copy, !help … – Stile: !skin renegade raider | checkered</small></span>
             ${select("commands", [["owner", "nur ich"], ["admins", "ich und Admins"], ["party", "alle in der Gruppe"], ["off", "aus"]])}</label>
           <label><span>Freundschaftsanfragen annehmen</span>
             ${select("friends", [["owner", "nur von mir"], ["admins", "von mir und Admins"], ["all", "von allen"]])}</label>
@@ -487,10 +511,12 @@ function setAdmin(name, on) {
   const rest = list.filter((n) => n.toLowerCase() !== name.toLowerCase());
   saveSettings({ admins: on ? rest.concat([name]) : rest }, on ? name + " ist jetzt Admin." : name + " ist kein Admin mehr.");
 }
-function setDefault(kind, id) {
+function setDefault(kind, id, styles) {
   const d = Object.assign({}, (state && state.settings.defaults) || {});
+  const ds = Object.assign({}, (state && state.settings.defaultStyles) || {});
   d[kind] = id;
-  saveSettings({ defaults: d }, id ? "Als Standard gespeichert." : "Standard entfernt.");
+  if (kind in ds || styles) ds[kind] = styles || [];
+  saveSettings({ defaults: d, defaultStyles: ds }, id ? "Als Standard gespeichert." : "Standard entfernt.");
 }
 async function load() {
   try {
@@ -541,10 +567,18 @@ document.addEventListener("click", (e) => {
   if (x) return setDefault(x.dataset.clear, null);
   const c = e.target.closest("[data-cosmetic]");
   if (c) {
-    const mode = $("clickmode").value;
-    if (mode !== "wear") setDefault(c.dataset.kind, c.dataset.cosmetic);
-    if (mode !== "default") command({ action: "cosmetic", kind: c.dataset.kind, id: c.dataset.cosmetic }, c.title);
-    return;
+    const item = found.find((i) => i.id === c.dataset.cosmetic);
+    if (!item) return;
+    picked = { kind: c.dataset.kind, item, styles: [] };
+    for (const b of $("results").children) b.classList.toggle("on", b === c);
+    drawStyles();
+    return apply();
+  }
+  const o = e.target.closest("[data-channel]");
+  if (o && picked) {
+    picked.styles[+o.dataset.channel] = +o.dataset.option;
+    drawStyles();
+    return apply();
   }
 });
 for (const sel of document.querySelectorAll("[data-setting]")) {
@@ -563,7 +597,7 @@ $("addadmin").addEventListener("submit", (e) => {
 $("take-current").addEventListener("click", () => {
   const me = state && state.status && state.status.me;
   if (!me) return;
-  saveSettings({ defaults: { outfit: me.outfit || null, backpack: me.backpack || null, pickaxe: me.pickaxe || null, emote: me.emote || null } }, "Aktuelles Loadout ist jetzt Standard.");
+  saveSettings({ defaults: { outfit: me.outfit || null, backpack: me.backpack || null, pickaxe: me.pickaxe || null, emote: me.emote || null }, defaultStyles: me.styles || {} }, "Aktuelles Loadout ist jetzt Standard.");
 });
 $("addfriend").addEventListener("submit", (e) => {
   e.preventDefault();
@@ -572,6 +606,32 @@ $("addfriend").addEventListener("submit", (e) => {
   command({ action: "addFriend", name }, "Anfrage an " + name);
   $("friendname").value = "";
 });
+// The last search results and the picked cosmetic with its chosen styles (option index per channel).
+let found = [];
+let picked = null;
+const pickedStyles = () => {
+  const n = picked.item.styles.length;
+  const styles = Array.from({ length: n }, (_, i) => picked.styles[i] || 0);
+  while (styles.length && styles[styles.length - 1] === 0) styles.pop();
+  return styles;
+};
+function apply() {
+  const mode = $("clickmode").value;
+  const styles = picked.kind === "emote" ? undefined : pickedStyles();
+  const label = picked.item.name + (styles && styles.length ? " (" + picked.item.styles.map((ch, i) => (ch.options[styles[i] || 0] || {}).name).join(", ") + ")" : "");
+  if (mode !== "wear") setDefault(picked.kind, picked.item.id, styles);
+  if (mode !== "default") command({ action: "cosmetic", kind: picked.kind, id: picked.item.id, styles }, label);
+}
+function drawStyles() {
+  const box = $("styles");
+  const channels = picked && picked.kind !== "emote" ? picked.item.styles.filter((ch) => ch.options.length > 1) : [];
+  box.hidden = !channels.length;
+  box.innerHTML = !channels.length ? "" : '<p class="lb-sub" style="margin-top:0">Stile: ' + esc(picked.item.name) + "</p>" +
+    picked.item.styles.map((ch, i) => ch.options.length < 2 ? "" :
+      '<p class="hint" style="margin:10px 0 0">' + esc(ch.name) + '</p><div class="lb-results">' +
+      ch.options.map((opt, j) => '<button type="button" data-channel="' + i + '" data-option="' + j + '"' + ((picked.styles[i] || 0) === j ? ' class="on"' : "") + ' title="' + esc(opt.name) + '">' +
+        (opt.image ? '<img src="' + esc(opt.image) + '" alt="" loading="lazy">' : "") + "<span>" + esc(opt.name) + "</span></button>").join("") + "</div>").join("");
+}
 $("search").addEventListener("submit", async (e) => {
   e.preventDefault();
   const kind = $("kind").value;
@@ -581,6 +641,9 @@ $("search").addEventListener("submit", async (e) => {
   try {
     const res = await fetch("/admin/lobbybot/cosmetics?" + new URLSearchParams({ q, kind }));
     const items = await res.json();
+    found = items;
+    picked = null;
+    drawStyles();
     $("results").innerHTML = items.length ? items.map((c) =>
       '<button type="button" data-cosmetic="' + esc(c.id) + '" data-kind="' + kind + '" title="' + esc(c.name) + '">' +
       (c.icon ? '<img src="' + esc(c.icon) + '" alt="" loading="lazy">' : "") + "<span>" + esc(c.name) + "</span></button>").join("") : '<span class="hint">Nichts gefunden.</span>';
