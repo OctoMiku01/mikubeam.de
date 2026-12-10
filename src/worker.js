@@ -11,6 +11,9 @@ import { renderMarkdown } from "./markdown.js";
 import { privacyContent } from "./privacy.js";
 import { fromDesktopProgram, savePresence } from "./presence.js";
 import { getFortnite, refreshFortnite, touchFortniteLive } from "./fortnite.js";
+import { lobbybotSocket } from "./lobbybot.js";
+// EXPERIMENT: Durable Object of the lobby bot (lobbybot.js); has to be exported by the main module.
+export { LobbyBot } from "./lobbybot.js";
 import { renderCard } from "./fortnite-card.js";
 // Finished seasons, copied once from Fortnite Tracker (the APIs have no past seasons).
 import pastSeasons from "./fortnite-seasons.json";
@@ -61,6 +64,8 @@ const worker = {
     if (pathname === "/api/presence" && request.method === "POST") {
       return savePresence(request, env);
     }
+    // EXPERIMENT: the lobby bot program's WebSocket (lobbybot.js).
+    if (pathname === "/api/lobbybot") return lobbybotSocket(request, env);
     // Songs from the owner's scrobbler apps (ListenBrainz API). A new song's cover is looked up
     // right away, so the page and the desktop program find it in the cache.
     if (pathname.startsWith("/1/")) {

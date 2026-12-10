@@ -286,6 +286,7 @@ export function adminPage(ui, { settings, passkeys, sessions, current, notice, e
         <a class="auth-btn secondary" href="/admin/music">Hörverlauf →</a>
         <a class="auth-btn secondary" href="/admin/covers">Cover →</a>
         <a class="auth-btn secondary" href="/admin/recaps">Rückblicke →</a>
+        <a class="auth-btn secondary" href="/admin/lobbybot">Lobby-Bot →</a>
       </p>
       <form class="auth-card" method="post" action="/admin/settings">
         <h2>Zugriff</h2>

@@ -22,6 +22,7 @@ import { localOffset, USER_NAME } from "./music.js";
 import { linkRepo, refreshRepoNow } from "./github.js";
 import { fortniteLive, getFortnite, refreshFortnite, setFortniteRuns, touchFortniteLive } from "./fortnite.js";
 import { fixPage } from "../scripts/lib/fix-page.mjs";
+import { lobbybotAdmin } from "./lobbybot.js";
 import { coversPage, recapInfo, recapsPage } from "./admin-tools.js";
 import { setCoverByHand, songKey, storedCovers } from "./covers.js";
 import { coverFromInput, coverPath } from "./now.js";
@@ -771,6 +772,11 @@ export async function handleAuth(request, env, ctx, ui) {
     const session = await getSession(request, env, ctx);
     // Owner activity for the 5-minute Fortnite checks (fortnite.js), like the other pages (worker.js).
     if (session && request.headers.get("sec-fetch-mode") === "navigate") ctx.waitUntil(touchFortniteLive(env));
+    // EXPERIMENT: the lobby bot page and its data (lobbybot.js).
+    if (pathname === "/admin/lobbybot" || pathname.startsWith("/admin/lobbybot/")) {
+      if (!session) return pathname === "/admin/lobbybot" ? redirect(`/login?next=${encodeURIComponent(pathname)}`) : json({ error: "Nicht angemeldet." }, 401);
+      return lobbybotAdmin(request, env, ctx, ui, url);
+    }
     if (pathname === "/login") {
       const next = safeNext(url.searchParams.get("next"));
       if (session) return redirect(next);
@@ -870,6 +876,11 @@ export async function handleAuth(request, env, ctx, ui) {
     }
 
     // ----- form actions of /admin (session required) -----
+    // EXPERIMENT: commands and settings of the lobby bot (lobbybot.js).
+    if (pathname.startsWith("/admin/lobbybot/")) {
+      if (!(await getSession(request, env, ctx))) return json({ error: "Nicht angemeldet. Bitte die Seite neu laden." }, 401);
+      return lobbybotAdmin(request, env, ctx, ui, url);
+    }
     // The "5-min checks" switch on /fortnite: { on } switches, { touch } is activity, {} asks.
     if (pathname === "/admin/fortnite/live") {
       if (!(await getSession(request, env, ctx))) return json({ error: "Not logged in" }, 401);
