@@ -17,10 +17,10 @@ import { sameSecret } from "./presence.js";
 
 // Settings the owner changes on the page; sent to the bot on connect and on every change.
 const SETTINGS = {
-  // Bot lobbies: the bot sits in, gets ready with the owner and joins the queue. false = locked.
-  botLobbies: { values: [true, false], fallback: true },
-  // Bot lobbies: stay in the party while searching, or leave 3 s after the search started.
-  queueLeave: { values: ["stay", "leave"], fallback: "stay" },
+  // Fortnite only finds a match while the bot sits out (it can't take part in the search). "always"
+  // sits out all the time; "onReady" only while someone else is ready – sitting out puts a white
+  // effect over the bot's outfit.
+  sitOut: { values: ["onReady", "always"], fallback: "onReady" },
   // Copy the owner's outfit, backpack and pickaxe whenever they change.
   copyOutfit: { values: [true, false], fallback: false },
   // Who may use the chat commands (!skin, !emote, …); admin commands (!kick, …) always need admin.
@@ -51,7 +51,7 @@ function cleanSettings(raw) {
   return out;
 }
 
-const ACTIONS = new Set(["join", "invite", "leave", "ready", "unready", "cosmetic", "clearEmote", "copy", "kick", "promote", "addFriend", "acceptFriend", "removeFriend", "debug"]);
+const ACTIONS = new Set(["join", "invite", "leave", "cosmetic", "clearEmote", "copy", "kick", "promote", "addFriend", "acceptFriend", "removeFriend", "debug"]);
 const KINDS = new Set(["outfit", "backpack", "pickaxe", "emote"]);
 const LOG_KEEP = 40;
 const MAX_MESSAGE = 64 * 1024;
@@ -317,8 +317,6 @@ function botPage(ui, hasToken) {
         <div class="lb-buttons">
           <button class="auth-btn small" type="button" data-action="join" title="Tritt deiner Gruppe bei (oder schickt eine Beitrittsanfrage)">Zu mir kommen</button>
           <button class="auth-btn secondary small" type="button" data-action="invite" title="Lädt dich in die Gruppe des Bots ein">Mich einladen</button>
-          <button class="auth-btn secondary small" type="button" data-action="ready">Bereit</button>
-          <button class="auth-btn secondary small" type="button" data-action="unready">Nicht bereit</button>
           <button class="auth-btn secondary small" type="button" data-action="copy" title="Übernimmt dein aktuelles Outfit, Rucksack und Spitzhacke">Mein Outfit kopieren</button>
           <button class="auth-btn secondary small" type="button" data-action="clearEmote">Emote stoppen</button>
           <button class="auth-btn danger small" type="button" data-action="leave">Gruppe verlassen</button>
@@ -363,7 +361,7 @@ function botPage(ui, hasToken) {
           <input type="text" id="adminname" placeholder="Epic-Name" maxlength="40" autocomplete="off" aria-label="Epic-Name des Admins">
           <button class="auth-btn small" type="submit">Als Admin hinzufügen</button>
         </form>
-        <p class="hint">Admins dürfen je nach Einstellung Chat-Befehle nutzen, dazu immer <code>!leave</code>, <code>!default</code> und als Gruppenleiter <code>!kick</code> / <code>!promote</code> (nicht gegen dich). Der Bot folgt ihrem Bereit-Status und Outfit, wenn du nicht in der Gruppe bist. Die Website steuert nur der Besitzer.</p>
+        <p class="hint">Admins dürfen je nach Einstellung Chat-Befehle nutzen, dazu immer <code>!leave</code>, <code>!default</code> und als Gruppenleiter <code>!kick</code> / <code>!promote</code> (nicht gegen dich). Bist du nicht in der Gruppe, kopiert der Bot ihr Outfit statt deines. Die Website steuert nur der Besitzer.</p>
       </section>
 
       <section class="auth-card">
@@ -383,13 +381,11 @@ function botPage(ui, hasToken) {
       <section class="auth-card">
         <h2>Einstellungen</h2>
         <div class="lb-settings">
-          <label class="lb-lock"><span><strong>Bot-Lobbys</strong><small>Erlaubt: der Bot sitzt nicht aus, wird mit dir bereit und geht mit in die Warteschlange. Gesperrt: er sitzt aus und reagiert nicht auf !ready.</small></span>
-            ${select("botLobbies", [["true", "erlaubt"], ["false", "gesperrt"]])}</label>
-          <label><span>Bei Matchmaking-Start<small>Findet die Suche kein Match, „Gruppe verlassen“ ausprobieren: der Bot geht 3 Sekunden nach Suchbeginn.</small></span>
-            ${select("queueLeave", [["stay", "in der Gruppe bleiben"], ["leave", "Gruppe verlassen"]])}</label>
+          <label class="lb-lock"><span><strong>Aussetzen</strong><small>Mit dem Bot in der Gruppe findet Fortnite nur ein Match, solange er aussetzt – mitspielen kann er nicht. Aussetzen legt einen weißen Effekt über sein Outfit, deshalb standardmäßig erst, sobald jemand bereit ist.</small></span>
+            ${select("sitOut", [["onReady", "sobald jemand bereit ist"], ["always", "immer"]])}</label>
           <label><span>Dein Outfit automatisch kopieren<small>Outfit, Rucksack und Spitzhacke, sobald du sie änderst (bist du nicht in der Gruppe: von einem Admin)</small></span>
             ${select("copyOutfit", [["false", "aus"], ["true", "an"]])}</label>
-          <label><span>Chat-Befehle<small>!skin, !emote, !backpack, !pickaxe, !ready, !copy, !help …</small></span>
+          <label><span>Chat-Befehle<small>!skin, !emote, !backpack, !pickaxe, !copy, !help …</small></span>
             ${select("commands", [["owner", "nur ich"], ["admins", "ich und Admins"], ["party", "alle in der Gruppe"], ["off", "aus"]])}</label>
           <label><span>Freundschaftsanfragen annehmen</span>
             ${select("friends", [["owner", "nur von mir"], ["admins", "von mir und Admins"], ["all", "von allen"]])}</label>
@@ -521,7 +517,7 @@ async function command(body, label) {
     setTimeout(load, 1200);
   } catch (err) { say(err.message, true); }
 }
-const LABELS = { addFriend: "Freundschaftsanfrage", acceptFriend: "Annehmen", removeFriend: "Entfernen", join: "Zu dir kommen", invite: "Einladung", ready: "Bereit", unready: "Nicht bereit", copy: "Outfit kopieren", clearEmote: "Emote stoppen", leave: "Gruppe verlassen", debug: "Debug-Stand", kick: "Kicken", promote: "Leiter übergeben" };
+const LABELS = { addFriend: "Freundschaftsanfrage", acceptFriend: "Annehmen", removeFriend: "Entfernen", join: "Zu dir kommen", invite: "Einladung", copy: "Outfit kopieren", clearEmote: "Emote stoppen", leave: "Gruppe verlassen", debug: "Debug-Stand", kick: "Kicken", promote: "Leiter übergeben" };
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-action]");
   if (b) return command({ action: b.dataset.action }, LABELS[b.dataset.action]);
