@@ -33,12 +33,12 @@ const SETTINGS = {
 const COSMETIC_ID = /^[\w.-]{2,100}$/;
 const validName = (n) => n.length >= 2 && n.length <= 40 && !/[\u0000-\u001f\u007f]/.test(n);
 const MAX_ADMINS = 25;
-// Plus defaults ({ outfit, backpack, pickaxe, emote }: worn on start and in an empty party) and
+// Plus defaults ({ outfit, backpack, pickaxe, shoes, emote }: worn on start and in an empty party) and
 // admins (Epic names; the bot resolves them).
 function cleanSettings(raw) {
   const out = Object.fromEntries(Object.entries(SETTINGS).map(([key, { values, fallback }]) =>
     [key, values.includes(raw?.[key]) ? raw[key] : fallback]));
-  out.defaults = Object.fromEntries([...KINDS].map((k) => {
+  out.defaults = Object.fromEntries([...DEFAULT_KINDS].map((k) => {
     const id = raw?.defaults?.[k];
     return [k, typeof id === "string" && COSMETIC_ID.test(id) ? id : null];
   }));
@@ -55,9 +55,14 @@ function cleanSettings(raw) {
 }
 
 const ACTIONS = new Set(["join", "invite", "leave", "cosmetic", "clearEmote", "copy", "kick", "promote", "addFriend", "acceptFriend", "removeFriend", "debug"]);
-const KINDS = new Set(["outfit", "backpack", "pickaxe", "emote"]);
+// What the picker searches and the bot can wear. Pets are worn (and kept as default) as backpacks;
+// emotes and emoticons play once, emoticons aren't part of the standard loadout.
+const KINDS = new Set(["outfit", "backpack", "pet", "pickaxe", "shoes", "sidekick", "emote", "emoji"]);
+const DEFAULT_KINDS = new Set(["outfit", "backpack", "pickaxe", "shoes", "sidekick", "emote"]);
+// Our kinds → Fortnite-API's types where they differ.
+const API_TYPE = { shoes: "shoe", pet: "petcarrier" };
 // Styles: per style channel of the cosmetic (in Fortnite-API's order) the index of the chosen option.
-const STYLE_KINDS = new Set(["outfit", "backpack", "pickaxe"]);
+const STYLE_KINDS = new Set(["outfit", "backpack", "pickaxe", "shoes", "sidekick"]);
 const MAX_CHANNELS = 16;
 function cleanStyles(raw) {
   if (!Array.isArray(raw)) return [];
@@ -172,7 +177,7 @@ const json = (data, status = 200) => Response.json(data, { status, headers: { "c
 
 // Search results of Fortnite-API for the cosmetics picker: [{ id, name, icon }], cached for a day.
 async function searchCosmetics(q, kind, ctx) {
-  const url = `https://fortnite-api.com/v2/cosmetics/br/search/all?${new URLSearchParams({ name: q, matchMethod: "contains", type: kind })}`;
+  const url = `https://fortnite-api.com/v2/cosmetics/br/search/all?${new URLSearchParams({ name: q, matchMethod: "contains", type: API_TYPE[kind] ?? kind })}`;
   const cache = caches.default;
   const key = new Request(url + "&_v=2"); // _v: the cached shape (2 = with styles)
   let res = await cache.match(key);
@@ -222,8 +227,9 @@ export async function lobbybotAdmin(request, env, ctx, ui, url) {
     const cmd = { action: body.action };
     if (body.action === "cosmetic") {
       if (!KINDS.has(body.kind) || !COSMETIC_ID.test(String(body.id ?? ""))) return json({ error: "Ungültiges Cosmetic." }, 400);
-      Object.assign(cmd, { kind: body.kind, id: String(body.id) });
-      if (STYLE_KINDS.has(body.kind)) cmd.styles = cleanStyles(body.styles);
+      const kind = body.kind === "pet" ? "backpack" : body.kind;
+      Object.assign(cmd, { kind, id: String(body.id) });
+      if (STYLE_KINDS.has(kind)) cmd.styles = cleanStyles(body.styles);
     }
     if (body.action === "kick" || body.action === "promote") {
       if (!/^[0-9a-f]{32}$/i.test(String(body.member ?? ""))) return json({ error: "Ungültiges Mitglied." }, 400);
@@ -361,7 +367,7 @@ function botPage(ui, hasToken) {
         <div class="lb-part lb-form">
           <button class="auth-btn small" type="button" data-action="join" title="Tritt deiner Gruppe bei (oder schickt eine Beitrittsanfrage)">Zu mir kommen</button>
           <button class="auth-btn secondary small" type="button" data-action="invite" title="Lädt dich in die Gruppe des Bots ein">Mich einladen</button>
-          <button class="auth-btn secondary small" type="button" data-action="copy" title="Übernimmt dein Outfit, Rücken-Accessoire und deine Spitzhacke samt Stilen">Mein Outfit kopieren</button>
+          <button class="auth-btn secondary small" type="button" data-action="copy" title="Übernimmt dein Outfit, Rücken-Accessoire, deine Spitzhacke, Schuhe und deinen Begleiter samt Stilen">Mein Outfit kopieren</button>
           <button class="auth-btn secondary small" type="button" data-action="clearEmote">Emote stoppen</button>
           <button class="auth-btn danger small" type="button" data-action="leave" style="margin-left:auto">Gruppe verlassen</button>
         </div>
@@ -372,8 +378,8 @@ function botPage(ui, hasToken) {
         <div class="lb-cardhead"><h2>Cosmetics</h2></div>
         <form class="lb-form" id="search">
           <select class="auth-select" id="kind" aria-label="Art">
-            <option value="outfit">Outfit</option><option value="backpack">Rücken-Accessoire</option>
-            <option value="pickaxe">Spitzhacke</option><option value="emote">Emote</option>
+            <option value="outfit">Outfit</option><option value="backpack">Rücken-Accessoire</option><option value="pet">Haustier</option>
+            <option value="pickaxe">Spitzhacke</option><option value="shoes">Schuhe</option><option value="sidekick">Begleiter</option><option value="emote">Emote</option><option value="emoji">Emoticon</option>
           </select>
           <input type="text" id="q" placeholder="Name, z. B. Renegade Raider" autocomplete="off" aria-label="Suche">
           <button class="auth-btn small" type="submit">Suchen</button>
@@ -428,9 +434,9 @@ function botPage(ui, hasToken) {
         <div>
           <label class="lb-setting"><span><strong>Aussetzen</strong><small>Mit dem Bot in der Gruppe findet Fortnite nur ein Match, solange er aussetzt. Weil das einen weißen Effekt über sein Outfit legt, standardmäßig nur, solange jemand bereit oder im Match ist, plus eine Minute.</small></span>
             ${select("sitOut", [["onReady", "sobald jemand bereit ist"], ["always", "immer"]])}</label>
-          <label class="lb-setting"><span><strong>Dein Outfit automatisch kopieren</strong><small>Outfit, Rücken-Accessoire und Spitzhacke samt Stilen, sobald du sie änderst (bist du nicht in der Gruppe: von einem Admin)</small></span>
+          <label class="lb-setting"><span><strong>Dein Outfit automatisch kopieren</strong><small>Outfit, Rücken-Accessoire, Spitzhacke, Schuhe und Begleiter samt Stilen, sobald du sie änderst (bist du nicht in der Gruppe: von einem Admin)</small></span>
             ${select("copyOutfit", [["false", "aus"], ["true", "an"]])}</label>
-          <label class="lb-setting"><span><strong>Chat-Befehle</strong><small><code>!skin</code>, <code>!backpack</code>, <code>!pickaxe</code>, <code>!emote</code>, <code>!style</code>, <code>!copy</code>, <code>!help</code> – mit Stil: <code>!skin renegade raider | checkered</code></small></span>
+          <label class="lb-setting"><span><strong>Chat-Befehle</strong><small><code>!skin</code>, <code>!backpack</code>, <code>!pickaxe</code>, <code>!shoes</code>, <code>!pet</code>, <code>!sidekick</code>, <code>!emote</code>, <code>!emoji</code>, <code>!style</code>, <code>!copy</code>, <code>!help</code> – mit Stil: <code>!skin renegade raider | checkered</code></small></span>
             ${select("commands", [["owner", "nur ich"], ["admins", "ich und Admins"], ["party", "alle in der Gruppe"], ["off", "aus"]])}</label>
           <label class="lb-setting"><span><strong>Freundschaftsanfragen annehmen</strong></span>
             ${select("friends", [["owner", "nur von mir"], ["admins", "von mir und Admins"], ["all", "von allen"]])}</label>
@@ -462,7 +468,8 @@ const PAGE_SCRIPT = String.raw`
 const $ = (id) => document.getElementById(id);
 const icon = (id) => id ? "https://fortnite-api.com/images/cosmetics/br/" + encodeURIComponent(id.toLowerCase()) + "/smallicon.png" : "";
 const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-const SLOTS = [["outfit", "Outfit"], ["backpack", "Rücken"], ["pickaxe", "Spitzhacke"], ["emote", "Emote"]];
+const SLOTS = [["outfit", "Outfit"], ["backpack", "Rücken"], ["pickaxe", "Spitzhacke"], ["shoes", "Schuhe"], ["sidekick", "Begleiter"], ["emote", "Emote"]];
+const ONCE = { emote: true, emoji: true }; // played once, no styles
 const tile = (img, label, extra) => '<div class="lb-tile' + (img ? "" : " empty") + '">' + (img ? '<img src="' + esc(img) + '" alt="" loading="lazy">' : '<span class="lb-ph"></span>') +
   "<span>" + label + "</span>" + (extra || "") + "</div>";
 const tag = (t) => ' <span class="tag">' + t + "</span>";
@@ -626,7 +633,7 @@ $("addadmin").addEventListener("submit", (e) => {
 $("take-current").addEventListener("click", () => {
   const me = state && state.status && state.status.me;
   if (!me) return;
-  saveSettings({ defaults: { outfit: me.outfit || null, backpack: me.backpack || null, pickaxe: me.pickaxe || null, emote: me.emote || null }, defaultStyles: me.styles || {} }, "Aktuelles Loadout ist jetzt Standard.");
+  saveSettings({ defaults: { outfit: me.outfit || null, backpack: me.backpack || null, pickaxe: me.pickaxe || null, shoes: me.shoes || null, sidekick: me.sidekick || null, emote: me.emote || null }, defaultStyles: me.styles || {} }, "Aktuelles Loadout ist jetzt Standard.");
 });
 $("addfriend").addEventListener("submit", (e) => {
   e.preventDefault();
@@ -646,14 +653,16 @@ const pickedStyles = () => {
 };
 function apply() {
   const mode = $("clickmode").value;
-  const styles = picked.kind === "emote" ? undefined : pickedStyles();
+  const styles = ONCE[picked.kind] ? undefined : pickedStyles();
   const label = picked.item.name + (styles && styles.length ? " (" + picked.item.styles.map((ch, i) => (ch.options[styles[i] || 0] || {}).name).join(", ") + ")" : "");
-  if (mode !== "wear") setDefault(picked.kind, picked.item.id, styles);
+  // Pets go into the backpack slot; emoticons aren't part of the standard loadout.
+  if (mode !== "wear" && picked.kind !== "emoji") setDefault(picked.kind === "pet" ? "backpack" : picked.kind, picked.item.id, styles);
+  if (mode === "default" && picked.kind === "emoji") say("Emoticons gehören nicht zum Standard-Loadout.", true);
   if (mode !== "default") command({ action: "cosmetic", kind: picked.kind, id: picked.item.id, styles }, label);
 }
 function drawStyles() {
   const box = $("styles");
-  const channels = picked && picked.kind !== "emote" ? picked.item.styles.filter((ch) => ch.options.length > 1) : [];
+  const channels = picked && !ONCE[picked.kind] ? picked.item.styles.filter((ch) => ch.options.length > 1) : [];
   box.hidden = !channels.length;
   box.innerHTML = !channels.length ? "" : picked.item.styles.map((ch, i) => ch.options.length < 2 ? "" :
       '<div class="lb-subhead"><h3>' + esc(picked.item.name) + " · " + esc(ch.name) + '</h3></div><div class="lb-tiles">' +
