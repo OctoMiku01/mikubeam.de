@@ -55,12 +55,12 @@ function cleanSettings(raw) {
 }
 
 const ACTIONS = new Set(["join", "invite", "leave", "cosmetic", "clearEmote", "copy", "kick", "promote", "addFriend", "acceptFriend", "removeFriend", "debug"]);
-// What the picker searches and the bot can wear. Pets are worn (and kept as default) as backpacks;
-// emotes and emoticons play once, emoticons aren't part of the standard loadout.
-const KINDS = new Set(["outfit", "backpack", "pet", "pickaxe", "shoes", "sidekick", "emote", "emoji"]);
+// What the picker searches and the bot can wear (the old pets no longer show in the lobby – they
+// came back as sidekicks). Emotes and emoticons play once, emoticons aren't part of the standard loadout.
+const KINDS = new Set(["outfit", "backpack", "pickaxe", "shoes", "sidekick", "emote", "emoji"]);
 const DEFAULT_KINDS = new Set(["outfit", "backpack", "pickaxe", "shoes", "sidekick", "emote"]);
 // Our kinds → Fortnite-API's types where they differ.
-const API_TYPE = { shoes: "shoe", pet: "petcarrier" };
+const API_TYPE = { shoes: "shoe" };
 // Styles: per style channel of the cosmetic (in Fortnite-API's order) the index of the chosen option.
 const STYLE_KINDS = new Set(["outfit", "backpack", "pickaxe", "shoes", "sidekick"]);
 const MAX_CHANNELS = 16;
@@ -227,9 +227,8 @@ export async function lobbybotAdmin(request, env, ctx, ui, url) {
     const cmd = { action: body.action };
     if (body.action === "cosmetic") {
       if (!KINDS.has(body.kind) || !COSMETIC_ID.test(String(body.id ?? ""))) return json({ error: "Ungültiges Cosmetic." }, 400);
-      const kind = body.kind === "pet" ? "backpack" : body.kind;
-      Object.assign(cmd, { kind, id: String(body.id) });
-      if (STYLE_KINDS.has(kind)) cmd.styles = cleanStyles(body.styles);
+      Object.assign(cmd, { kind: body.kind, id: String(body.id) });
+      if (STYLE_KINDS.has(body.kind)) cmd.styles = cleanStyles(body.styles);
     }
     if (body.action === "kick" || body.action === "promote") {
       if (!/^[0-9a-f]{32}$/i.test(String(body.member ?? ""))) return json({ error: "Ungültiges Mitglied." }, 400);
@@ -378,7 +377,7 @@ function botPage(ui, hasToken) {
         <div class="lb-cardhead"><h2>Cosmetics</h2></div>
         <form class="lb-form" id="search">
           <select class="auth-select" id="kind" aria-label="Art">
-            <option value="outfit">Outfit</option><option value="backpack">Rücken-Accessoire</option><option value="pet">Haustier</option>
+            <option value="outfit">Outfit</option><option value="backpack">Rücken-Accessoire</option>
             <option value="pickaxe">Spitzhacke</option><option value="shoes">Schuhe</option><option value="sidekick">Begleiter</option><option value="emote">Emote</option><option value="emoji">Emoticon</option>
           </select>
           <input type="text" id="q" placeholder="Name, z. B. Renegade Raider" autocomplete="off" aria-label="Suche">
@@ -436,7 +435,7 @@ function botPage(ui, hasToken) {
             ${select("sitOut", [["onReady", "sobald jemand bereit ist"], ["always", "immer"]])}</label>
           <label class="lb-setting"><span><strong>Dein Outfit automatisch kopieren</strong><small>Outfit, Rücken-Accessoire, Spitzhacke, Schuhe und Begleiter samt Stilen, sobald du sie änderst (bist du nicht in der Gruppe: von einem Admin)</small></span>
             ${select("copyOutfit", [["false", "aus"], ["true", "an"]])}</label>
-          <label class="lb-setting"><span><strong>Chat-Befehle</strong><small><code>!skin</code>, <code>!backpack</code>, <code>!pickaxe</code>, <code>!shoes</code>, <code>!pet</code>, <code>!sidekick</code>, <code>!emote</code>, <code>!emoji</code>, <code>!style</code>, <code>!copy</code>, <code>!help</code> – mit Stil: <code>!skin renegade raider | checkered</code></small></span>
+          <label class="lb-setting"><span><strong>Chat-Befehle</strong><small><code>!skin</code>, <code>!backpack</code>, <code>!pickaxe</code>, <code>!shoes</code>, <code>!sidekick</code>, <code>!emote</code>, <code>!emoji</code>, <code>!style</code>, <code>!copy</code>, <code>!help</code> – mit Stil: <code>!skin renegade raider | checkered</code></small></span>
             ${select("commands", [["owner", "nur ich"], ["admins", "ich und Admins"], ["party", "alle in der Gruppe"], ["off", "aus"]])}</label>
           <label class="lb-setting"><span><strong>Freundschaftsanfragen annehmen</strong></span>
             ${select("friends", [["owner", "nur von mir"], ["admins", "von mir und Admins"], ["all", "von allen"]])}</label>
@@ -655,8 +654,8 @@ function apply() {
   const mode = $("clickmode").value;
   const styles = ONCE[picked.kind] ? undefined : pickedStyles();
   const label = picked.item.name + (styles && styles.length ? " (" + picked.item.styles.map((ch, i) => (ch.options[styles[i] || 0] || {}).name).join(", ") + ")" : "");
-  // Pets go into the backpack slot; emoticons aren't part of the standard loadout.
-  if (mode !== "wear" && picked.kind !== "emoji") setDefault(picked.kind === "pet" ? "backpack" : picked.kind, picked.item.id, styles);
+  // Emoticons aren't part of the standard loadout.
+  if (mode !== "wear" && picked.kind !== "emoji") setDefault(picked.kind, picked.item.id, styles);
   if (mode === "default" && picked.kind === "emoji") say("Emoticons gehören nicht zum Standard-Loadout.", true);
   if (mode !== "default") command({ action: "cosmetic", kind: picked.kind, id: picked.item.id, styles }, label);
 }
