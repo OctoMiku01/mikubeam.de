@@ -82,7 +82,9 @@ const liveUntil = (live, now) => (live > 0 && now - live < LIVE_IDLE_MS ? live +
 let lastTouch = 0;
 
 // The switch on /fortnite: { on: true/false } switches, { touch: true } counts as activity, {} only
-// asks. Returns { on, until } (until: when the checks stop without further activity).
+// asks. Returns { on, until, playing } (until: when the switched-on checks stop without further
+// activity; playing: Fortnite is in the Discord status or stopped less than 20 min ago – then the
+// checks run anyway, and the switch shows it).
 export async function fortniteLive(env, { on, touch = false } = {}, now = Date.now()) {
   const db = env.DB;
   if (typeof on === "boolean") await withTables(db, () => db.prepare(SET_LIVE).bind(on ? now : 0).run());
@@ -90,7 +92,7 @@ export async function fortniteLive(env, { on, touch = false } = {}, now = Date.n
   if (on || touch) lastTouch = now;
   const row = await withTables(db, () => db.prepare(READ_LIVE).first());
   const until = liveUntil(row?.live ?? 0, now);
-  return { on: Boolean(until), until };
+  return { on: Boolean(until), until, playing: await playingFortnite(env, now).catch(() => false) };
 }
 
 // The switch on /admin: Infinite run tracking on or off. While off, new matches neither add to
@@ -330,7 +332,15 @@ export async function refreshFortnite(config, env, now = Date.now(), { force = f
     return;
   }
 
-  const life = pickWindow(lifetime?.stats);
+  // An answer without lifetime stats, or with fewer matches than stored (a stale copy), would be
+  // stored as the new baseline – the matches until the next good answer then vanish from "Recent
+  // matches" (seen 11.12.2026: a duo match was counted, but never listed). Keep the stored stats then.
+  let life = pickWindow(lifetime?.stats);
+  const kept = old?.lifetime ?? null;
+  if (kept && (!life?.modes || life.overall.matches < kept.overall.matches)) {
+    console.warn(`Fortnite stats: ${life ? `stale answer (${life.overall.matches} < ${kept.overall.matches} matches)` : "answer without lifetime stats"} – kept the stored ones`);
+    life = kept;
+  }
   const today = localDay(now);
   let history = old?.history ?? [];
   let historySince = old?.since ?? null;

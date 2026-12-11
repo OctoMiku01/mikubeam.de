@@ -2491,6 +2491,7 @@ function renderPage(c, origin, page) {
     .fn-live-dot { width: 8px; height: 8px; border-radius: 50%; background: rgba(255, 255, 255, .45); }
     .fn-live[aria-pressed="true"] { border-color: var(--accent); }
     .fn-live[aria-pressed="true"] .fn-live-dot { background: var(--accent); animation: fn-pulse 2s ease-in-out infinite; }
+    .fn-live.fn-fast-auto { cursor: default; } /* on by itself while Fortnite is in the Discord status */
     .fn-recent-list { width: 100%; }
     .fn-runs { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
     .fn-run {
@@ -2727,18 +2728,25 @@ function renderPage(c, origin, page) {
       // New entries light up briefly.
       // The owner's "5-min checks" switch (fortnite.js): switched on, it is kept going by activity on
       // the page (clicks, keys, scrolling – reported at most every 10 minutes) and runs out 2 hours
-      // after the last one; the label follows when that happens with the page open.
+      // after the last one; the label follows when that happens with the page open. While Fortnite
+      // is in the Discord status (and 20 minutes after) the checks run anyway: the switch shows
+      // "on (auto)" then and can't be switched off – asked once a minute while the tab is visible.
       const fast = document.querySelector(".fn-fast");
       if (fast) {
         let fastOn = fast.getAttribute("aria-pressed") === "true";
+        let playing = false;
         let reported = Date.now(); // opening the page counted already
         let expiry = null;
         const fastLabel = (until) => {
-          fast.setAttribute("aria-pressed", String(fastOn));
-          fast.lastChild.textContent = fastOn ? "5-min checks on" : "5-min checks";
+          const shown = fastOn || playing;
+          fast.setAttribute("aria-pressed", String(shown));
+          fast.lastChild.textContent = !shown ? "5-min checks" : playing && !fastOn ? "5-min checks on (auto)" : "5-min checks on";
+          fast.classList.toggle("fn-fast-auto", playing && !fastOn);
           const end = fastOn && until ? new Date(until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
-          fast.title = fastOn
-            ? "Fortnite is checked every 5 minutes, also without the Discord status. Turns off at " + end + " unless you're active on the site – click to stop now"
+          fast.title = playing && !fastOn
+            ? "On by itself: Fortnite is in your Discord status (and stays on for 20 minutes after you stop)"
+            : fastOn
+            ? "Fortnite is checked every 5 minutes, also without the Discord status. Turns off at " + end + " unless you're active on the site – click to stop now" + (playing ? " (keeps running while Fortnite is in your Discord status)" : "")
             : "Check Fortnite every 5 minutes instead of hourly, e.g. when playing without the Discord status (only you see this)";
           clearTimeout(expiry);
           if (fastOn && until) expiry = setTimeout(() => send({}), Math.max(0, until - Date.now()) + 5000);
@@ -2749,17 +2757,26 @@ function renderPage(c, origin, page) {
             const state = await res.json();
             if (!res.ok) throw new Error(state.error || String(res.status));
             fastOn = state.on;
+            playing = state.playing === true;
             fastLabel(state.until);
           } catch (err) {
             fast.title = "Couldn't reach the site: " + err.message;
           }
         };
         fast.addEventListener("click", async () => {
+          // Running by itself (Discord status): nothing to switch.
+          if (playing && !fastOn) return;
           fast.disabled = true;
           reported = Date.now();
           await send({ on: !fastOn });
           fast.disabled = false;
         });
+        // Follow the Discord status: ask now and once a minute while the tab is visible.
+        let poll = null;
+        const follow = () => { clearInterval(poll); poll = document.hidden ? null : setInterval(() => send({}), 60000); };
+        document.addEventListener("visibilitychange", () => { if (!document.hidden) send({}); follow(); });
+        send({});
+        follow();
         const active = () => {
           if (!fastOn || Date.now() - reported < 600000) return;
           reported = Date.now();
