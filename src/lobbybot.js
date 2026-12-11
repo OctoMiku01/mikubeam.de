@@ -251,49 +251,68 @@ export async function lobbybotAdmin(request, env, ctx, ui, url) {
 // ---------- page ----------
 
 const STYLE = `
-  .lb-head { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
-  .lb-dot { width: 10px; height: 10px; border-radius: 50%; background: #ff8a8a; flex: none; }
+  /* Card head: title left, actions right */
+  .lb-cardhead { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-bottom: 10px; }
+  .lb-cardhead h2, .lb-subhead h3 { margin: 0; }
+  .lb-subhead { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin: 0 0 8px; }
+  .lb-subhead h3 { font-size: .9rem; font-weight: 600; opacity: .85; }
+  /* Sections inside a card, separated by a line */
+  .lb-part { margin-top: 16px; padding-top: 14px; border-top: 1px solid rgba(255, 255, 255, .1); }
+  .auth-card p.lb-note { margin: 0 0 10px; font-size: .82rem; opacity: .6; line-height: 1.45; }
+  /* Status */
+  .lb-head { display: flex; gap: 12px; align-items: center; }
+  .lb-head #botname { display: block; }
+  .lb-dot { width: 12px; height: 12px; border-radius: 50%; background: #ff8a8a; flex: none; }
   .lb-dot.on { background: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 25%, transparent); }
-  .lb-members { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
-  .lb-members li { display: flex; gap: 12px; align-items: center; padding: 8px 10px; border-radius: 12px; background: rgba(255, 255, 255, .05); }
-  .lb-members img, .lb-icon { width: 44px; height: 44px; border-radius: 8px; background: rgba(255, 255, 255, .08); object-fit: cover; flex: none; }
-  .lb-members .who { flex: 1; min-width: 0; }
-  .lb-members .who small { display: block; opacity: .65; font-size: .8rem; }
-  .lb-loadout { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
-  .lb-loadout figure { margin: 0; text-align: center; font-size: .72rem; opacity: .85; }
-  .lb-loadout img { width: 64px; height: 64px; border-radius: 10px; background: rgba(255, 255, 255, .08); display: block; margin-bottom: 4px; }
-  .lb-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
-  .lb-search { display: flex; gap: 8px; flex-wrap: wrap; }
-  .lb-search input { flex: 1 1 200px; }
-  .lb-results { display: grid; grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); gap: 8px; margin-top: 12px; }
-  .lb-results button { font: inherit; font-size: .72rem; color: var(--text); cursor: pointer; padding: 6px; border-radius: 10px;
-    background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .12); display: flex; flex-direction: column; align-items: center; gap: 4px; }
-  .lb-results button:hover { border-color: var(--accent); }
-  .lb-results img { width: 64px; height: 64px; object-fit: contain; }
-  .lb-results button.on, .lb-styles button.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
-  .lb-styles { margin-top: 14px; padding: 12px; border-radius: 12px; background: rgba(255, 255, 255, .04); }
-  .lb-styles .lb-results { margin-top: 6px; }
-  .lb-settings { display: grid; gap: 12px; }
-  .lb-settings label { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; }
-  .lb-settings label > span small { display: block; opacity: .6; font-size: .8rem; }
-  .lb-lock { border-color: #ffb36680 !important; }
-  .lb-friends { list-style: none; margin: 8px 0 0; padding: 0; }
-  .lb-friends li { display: flex; gap: 10px; align-items: center; padding: 7px 0; border-top: 1px solid rgba(255, 255, 255, .08); }
-  .lb-friends li:first-child { border-top: 0; }
-  .lb-friends .who { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  .lb-friends .dot { width: 8px; height: 8px; border-radius: 50%; background: rgba(255, 255, 255, .25); flex: none; }
-  .lb-friends .dot.on { background: var(--accent); }
-  .lb-sub { font-weight: 600; margin: 14px 0 0; font-size: .9rem; }
-  .lb-slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; margin-top: 8px; }
-  .lb-slot { position: relative; text-align: center; font-size: .78rem; padding: 8px; border-radius: 12px; background: rgba(255, 255, 255, .05); }
-  .lb-slot img, .lb-slot .lb-icon { width: 64px; height: 64px; margin: 0 auto 4px; display: block; }
-  .lb-slot button { position: absolute; top: 4px; right: 4px; font: inherit; line-height: 1; padding: 2px 7px; border-radius: 99px; cursor: pointer;
-    color: var(--text); background: rgba(0, 0, 0, .5); border: 1px solid rgba(255, 255, 255, .2); }
+  /* Tiles: loadout, standard loadout, search results, styles */
+  .lb-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 8px; }
+  .lb-tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 6px; border-radius: 12px;
+    font: inherit; font-size: .74rem; line-height: 1.25; text-align: center; color: var(--text);
+    background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .1); overflow-wrap: anywhere; }
+  .lb-tile img, .lb-ph { width: 60px; height: 60px; border-radius: 8px; object-fit: contain; background: rgba(255, 255, 255, .06); flex: none; }
+  .lb-tile.empty { opacity: .55; }
+  button.lb-tile { cursor: pointer; }
+  button.lb-tile:hover { border-color: var(--accent); }
+  .lb-tile.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+  .lb-x { position: absolute; top: 4px; right: 4px; font: inherit; font-size: .8rem; line-height: 1; padding: 3px 7px; border-radius: 99px; cursor: pointer;
+    color: var(--text); background: rgba(0, 0, 0, .55); border: 1px solid rgba(255, 255, 255, .2); }
+  .lb-x:hover { border-color: #ff8a8a; color: #ff8a8a; }
+  /* Lists: party, friends, log */
+  .lb-list { list-style: none; margin: 0; padding: 0; }
+  .lb-list li { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid rgba(255, 255, 255, .08); }
+  .lb-list li:first-child { border-top: 0; }
+  .lb-list .who { flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
+  .lb-list .who small { display: block; opacity: .6; font-size: .78rem; }
+  .lb-list .btns { display: flex; gap: 6px; flex-wrap: wrap; }
+  .lb-avatar { width: 40px; height: 40px; border-radius: 8px; object-fit: cover; background: rgba(255, 255, 255, .08); flex: none; }
+  .lb-list .dot { width: 8px; height: 8px; border-radius: 50%; background: rgba(255, 255, 255, .25); flex: none; }
+  .lb-list .dot.on { background: var(--accent); }
+  .lb-list + .lb-subhead, .lb-list + .lb-form { margin-top: 12px; }
+  /* Admin chips */
+  .lb-chips { list-style: none; margin: 0 0 10px; padding: 0; display: flex; gap: 6px; flex-wrap: wrap; }
+  .lb-chips li { display: flex; gap: 6px; align-items: center; padding: 4px 6px 4px 12px; border-radius: 99px; font-size: .85rem;
+    background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .12); }
+  .lb-chips li.missing { border-color: #ff8a8a80; }
+  .lb-chips .lb-x { position: static; }
+  /* Forms: inputs grow, buttons stay */
+  .lb-form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .lb-form input { flex: 1 1 180px; }
+  .lb-form + .lb-form, .lb-form + .lb-tiles, .lb-tiles + .lb-styles { margin-top: 10px; }
+  .lb-styles .lb-subhead { margin-top: 12px; }
+  /* Settings: text left, select right (stacked on narrow screens) */
+  .lb-setting { display: grid; grid-template-columns: 1fr 230px; gap: 6px 16px; align-items: center; padding: 12px 0; border-top: 1px solid rgba(255, 255, 255, .08); }
+  .lb-setting:first-child { border-top: 0; padding-top: 0; }
+  .lb-setting small { display: block; opacity: .6; font-size: .8rem; line-height: 1.4; margin-top: 2px; }
+  .lb-setting .auth-select { width: 100%; }
+  @media (max-width: 560px) { .lb-setting { grid-template-columns: 1fr; } }
   /* Feedback as a toast at the bottom, visible from every section */
+  #msg:empty { display: none; }
   #msg:not(:empty) { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 20; max-width: calc(100vw - 32px);
     padding: 8px 16px; border-radius: 99px; background: rgba(10, 14, 20, .92); border: 1px solid rgba(255, 255, 255, .18); }
-  .lb-log { list-style: none; margin: 0; padding: 0; font-size: .82rem; max-height: 260px; overflow: auto; }
-  .lb-log li { padding: 5px 0; border-top: 1px solid rgba(255, 255, 255, .08); }
+  .lb-cardhead a { color: inherit; font-size: .82rem; opacity: .7; text-underline-offset: 3px; }
+  .lb-cardhead a:hover { color: var(--accent); opacity: 1; }
+  .lb-log { font-size: .82rem; max-height: 280px; overflow: auto; }
+  .lb-log li { display: block; padding: 5px 0; }
   .lb-log li.bad { color: #ff8a8a; }
   .lb-log time { opacity: .55; margin-right: 8px; }
 `;
@@ -328,30 +347,30 @@ function botPage(ui, hasToken) {
     <h1${anim()}>Lobby-Bot <span style="font-size:.45em;font-weight:500;opacity:.6;vertical-align:middle">Experiment</span></h1>
     <div class="auth"${anim()}>
       <section class="auth-card">
-        <div class="lb-head"><span class="lb-dot" id="dot"></span><strong id="online">Lade …</strong><span class="hint" id="since"></span></div>
-        <p class="hint" id="botname"></p>
-        <div class="lb-loadout" id="loadout"></div>
-        <h2 style="margin-top:16px">Gruppe</h2>
-        <ul class="lb-members" id="members"><li class="hint">–</li></ul>
-      </section>
-
-      <section class="auth-card">
-        <h2>Steuerung</h2>
-        <div class="lb-buttons">
+        <div class="lb-cardhead">
+          <div class="lb-head"><span class="lb-dot" id="dot"></span><div><strong id="online">Lade …</strong> <span class="hint" id="since"></span><span class="hint" id="botname"></span></div></div>
+        </div>
+        <div class="lb-part">
+          <div class="lb-subhead"><h3>Trägt gerade</h3></div>
+          <div class="lb-tiles" id="loadout"></div>
+        </div>
+        <div class="lb-part">
+          <div class="lb-subhead"><h3>Gruppe</h3></div>
+          <ul class="lb-list" id="members"><li class="hint">–</li></ul>
+        </div>
+        <div class="lb-part lb-form">
           <button class="auth-btn small" type="button" data-action="join" title="Tritt deiner Gruppe bei (oder schickt eine Beitrittsanfrage)">Zu mir kommen</button>
           <button class="auth-btn secondary small" type="button" data-action="invite" title="Lädt dich in die Gruppe des Bots ein">Mich einladen</button>
-          <button class="auth-btn secondary small" type="button" data-action="copy" title="Übernimmt dein aktuelles Outfit, Rucksack und Spitzhacke">Mein Outfit kopieren</button>
+          <button class="auth-btn secondary small" type="button" data-action="copy" title="Übernimmt dein Outfit, Rücken-Accessoire und deine Spitzhacke samt Stilen">Mein Outfit kopieren</button>
           <button class="auth-btn secondary small" type="button" data-action="clearEmote">Emote stoppen</button>
-          <button class="auth-btn danger small" type="button" data-action="leave">Gruppe verlassen</button>
+          <button class="auth-btn danger small" type="button" data-action="leave" style="margin-left:auto">Gruppe verlassen</button>
         </div>
-        <p class="hint">Fehlersuche: <button class="auth-btn secondary small" type="button" data-action="debug" title="Der Bot schickt alle Gruppendaten und die letzten Änderungen an die Website – am besten während einer laufenden Suche">Debug-Stand speichern</button>
-          <a id="debug-link" href="/admin/lobbybot/debug" target="_blank" rel="noopener" hidden>Letzten ansehen</a> <span id="debug-at"></span></p>
         <p class="auth-msg" id="msg" role="status" aria-live="polite"></p>
       </section>
 
       <section class="auth-card">
-        <h2>Cosmetics</h2>
-        <form class="lb-search" id="search">
+        <div class="lb-cardhead"><h2>Cosmetics</h2></div>
+        <form class="lb-form" id="search">
           <select class="auth-select" id="kind" aria-label="Art">
             <option value="outfit">Outfit</option><option value="backpack">Rücken-Accessoire</option>
             <option value="pickaxe">Spitzhacke</option><option value="emote">Emote</option>
@@ -359,69 +378,76 @@ function botPage(ui, hasToken) {
           <input type="text" id="q" placeholder="Name, z. B. Renegade Raider" autocomplete="off" aria-label="Suche">
           <button class="auth-btn small" type="submit">Suchen</button>
         </form>
-        <p class="row" style="margin-top:10px"><span class="hint">Klick auf ein Ergebnis:</span>
+        <div class="lb-form">
+          <span class="hint">Klick auf ein Ergebnis:</span>
           <select class="auth-select" id="clickmode" aria-label="Klick auf ein Ergebnis">
             <option value="wear">jetzt anziehen</option><option value="default">als Standard setzen</option><option value="both">beides</option>
-          </select> <span class="hint">Hat es Stile, kannst du sie darunter wählen.</span></p>
-        <div class="lb-results" id="results"></div>
+          </select>
+        </div>
+        <div class="lb-tiles" id="results"></div>
         <div class="lb-styles" id="styles" hidden></div>
+        <div class="lb-part">
+          <div class="lb-subhead"><h3>Standard-Loadout</h3>
+            <button class="auth-btn secondary small" type="button" id="take-current">Aktuelles übernehmen</button></div>
+          <p class="lb-note">Zieht der Bot beim Start an und sobald er allein in der Gruppe ist (auch <code>!default</code>). Leere Plätze bleiben unverändert.</p>
+          <div class="lb-tiles" id="defaults"></div>
+        </div>
       </section>
 
       <section class="auth-card">
-        <h2>Standard-Loadout</h2>
-        <p class="hint">Zieht der Bot beim Start an und sobald außer ihm niemand mehr in der Gruppe ist (auch per <code>!default</code>). Leere Plätze bleiben, wie sie sind; ohne Standard-Emote hört ein laufendes auf.</p>
-        <div class="lb-slots" id="defaults"></div>
-        <p class="row" style="margin-top:12px">
-          <button class="auth-btn secondary small" type="button" id="take-current">Aktuelles Loadout des Bots übernehmen</button>
-        </p>
-      </section>
-
-      <section class="auth-card">
-        <h2>Rollen</h2>
-        <p><strong>Besitzer:</strong> <span id="owner-name">–</span> <span class="hint">(config.json des Bots)</span></p>
-        <p class="lb-sub">Admins</p>
-        <ul class="lb-friends" id="admins"><li class="hint">Noch keine</li></ul>
-        <form class="lb-search" id="addadmin" style="margin-top:8px">
-          <input type="text" id="adminname" placeholder="Epic-Name" maxlength="40" autocomplete="off" aria-label="Epic-Name des Admins">
-          <button class="auth-btn small" type="submit">Als Admin hinzufügen</button>
-        </form>
-        <p class="hint">Admins dürfen je nach Einstellung Chat-Befehle nutzen, dazu immer <code>!leave</code>, <code>!default</code> und als Gruppenleiter <code>!kick</code> / <code>!promote</code> (nicht gegen dich). Bist du nicht in der Gruppe, kopiert der Bot ihr Outfit statt deines. Die Website steuert nur der Besitzer.</p>
-      </section>
-
-      <section class="auth-card">
-        <h2>Freunde</h2>
-        <form class="lb-search" id="addfriend">
+        <div class="lb-cardhead"><h2>Freunde &amp; Admins</h2><span class="hint">Besitzer: <strong id="owner-name">–</strong></span></div>
+        <form class="lb-form" id="addfriend">
           <input type="text" id="friendname" placeholder="Epic-Name" maxlength="40" autocomplete="off" aria-label="Epic-Name">
-          <button class="auth-btn small" type="submit">Anfrage senden</button>
+          <button class="auth-btn small" type="submit">Freundschaftsanfrage senden</button>
         </form>
-        <p class="lb-sub" id="incoming-title" hidden>Anfragen an den Bot</p>
-        <ul class="lb-friends" id="incoming"></ul>
-        <p class="lb-sub" id="outgoing-title" hidden>Gesendet, noch offen</p>
-        <ul class="lb-friends" id="outgoing"></ul>
-        <p class="lb-sub">Freundesliste</p>
-        <ul class="lb-friends" id="friends"><li class="hint">–</li></ul>
+        <div class="lb-part" id="incoming-title" hidden>
+          <div class="lb-subhead"><h3>Anfragen an den Bot</h3></div>
+          <ul class="lb-list" id="incoming"></ul>
+        </div>
+        <div class="lb-part" id="outgoing-title" hidden>
+          <div class="lb-subhead"><h3>Gesendet, noch offen</h3></div>
+          <ul class="lb-list" id="outgoing"></ul>
+        </div>
+        <div class="lb-part">
+          <div class="lb-subhead"><h3>Freundesliste</h3></div>
+          <ul class="lb-list" id="friends"><li class="hint">–</li></ul>
+        </div>
+        <div class="lb-part">
+          <div class="lb-subhead"><h3>Admins</h3></div>
+          <p class="lb-note">Dürfen je nach Einstellung Chat-Befehle nutzen, immer <code>!leave</code> und <code>!default</code>, als Gruppenleiter <code>!kick</code> / <code>!promote</code> (nicht gegen dich). Bist du nicht in der Gruppe, kopiert der Bot ihr Outfit. Die Website steuert nur der Besitzer.</p>
+          <ul class="lb-chips" id="admins"></ul>
+          <form class="lb-form" id="addadmin">
+            <input type="text" id="adminname" placeholder="Epic-Name" maxlength="40" autocomplete="off" aria-label="Epic-Name des Admins">
+            <button class="auth-btn small" type="submit">Als Admin hinzufügen</button>
+          </form>
+        </div>
       </section>
 
       <section class="auth-card">
-        <h2>Einstellungen</h2>
-        <div class="lb-settings">
-          <label class="lb-lock"><span><strong>Aussetzen</strong><small>Mit dem Bot in der Gruppe findet Fortnite nur ein Match, solange er aussetzt – mitspielen kann er nicht. Aussetzen legt einen weißen Effekt über sein Outfit, deshalb standardmäßig erst, sobald jemand bereit ist – und bis eine Minute, nachdem keiner mehr bereit und niemand mehr im Match ist.</small></span>
+        <div class="lb-cardhead"><h2>Einstellungen</h2></div>
+        <div>
+          <label class="lb-setting"><span><strong>Aussetzen</strong><small>Mit dem Bot in der Gruppe findet Fortnite nur ein Match, solange er aussetzt. Weil das einen weißen Effekt über sein Outfit legt, standardmäßig nur, solange jemand bereit oder im Match ist, plus eine Minute.</small></span>
             ${select("sitOut", [["onReady", "sobald jemand bereit ist"], ["always", "immer"]])}</label>
-          <label><span>Dein Outfit automatisch kopieren<small>Outfit, Rucksack und Spitzhacke, sobald du sie änderst (bist du nicht in der Gruppe: von einem Admin)</small></span>
+          <label class="lb-setting"><span><strong>Dein Outfit automatisch kopieren</strong><small>Outfit, Rücken-Accessoire und Spitzhacke samt Stilen, sobald du sie änderst (bist du nicht in der Gruppe: von einem Admin)</small></span>
             ${select("copyOutfit", [["false", "aus"], ["true", "an"]])}</label>
-          <label><span>Chat-Befehle<small>!skin, !emote, !backpack, !pickaxe, !style, !copy, !help … – Stile: !skin renegade raider | checkered</small></span>
+          <label class="lb-setting"><span><strong>Chat-Befehle</strong><small><code>!skin</code>, <code>!backpack</code>, <code>!pickaxe</code>, <code>!emote</code>, <code>!style</code>, <code>!copy</code>, <code>!help</code> – mit Stil: <code>!skin renegade raider | checkered</code></small></span>
             ${select("commands", [["owner", "nur ich"], ["admins", "ich und Admins"], ["party", "alle in der Gruppe"], ["off", "aus"]])}</label>
-          <label><span>Freundschaftsanfragen annehmen</span>
+          <label class="lb-setting"><span><strong>Freundschaftsanfragen annehmen</strong></span>
             ${select("friends", [["owner", "nur von mir"], ["admins", "von mir und Admins"], ["all", "von allen"]])}</label>
-          <label><span>Gruppen-Einladungen annehmen<small>auch Beitrittsanfragen</small></span>
+          <label class="lb-setting"><span><strong>Gruppen-Einladungen annehmen</strong><small>auch Beitrittsanfragen</small></span>
             ${select("invites", [["owner", "nur von mir"], ["admins", "von mir und Admins"], ["friends", "von allen Freunden des Bots"]])}</label>
         </div>
-        <p class="hint">Gilt sofort, auch wenn der Bot gerade offline ist (dann beim nächsten Verbinden). Der Bot-Account ist ein eigener Zweit-Account; Epic kann ihn jederzeit einschränken.</p>
+        <p class="lb-note" style="margin:12px 0 0">Gilt sofort, auch wenn der Bot offline ist (dann beim nächsten Verbinden). Der Bot ist ein eigener Zweit-Account; Epic kann ihn jederzeit einschränken.</p>
       </section>
 
       <section class="auth-card">
-        <h2>Protokoll</h2>
-        <ul class="lb-log" id="log"><li class="hint">–</li></ul>
+        <div class="lb-cardhead"><h2>Protokoll</h2>
+          <div class="lb-form">
+            <a id="debug-link" href="/admin/lobbybot/debug" target="_blank" rel="noopener" hidden>Letzter Stand <span id="debug-at"></span></a>
+            <button class="auth-btn secondary small" type="button" data-action="debug" title="Der Bot schickt alle Gruppendaten und die letzten Änderungen an die Website – am besten während einer laufenden Suche">Debug-Stand speichern</button>
+          </div>
+        </div>
+        <ul class="lb-list lb-log" id="log"><li class="hint">–</li></ul>
       </section>
     </div>
     ${ui.renderFooter(ui.config, anim)}`,
@@ -436,6 +462,10 @@ const PAGE_SCRIPT = String.raw`
 const $ = (id) => document.getElementById(id);
 const icon = (id) => id ? "https://fortnite-api.com/images/cosmetics/br/" + encodeURIComponent(id.toLowerCase()) + "/smallicon.png" : "";
 const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const SLOTS = [["outfit", "Outfit"], ["backpack", "Rücken"], ["pickaxe", "Spitzhacke"], ["emote", "Emote"]];
+const tile = (img, label, extra) => '<div class="lb-tile' + (img ? "" : " empty") + '">' + (img ? '<img src="' + esc(img) + '" alt="" loading="lazy">' : '<span class="lb-ph"></span>') +
+  "<span>" + label + "</span>" + (extra || "") + "</div>";
+const tag = (t) => ' <span class="tag">' + t + "</span>";
 const time = (ms) => new Date(ms).toLocaleString("de-DE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 let state = null;
 let armed = null;
@@ -454,17 +484,16 @@ function draw() {
   $("botname").textContent = st.name ? "Bot-Account: " + st.name + (st.friends != null ? " · " + st.friends + (st.friends === 1 ? " Freund" : " Freunde") : "") + (st.error ? " · Fehler: " + st.error : "") : "";
   // Offline: the last status is old – no loadout, no party.
   const me = (s.online && st.me) || {};
-  $("loadout").innerHTML = [["outfit", "Outfit"], ["backpack", "Rücken"], ["pickaxe", "Spitzhacke"], ["emote", "Emote"]]
-    .filter(([k]) => me[k]).map(([k, l]) => '<figure><img src="' + icon(me[k]) + '" alt="" loading="lazy"><figcaption>' + l + "</figcaption></figure>").join("");
+  $("loadout").innerHTML = SLOTS.map(([k, l]) => tile(icon(me[k]), l + (me[k] ? "" : " – leer"))).join("");
   const members = (s.online && st.party && st.party.members) || [];
   $("members").innerHTML = members.length ? members.map((m) =>
-    "<li>" + (m.outfit ? '<img src="' + icon(m.outfit) + '" alt="" loading="lazy">' : '<span class="lb-icon"></span>') +
-    '<span class="who">' + (m.leader ? "👑 " : "") + esc(m.name || m.id) + (m.bot ? ' <span class="tag">Bot</span>' : m.owner ? ' <span class="tag">Du</span>' : m.admin ? ' <span class="tag">Admin</span>' : "") +
+    "<li>" + (m.outfit ? '<img class="lb-avatar" src="' + icon(m.outfit) + '" alt="" loading="lazy">' : '<span class="lb-avatar"></span>') +
+    '<span class="who">' + (m.leader ? "👑 " : "") + esc(m.name || m.id) + (m.bot ? tag("Bot") : m.owner ? tag("Du") : m.admin ? tag("Admin") : "") +
     "<small>" + (m.sittingOut ? "sitzt aus" : m.ready ? "bereit" : "nicht bereit") + "</small></span>" +
-    (st.party.botIsLeader && !m.bot ? '<button class="auth-btn secondary small" type="button" data-member="' + esc(m.id) + '" data-do="promote">Leiter</button><button class="auth-btn danger small" type="button" data-member="' + esc(m.id) + '" data-do="kick">Kicken</button>' : "") +
+    (st.party.botIsLeader && !m.bot ? '<span class="btns"><button class="auth-btn secondary small" type="button" data-member="' + esc(m.id) + '" data-do="promote">Leiter</button><button class="auth-btn danger small" type="button" data-member="' + esc(m.id) + '" data-do="kick">Kicken</button></span>' : "") +
     "</li>").join("") : '<li class="hint">' + (s.online ? "Allein in seiner Gruppe" : "–") + "</li>";
   const pending = (s.online && st.pending) || [];
-  const row = (p, buttons) => "<li>" + (p.online != null ? '<span class="dot' + (p.online ? " on" : "") + '"></span>' : "") + '<span class="who">' + esc(p.name || p.id) + "</span>" + buttons + "</li>";
+  const row = (p, buttons, tags) => "<li>" + (p.online != null ? '<span class="dot' + (p.online ? " on" : "") + '"></span>' : "") + '<span class="who">' + esc(p.name || p.id) + (tags || "") + "</span>" + (buttons ? '<span class="btns">' + buttons + "</span>" : "") + "</li>";
   const btn = (action, id, label, cls) => '<button class="auth-btn ' + cls + ' small" type="button" data-friend="' + esc(id) + '" data-do="' + action + '"' + (cls === "danger" ? " data-confirm" : "") + ">" + (cls === "danger" && armed === id ? "Sicher?" : label) + "</button>";
   const incoming = pending.filter((p) => p.incoming);
   const outgoing = pending.filter((p) => !p.incoming);
@@ -474,30 +503,30 @@ function draw() {
   $("outgoing").innerHTML = outgoing.map((p) => row(p, btn("removeFriend", p.id, "Zurückziehen", "secondary"))).join("");
   const friends = ((s.online && st.friendList) || []).slice().sort((a, b) => (b.online - a.online) || String(a.name).localeCompare(String(b.name)));
   $("friends").innerHTML = friends.length
-    ? friends.map((f) => row({ ...f, name: f.name + (f.owner ? " (du)" : "") }, f.owner ? "" :
-        '<button class="auth-btn secondary small" type="button" data-admin="' + esc(f.name) + '" data-on="' + (f.admin ? "0" : "1") + '">' + (f.admin ? "Admin entfernen" : "Zum Admin") + "</button>" +
-        btn("removeFriend", f.id, "Entfernen", "danger"))).join("")
+    ? friends.map((f) => row(f, f.owner ? "" :
+        '<button class="auth-btn secondary small" type="button" data-admin="' + esc(f.name) + '" data-on="' + (f.admin ? "0" : "1") + '">' + (f.admin ? "Kein Admin" : "Zum Admin") + "</button>" +
+        btn("removeFriend", f.id, "Entfernen", "danger"), f.owner ? tag("Du") : f.admin ? tag("Admin") : "")).join("")
     : '<li class="hint">' + (s.online ? "Noch keine Freunde" : "–") + "</li>";
   const d = s.settings.defaults || {};
-  $("defaults").innerHTML = [["outfit", "Outfit"], ["backpack", "Rücken"], ["pickaxe", "Spitzhacke"], ["emote", "Emote"]].map(([k, l]) =>
-    '<div class="lb-slot">' + (d[k] ? '<img src="' + icon(d[k]) + '" alt="" loading="lazy"><button type="button" data-clear="' + k + '" title="Entfernen" aria-label="' + l + ' entfernen">×</button>' : '<span class="lb-icon"></span>') +
-    "<span>" + l + (d[k] ? "" : " – leer") + "</span></div>").join("");
+  $("defaults").innerHTML = SLOTS.map(([k, l]) => tile(icon(d[k]), l + (d[k] ? "" : " – leer"),
+    d[k] ? '<button class="lb-x" type="button" data-clear="' + k + '" title="Entfernen" aria-label="' + l + ' entfernen">×</button>' : "")).join("");
   $("take-current").disabled = !(s.online && st.me);
   $("owner-name").textContent = st.owner || "–";
   const admins = s.settings.admins || [];
   const resolved = new Map((st.admins || []).map((a) => [String(a.name).toLowerCase(), a]));
   $("admins").innerHTML = admins.length ? admins.map((name) => {
     const a = resolved.get(name.toLowerCase());
-    return '<li><span class="who">' + esc(name) + (a && a.missing ? ' <span class="hint">– nicht gefunden</span>' : "") + "</span>" +
-      '<button class="auth-btn danger small" type="button" data-admin="' + esc(name) + '" data-on="0">Entfernen</button></li>';
-  }).join("") : '<li class="hint">Noch keine</li>';
+    return '<li' + (a && a.missing ? ' class="missing" title="Epic-Name nicht gefunden"' : "") + ">" + esc(name) + (a && a.missing ? " (nicht gefunden)" : "") +
+      '<button class="lb-x" type="button" data-admin="' + esc(name) + '" data-on="0" aria-label="' + esc(name) + ' als Admin entfernen">×</button></li>';
+  }).join("") : '<li class="hint" style="border:0;background:none;padding-left:0">Noch keine</li>';
   $("log").innerHTML = s.log.length ? s.log.map((e) => '<li class="' + (e.bad ? "bad" : "") + '"><time>' + time(e.at) + "</time>" + esc(e.text) + "</li>").join("") : '<li class="hint">Noch nichts</li>';
   for (const sel of document.querySelectorAll("[data-setting]")) {
     if (document.activeElement !== sel) sel.value = String(s.settings[sel.dataset.setting]);
   }
   for (const b of document.querySelectorAll("[data-action]")) b.disabled = !s.online;
   $("debug-link").hidden = !s.debugAt;
-  $("debug-at").textContent = s.debugAt ? "(" + time(s.debugAt.at) + (s.debugAt.reason ? ", " + s.debugAt.reason : "") + ")" : "";
+  $("debug-at").textContent = s.debugAt ? "(" + time(s.debugAt.at) + ")" : "";
+  $("debug-link").title = s.debugAt && s.debugAt.reason ? s.debugAt.reason : "";
 }
 async function saveSettings(changes, done) {
   try {
@@ -626,11 +655,10 @@ function drawStyles() {
   const box = $("styles");
   const channels = picked && picked.kind !== "emote" ? picked.item.styles.filter((ch) => ch.options.length > 1) : [];
   box.hidden = !channels.length;
-  box.innerHTML = !channels.length ? "" : '<p class="lb-sub" style="margin-top:0">Stile: ' + esc(picked.item.name) + "</p>" +
-    picked.item.styles.map((ch, i) => ch.options.length < 2 ? "" :
-      '<p class="hint" style="margin:10px 0 0">' + esc(ch.name) + '</p><div class="lb-results">' +
-      ch.options.map((opt, j) => '<button type="button" data-channel="' + i + '" data-option="' + j + '"' + ((picked.styles[i] || 0) === j ? ' class="on"' : "") + ' title="' + esc(opt.name) + '">' +
-        (opt.image ? '<img src="' + esc(opt.image) + '" alt="" loading="lazy">' : "") + "<span>" + esc(opt.name) + "</span></button>").join("") + "</div>").join("");
+  box.innerHTML = !channels.length ? "" : picked.item.styles.map((ch, i) => ch.options.length < 2 ? "" :
+      '<div class="lb-subhead"><h3>' + esc(picked.item.name) + " · " + esc(ch.name) + '</h3></div><div class="lb-tiles">' +
+      ch.options.map((opt, j) => '<button class="lb-tile' + ((picked.styles[i] || 0) === j ? " on" : "") + '" type="button" data-channel="' + i + '" data-option="' + j + '" title="' + esc(opt.name) + '">' +
+        (opt.image ? '<img src="' + esc(opt.image) + '" alt="" loading="lazy">' : '<span class="lb-ph"></span>') + "<span>" + esc(opt.name) + "</span></button>").join("") + "</div>").join("");
 }
 $("search").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -645,8 +673,8 @@ $("search").addEventListener("submit", async (e) => {
     picked = null;
     drawStyles();
     $("results").innerHTML = items.length ? items.map((c) =>
-      '<button type="button" data-cosmetic="' + esc(c.id) + '" data-kind="' + kind + '" title="' + esc(c.name) + '">' +
-      (c.icon ? '<img src="' + esc(c.icon) + '" alt="" loading="lazy">' : "") + "<span>" + esc(c.name) + "</span></button>").join("") : '<span class="hint">Nichts gefunden.</span>';
+      '<button class="lb-tile" type="button" data-cosmetic="' + esc(c.id) + '" data-kind="' + kind + '" title="' + esc(c.name) + '">' +
+      (c.icon ? '<img src="' + esc(c.icon) + '" alt="" loading="lazy">' : '<span class="lb-ph"></span>') + "<span>" + esc(c.name) + "</span></button>").join("") : '<span class="hint">Nichts gefunden.</span>';
   } catch { $("results").innerHTML = '<span class="hint">Suche fehlgeschlagen.</span>'; }
 });
 let timer = null;
