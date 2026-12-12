@@ -1,5 +1,5 @@
 // Builds the link preview images of the Fortnite years (/fortnite?window=2026): the recap panel of
-// the page as a 1080×1080 JPEG per year, in public/generated/fortnite-years/<year>-<hash>.jpg, and
+// the page as a 1080×1080 JPEG per year (on the site's blurred background, like the page), in public/generated/fortnite-years/<year>-<hash>.jpg, and
 // the list of them in src/generated/fortnite-years.json ({ built: <time>, years: { "2026": "<hash>" } }).
 // built is shown on the year pages and spaces out the automatic rebuilds (worker.js, rebuildYearImages).
 // A real renderer (satori + resvg) is far too slow for the worker's 10 ms, but past years don't
@@ -23,6 +23,14 @@ const S = 1080;
 const config = JSON.parse(await readFile(new URL("config.json", root), "utf8"));
 const theme = config.theme ?? {};
 const accent = /^#[0-9a-f]{6}$/i.test(theme.accent ?? "") ? theme.accent : "#39c5bb";
+// Text on the accent color, as inkFor in worker.js: dark on light accents, white otherwise.
+const accentInk = (() => {
+  const channel = (i) => {
+    const v = parseInt(accent.slice(i, i + 2), 16) / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5) > 0.5 ? "#1b1b1b" : "#ffffff";
+})();
 const family = theme.font && theme.font !== "system" ? theme.font : "Inter";
 const owner = config.fortnite?.name;
 
@@ -45,6 +53,18 @@ async function archive() {
   }
 }
 
+// The site's background picture (config.background.image, a path in public/ or a URL), blurred and
+// dimmed like behind the glass panels; without one the background color.
+async function background() {
+  const src = config.background?.image;
+  if (!src) return null;
+  const data = /^https?:/i.test(src)
+    ? Buffer.from(await (await fetch(src)).arrayBuffer())
+    : await readFile(new URL(`public/${src.replace(/^\//, "")}`, root));
+  const jpeg = await sharp(data).resize(S, S, { fit: "cover" }).blur(16).jpeg({ quality: 90 }).toBuffer();
+  return `data:image/jpeg;base64,${jpeg.toString("base64")}`;
+}
+
 const h = (type, style, children = []) => ({ type, props: { style, children } });
 const img = (src, size) => ({ type: "img", props: { src, width: size, height: size, style: { width: size, height: size } } });
 
@@ -55,18 +75,7 @@ const ICONS = {
   trophy: '<path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/>',
   crosshair: '<circle cx="12" cy="12" r="10"/><line x1="22" y1="12" x2="18" y2="12"/><line x1="6" y1="12" x2="2" y2="12"/><line x1="12" y1="6" x2="12" y2="2"/><line x1="12" y1="22" x2="12" y2="18"/>',
 };
-const icon = (name) => `data:image/svg+xml;base64,${Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#9fb0c9" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`).toString("base64")}`;
-
-// hsl → hex, for the season cards (the same colors as on the page).
-function hsl(hue, sat, light) {
-  const s = sat / 100, l = light / 100;
-  const f = (n) => {
-    const k = (n + hue / 30) % 12;
-    const c = l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1));
-    return Math.round(c * 255).toString(16).padStart(2, "0");
-  };
-  return `#${f(0)}${f(8)}${f(4)}`;
-}
+const icon = (name) => `data:image/svg+xml;base64,${Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="${accent}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`).toString("base64")}`;
 
 // As compactNumber in worker.js: 761, 1.8k, 12k.
 function compact(n) {
@@ -75,73 +84,79 @@ function compact(n) {
   return `${value < 10 ? value.toFixed(1).replace(/\.0$/, "") : Math.round(value)}${unit}`;
 }
 
-function tree(year) {
+function tree(year, bg) {
   const o = year.overall;
   const hours = Math.round(o.minutes / 60);
   const rate = `${(o.matches ? (o.wins / o.matches) * 100 : 0).toFixed(1)}%`;
   const tile = (name, value, label) => h("div", {
     display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
-    width: 220, height: 190, borderRadius: 26, backgroundColor: "rgba(10, 24, 54, 0.62)", border: "1px solid rgba(255,255,255,0.08)",
+    width: 220, height: 190, borderRadius: 26, backgroundColor: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.1)",
   }, [
     h("div", { fontSize: 78, fontWeight: 900, lineHeight: 1 }, value),
-    h("div", { display: "flex", alignItems: "center", marginTop: 14, fontSize: 28, fontWeight: 800, color: "#9fb0c9", letterSpacing: 0.5 }, [img(icon(name), 30), h("div", { marginLeft: 9 }, label.toUpperCase())]),
+    h("div", { display: "flex", alignItems: "center", marginTop: 14, fontSize: 28, fontWeight: 800, color: "rgba(255,255,255,0.6)", letterSpacing: 0.5 }, [img(icon(name), 30), h("div", { marginLeft: 9 }, label.toUpperCase())]),
   ]);
   const cards = topSeasons(year).map((s) => {
     const big = (s.title || s.parts.short || s.name).toUpperCase();
     const longest = Math.max(6, ...big.split(/\s+/).map((w) => w.length));
     const pill = (pos, style, text) => h("div", { position: "absolute", left: 0, right: 0, ...pos, display: "flex", justifyContent: "center" }, [
-      h("div", { display: "flex", borderRadius: 999, color: "#0e2142", boxShadow: "0 3px 10px rgba(0,0,0,0.35)", ...style }, text),
+      h("div", { display: "flex", borderRadius: 999, boxShadow: "0 3px 10px rgba(0,0,0,0.35)", ...style }, text),
     ]);
     return h("div", { display: "flex", position: "relative", width: 176, height: 236, margin: "0 9px" }, [
       h("div", {
         display: "flex", flexDirection: "column", justifyContent: "flex-end", alignItems: "center",
         width: 176, height: 236, boxSizing: "border-box", padding: "12px 8px 34px", borderRadius: 14, overflow: "hidden",
-        backgroundImage: `radial-gradient(circle at 50% 18%, ${hsl(s.hue, 95, 75)}88 0%, transparent 60%), linear-gradient(165deg, ${hsl(s.hue, 80, 55)} 0%, ${hsl(s.hue + 25, 70, 32)} 58%, ${hsl(s.hue + 40, 65, 14)} 100%)`,
-        boxShadow: "0 10px 26px rgba(0,0,0,0.4)",
+        backgroundColor: "rgba(255,255,255,0.07)",
+        backgroundImage: `radial-gradient(circle at 50% 0%, ${accent}52 0%, transparent 70%)`,
+        border: "1px solid rgba(255,255,255,0.12)",
       }, [
-        h("div", { position: "absolute", top: 26, left: 0, right: 0, display: "flex", justifyContent: "center", fontSize: 64, fontWeight: 900, fontStyle: "italic", letterSpacing: -2, color: "rgba(255,255,255,0.22)" }, s.parts.mark),
+        h("div", { position: "absolute", top: 26, left: 0, right: 0, display: "flex", justifyContent: "center", fontSize: 64, fontWeight: 900, fontStyle: "italic", letterSpacing: -2, color: `${accent}66` }, s.parts.mark),
         h("div", { display: "flex", textAlign: "center", justifyContent: "center", fontSize: Math.min(30, Math.floor(208 / longest)), fontWeight: 900, fontStyle: "italic", lineHeight: 1.04, textShadow: "0 2px 0 rgba(0,0,0,0.35)" }, big),
         h("div", { display: "flex", marginTop: 6, fontSize: 12, fontWeight: 800, letterSpacing: 0.6, color: "rgba(255,255,255,0.85)", textAlign: "center", justifyContent: "center" }, (s.title ? s.parts.label : s.parts.chapter ? `Chapter ${s.parts.chapter}` : "").toUpperCase()),
       ]),
       // Share on top and matches below, over the card's edges like on the page.
-      pill({ top: -22 }, { padding: "4px 18px", backgroundColor: "#f1f4f9", fontSize: 28, fontWeight: 900 }, s.pct),
-      pill({ bottom: -16 }, { padding: "3px 14px", backgroundColor: "#8da2c0", fontSize: 19, fontWeight: 800 }, `${compact(s.matches)} ${s.matches === 1 ? "MATCH" : "MATCHES"}`),
+      pill({ top: -22 }, { padding: "4px 18px", backgroundColor: accent, color: accentInk, fontSize: 28, fontWeight: 900 }, s.pct),
+      pill({ bottom: -16 }, { padding: "2px 13px", backgroundColor: "rgba(0,0,0,0.65)", backgroundImage: `linear-gradient(${accent}38, ${accent}38)`, border: `1px solid ${accent}8c`, fontSize: 19, fontWeight: 800 }, `${compact(s.matches)} ${s.matches === 1 ? "MATCH" : "MATCHES"}`),
     ]);
   });
+  // The site's background, dimmed, and on it a glass panel like the other boxes of the page. The
+  // content is positioned too (relative), or it would be painted below those absolute layers.
   return h("div", {
     display: "flex", flexDirection: "column", width: S, height: S, boxSizing: "border-box", padding: "70px 64px 0", fontFamily: family, color: "#ffffff",
-    backgroundImage: "radial-gradient(circle at 88% -6%, rgba(150,200,255,0.42) 0%, transparent 46%), linear-gradient(112deg, transparent 52%, rgba(190,220,255,0.07) 56%, transparent 61%, transparent 64%, rgba(190,220,255,0.05) 68%, transparent 74%), linear-gradient(180deg, #24508c 0%, #1a3a6a 42%, #0e2142 100%)",
+    backgroundColor: config.background?.color ?? "#0f1724",
   }, [
-    h("div", { display: "flex", justifyContent: "space-between", alignItems: "center", height: 250 }, [
+    bg && { type: "img", props: { src: bg, width: S, height: S, style: { position: "absolute", left: 0, top: 0, width: S, height: S } } },
+    h("div", { position: "absolute", left: 0, top: 0, width: S, height: S, backgroundColor: `rgba(0,0,0,${0.25 + 0.5 * (Number(config.background?.dim) || 0)})` }),
+    h("div", { position: "absolute", left: 26, top: 26, width: S - 52, height: S - 52, borderRadius: 36, backgroundColor: "rgba(0,0,0,0.28)", border: "2px solid rgba(255,255,255,0.14)" }),
+    h("div", { display: "flex", position: "relative", justifyContent: "space-between", alignItems: "center", height: 250 }, [
       h("div", { display: "flex", flexDirection: "column", flexShrink: 0, whiteSpace: "nowrap", fontSize: 62, fontWeight: 900, lineHeight: 1.1, textShadow: "0 3px 14px rgba(0,0,0,0.3)" }, [
         h("div", { color: accent }, `${owner || "My"}'s`),
         h("div", {}, "FORTNITE RECAP"),
         h("div", {}, String(year.year)),
       ]),
       h("div", { display: "flex", flexDirection: "column", alignItems: "center", marginRight: 6 }, [
-        h("div", { fontSize: 128, fontWeight: 900, lineHeight: 1, letterSpacing: -4, textShadow: "0 4px 18px rgba(0,0,0,0.3)" }, rate),
+        h("div", { fontSize: 128, fontWeight: 900, lineHeight: 1, letterSpacing: -4, color: accent, textShadow: "0 4px 18px rgba(0,0,0,0.3)" }, rate),
         h("div", { marginTop: 8, fontSize: 46, fontWeight: 900, color: "rgba(255,255,255,0.55)" }, "WIN RATE"),
       ]),
     ]),
-    h("div", { display: "flex", justifyContent: "space-between", marginTop: 46 }, [
+    h("div", { display: "flex", position: "relative", justifyContent: "space-between", marginTop: 46 }, [
       tile("timer", `${hours}${year.untimed ? "+" : ""}`, hours === 1 ? "Hour" : "Hours"),
       tile("gamepad", compact(o.matches), o.matches === 1 ? "Match" : "Matches"),
       tile("trophy", compact(o.wins), o.wins === 1 ? "Win" : "Wins"),
       tile("crosshair", compact(o.kills), o.kills === 1 ? "Kill" : "Kills"),
     ]),
-    h("div", { display: "flex", flexDirection: "column", alignItems: "center", marginTop: 54 }, [
+    h("div", { display: "flex", position: "relative", flexDirection: "column", alignItems: "center", marginTop: 54 }, [
       h("div", { fontSize: 36, fontWeight: 800, textShadow: "0 2px 10px rgba(0,0,0,0.4)" }, "Most played seasons"),
       h("div", { marginTop: 2, fontSize: 21, fontWeight: 800, letterSpacing: 1, color: "rgba(255,255,255,0.8)" }, "BY % OF MATCHES"),
     ]),
     h("div", { display: "flex", justifyContent: "center", marginTop: 40 }, cards),
-    h("div", { display: "flex", position: "absolute", right: 64, bottom: 26, fontSize: 22, fontWeight: 500, color: "rgba(255,255,255,0.5)" }, "mikubeam.de/fortnite"),
-  ]);
+    h("div", { display: "flex", position: "absolute", right: 64, bottom: 44, fontSize: 22, fontWeight: 500, color: "rgba(255,255,255,0.5)" }, "mikubeam.de/fortnite"),
+  ].filter(Boolean));
 }
 
 async function build() {
   const copied = JSON.parse(await readFile(new URL("src/fortnite-seasons.json", root), "utf8")).seasons;
   const years = fortniteYears(pastSeasonList(await archive(), copied));
-  const [f500, f800, f900, f900i] = await Promise.all([loadFont(500), loadFont(800), loadFont(900), loadFont(900, true)]);
+  const [f500, f800, f900, f900i, bg] = await Promise.all([loadFont(500), loadFont(800), loadFont(900), loadFont(900, true), background()]);
   const fonts = [
     { name: family, data: f500, weight: 500, style: "normal" },
     { name: family, data: f800, weight: 800, style: "normal" },
@@ -153,7 +168,7 @@ async function build() {
   const list = {};
   for (const year of years) {
     const hash = yearHash(year, owner);
-    const svg = await satori(tree(year), { width: S, height: S, fonts });
+    const svg = await satori(tree(year, bg), { width: S, height: S, fonts });
     const png = new Resvg(svg, { fitTo: { mode: "width", value: S } }).render().asPng();
     await writeFile(new URL(`${year.id}-${hash}.jpg`, OUT_DIR), await sharp(png).jpeg({ quality: 88, mozjpeg: true }).toBuffer());
     list[year.id] = hash;
