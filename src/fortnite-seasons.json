@@ -1,9 +1,12 @@
 {
- "_source": "Fortnite Tracker (fortnitetracker.com), Matchmaking, all playlists, overview per season – copied once on 9 Dec 2026. topSmall = Top 3/5/10, topBig = Top 6/12/25. Before Chapter 3 the overview total leaves out LTMs (shown as their own mode). Entries with \"source\": \"ingame\" come from the in-game career screen instead (Zero Build, unranked): no time or modes there, top10pct/top25pct = matches in the top 10 %/25 %, kd = kills / (matches − wins).",
+ "_source": "Fortnite Tracker (fortnitetracker.com), Matchmaking, all playlists, overview per season – copied once on 9 Dec 2026. topSmall = Top 3/5/10, topBig = Top 6/12/25. Before Chapter 3 the overview total leaves out LTMs (shown as their own mode). Entries with \"source\": \"ingame\" come from the in-game career screen instead (Zero Build, unranked): no time or modes there, top10pct/top25pct = matches in the top 10 %/25 %, kd = kills / (matches − wins). start/end = the season's first and last day (Fortnite wiki), used to put each season into the year most of it ran in. title = the season's theme name (Fortnite wiki), shown on the year cards.",
  "seasons": [
   {
    "id": "ch7-ms1",
    "name": "Ch.7 Mini Season 1",
+   "title": "Treasure Hunters",
+   "start": "2026-11-01",
+   "end": "2026-12-05",
    "source": "ingame",
    "overall": {
     "matches": 93,
@@ -18,6 +21,9 @@
   {
    "id": "ch7-s3",
    "name": "Ch.7 Season 3",
+   "title": "Runners",
+   "start": "2026-06-06",
+   "end": "2026-08-20",
    "overall": {
     "matches": 10,
     "wins": 0,
@@ -45,6 +51,9 @@
   {
    "id": "ch7-s2",
    "name": "Ch.7 Season 2",
+   "title": "Showdown",
+   "start": "2026-03-19",
+   "end": "2026-06-05",
    "overall": {
     "matches": 9,
     "wins": 2,
@@ -72,6 +81,9 @@
   {
    "id": "ch7-s1",
    "name": "Ch.7 Season 1",
+   "title": "Pacific Break",
+   "start": "2025-11-29",
+   "end": "2026-03-19",
    "overall": {
     "matches": 56,
     "wins": 11,
@@ -117,6 +129,9 @@
   {
    "id": "ch6-s4",
    "name": "Ch.6 Season 4",
+   "title": "Shock 'N Awesome",
+   "start": "2025-08-07",
+   "end": "2025-11-01",
    "overall": {
     "matches": 15,
     "wins": 7,
@@ -156,6 +171,9 @@
   {
    "id": "ch6-ms1",
    "name": "Ch.6 Season MS1",
+   "title": "Galactic Battle",
+   "start": "2025-05-02",
+   "end": "2025-06-07",
    "overall": {
     "matches": 6,
     "wins": 0,
@@ -183,6 +201,9 @@
   {
    "id": "ch6-s2",
    "name": "Ch.6 Season 2",
+   "title": "Lawless",
+   "start": "2025-02-22",
+   "end": "2025-05-02",
    "overall": {
     "matches": 72,
     "wins": 10,
@@ -222,6 +243,9 @@
   {
    "id": "ch6-s1",
    "name": "Ch.6 Season 1",
+   "title": "Hunters",
+   "start": "2024-12-01",
+   "end": "2025-02-21",
    "overall": {
     "matches": 118,
     "wins": 14,
@@ -261,6 +285,9 @@
   {
    "id": "ch5-s5",
    "name": "Ch.5 Season 5",
+   "title": "Remix",
+   "start": "2024-11-02",
+   "end": "2024-11-30",
    "overall": {
     "matches": 11,
     "wins": 2,
@@ -282,6 +309,9 @@
   {
    "id": "ch5-s4",
    "name": "Ch.5 Season 4",
+   "title": "Absolute Doom",
+   "start": "2024-08-16",
+   "end": "2024-11-02",
    "overall": {
     "matches": 16,
     "wins": 1,
@@ -315,6 +345,9 @@
   {
    "id": "ch5-s3",
    "name": "Ch.5 Season 3",
+   "title": "Wrecked",
+   "start": "2024-05-24",
+   "end": "2024-08-16",
    "overall": {
     "matches": 171,
     "wins": 10,
@@ -354,6 +387,9 @@
   {
    "id": "ch5-s2",
    "name": "Ch.5 Season 2",
+   "title": "Myths & Mortals",
+   "start": "2024-03-08",
+   "end": "2024-05-24",
    "overall": {
     "matches": 179,
     "wins": 24,
@@ -393,6 +429,9 @@
   {
    "id": "ch5-s1",
    "name": "Ch.5 Season 1",
+   "title": "Underground",
+   "start": "2023-12-03",
+   "end": "2024-03-08",
    "overall": {
     "matches": 384,
     "wins": 30,
@@ -432,6 +471,9 @@
   {
    "id": "ch4-og",
    "name": "Ch.4 Season OG",
+   "title": "OG",
+   "start": "2023-11-03",
+   "end": "2023-12-02",
    "overall": {
     "matches": 49,
     "wins": 5,
@@ -471,6 +513,9 @@
   {
    "id": "ch4-s4",
    "name": "Ch.4 Season 4",
+   "title": "Last Resort",
+   "start": "2023-08-25",
+   "end": "2023-11-03",
    "overall": {
     "matches": 107,
     "wins": 17,
@@ -510,6 +555,9 @@
   {
    "id": "ch4-s3",
    "name": "Ch.4 Season 3",
+   "title": "Wilds",
+   "start": "2023-06-09",
+   "end": "2023-08-25",
    "overall": {
     "matches": 68,
     "wins": 11,
@@ -549,6 +597,9 @@
   {
    "id": "ch4-s2",
    "name": "Ch.4 Season 2",
+   "title": "Mega",
+   "start": "2023-03-10",
+   "end": "2023-06-09",
    "overall": {
     "matches": 70,
     "wins": 5,
@@ -588,6 +639,9 @@
   {
    "id": "ch4-s1",
    "name": "Ch.4 Season 1",
+   "title": "Chapter 4",
+   "start": "2022-12-04",
+   "end": "2023-03-10",
    "overall": {
     "matches": 32,
     "wins": 2,
@@ -627,6 +681,9 @@
   {
    "id": "ch3-s3",
    "name": "Ch.3 Season 3",
+   "title": "Vibin'",
+   "start": "2022-06-05",
+   "end": "2022-09-18",
    "overall": {
     "matches": 101,
     "wins": 12,
@@ -666,6 +723,9 @@
   {
    "id": "ch3-s2",
    "name": "Ch.3 Season 2",
+   "title": "Resistance",
+   "start": "2022-03-20",
+   "end": "2022-06-05",
    "overall": {
     "matches": 89,
     "wins": 12,
@@ -705,6 +765,9 @@
   {
    "id": "ch3-s1",
    "name": "Ch.3 Season 1",
+   "title": "Flipped",
+   "start": "2021-12-05",
+   "end": "2022-03-20",
    "overall": {
     "matches": 15,
     "wins": 2,
@@ -738,6 +801,9 @@
   {
    "id": "ch2-s5",
    "name": "Ch.2 Season 5",
+   "title": "Zero Point",
+   "start": "2020-12-02",
+   "end": "2021-03-16",
    "overall": {
     "matches": 18,
     "wins": 5,
@@ -765,6 +831,9 @@
   {
    "id": "ch2-s4",
    "name": "Ch.2 Season 4",
+   "title": "Nexus War",
+   "start": "2020-08-27",
+   "end": "2020-12-02",
    "overall": {
     "matches": 23,
     "wins": 4,
@@ -792,6 +861,9 @@
   {
    "id": "ch2-s3",
    "name": "Ch.2 Season 3",
+   "title": "Splash Down",
+   "start": "2020-06-17",
+   "end": "2020-08-27",
    "overall": {
     "matches": 127,
     "wins": 22,
@@ -831,6 +903,9 @@
   {
    "id": "ch2-s2",
    "name": "Ch.2 Season 2",
+   "title": "Top Secret",
+   "start": "2020-02-20",
+   "end": "2020-06-17",
    "overall": {
     "matches": 216,
     "wins": 38,
@@ -870,6 +945,9 @@
   {
    "id": "ch2-s1",
    "name": "Ch.2 Season 1",
+   "title": "Chapter 2",
+   "start": "2019-10-15",
+   "end": "2020-02-20",
    "overall": {
     "matches": 443,
     "wins": 84,
@@ -909,6 +987,9 @@
   {
    "id": "ch1-s10",
    "name": "Ch.1 Season 10",
+   "title": "Season X",
+   "start": "2019-08-01",
+   "end": "2019-10-13",
    "overall": {
     "matches": 74,
     "wins": 2,

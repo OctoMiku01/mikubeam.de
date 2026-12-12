@@ -288,6 +288,11 @@ const BUILTIN_ICONS = {
   download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
   package: '<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>',
   "arrow-left": '<line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/>',
+  // Fortnite year cards (Lucide shapes).
+  timer: '<line x1="10" y1="2" x2="14" y2="2"/><line x1="12" y1="14" x2="15" y2="11"/><circle cx="12" cy="14" r="8"/>',
+  gamepad: '<line x1="6" y1="11" x2="10" y2="11"/><line x1="8" y1="9" x2="8" y2="13"/><line x1="15" y1="12" x2="15.01" y2="12"/><line x1="18" y1="10" x2="18.01" y2="10"/><path d="M17.32 5H6.68a4 4 0 0 0-3.98 3.59l-.9 7.4a2.5 2.5 0 0 0 2.5 2.81c.9 0 1.7-.45 2.2-1.2L8 16h8l1.5 1.6c.5.75 1.3 1.2 2.2 1.2a2.5 2.5 0 0 0 2.5-2.81l-.9-7.4A4 4 0 0 0 17.32 5z"/>',
+  trophy: '<path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/>',
+  crosshair: '<circle cx="12" cy="12" r="10"/><line x1="22" y1="12" x2="18" y2="12"/><line x1="6" y1="12" x2="2" y2="12"/><line x1="12" y1="6" x2="12" y2="2"/><line x1="12" y1="22" x2="12" y2="18"/>',
   rss: '<path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/>',
 };
 
@@ -1155,21 +1160,139 @@ function allPastSeasons(fn) {
   ];
 }
 
-// Tabs "Lifetime" and "This season", then a menu with every past season that has stats (a
-// <details> list of links, so it works without JavaScript). Its button names the season shown.
-function renderFortniteTabs(range, past, current, anim) {
-  const chosen = past.find((p) => p.id === range);
-  const menu = past.length ? `<details class="season-menu">
-        <summary${chosen ? ' aria-current="page"' : ""}>${esc(chosen ? chosen.name : "Past seasons")} <span aria-hidden="true">▾</span></summary>
+// Years (/fortnite?window=2025, the "Years" menu and table): every finished season counts towards
+// the year most of its days fell in – a chapter starting early in December counts towards the next
+// year. fortnite-seasons.json has each season's first and last day; an archived season starts
+// where the one before it ended. The running season counts towards the year it began until it
+// ends and is archived. Returns [{ id: "2025", year, name, seasons, overall, modes }], newest first.
+const isoDay = (ms) => new Date(ms + localOffset(ms)).toISOString().slice(0, 10);
+function majorityYear(start, end) {
+  const [a, b] = [Number(start.slice(0, 4)), Number(end.slice(0, 4))];
+  if (a === b) return a;
+  const days = (from, to) => (Date.parse(to) - Date.parse(from)) / 86_400_000 + 1;
+  return days(start, `${a}-12-31`) > days(`${b}-01-01`, end) ? a : b;
+}
+// Fortnite Tracker and the career screen give K/D but no deaths: worked back from the K/D, or one
+// per match without a win.
+const deathsOf = (s) => s.deaths ?? (s.kd > 0 ? Math.round(s.kills / s.kd) : Math.max(0, s.matches - s.wins));
+function addStats(into, s) {
+  into.matches += s.matches ?? 0;
+  into.wins += s.wins ?? 0;
+  into.kills += s.kills ?? 0;
+  into.deaths += deathsOf(s);
+}
+function fortniteYears(fn) {
+  const past = allPastSeasons(fn);
+  const endOf = (s) => s?.end ?? (s?.ended ? isoDay(s.ended) : null);
+  const dated = past.map((s, i) => ({ season: s, start: s.start ?? endOf(past[i + 1]), end: endOf(s) }));
+  if (fn?.season?.overall && dated[0]?.end) {
+    dated.unshift({ season: { id: "season", name: fn.seasonName || "This season", overall: fn.season.overall, modes: fn.season.modes }, start: dated[0].end, end: null });
+  }
+  const years = new Map();
+  for (const { season, start, end } of dated) {
+    if (!start) continue;
+    const year = end ? majorityYear(start, end) : Number(start.slice(0, 4));
+    let y = years.get(year);
+    if (!y) {
+      y = { id: String(year), year, name: String(year), seasons: [], overall: { matches: 0, wins: 0, kills: 0, deaths: 0, minutes: 0 }, untimed: 0, modes: {} };
+      years.set(year, y);
+    }
+    y.seasons.push({ id: season.id, name: season.name, title: season.title ?? null, start, end, matches: season.overall.matches });
+    addStats(y.overall, season.overall);
+    if (season.overall.minutes != null) y.overall.minutes += season.overall.minutes;
+    else y.untimed++;
+    for (const [key, m] of Object.entries(season.modes ?? {})) {
+      addStats((y.modes[key] ??= { matches: 0, wins: 0, kills: 0, deaths: 0 }), m);
+    }
+  }
+  return [...years.values()].sort((a, b) => b.year - a.year);
+}
+
+// "5 Dec 2026" for a day written as 2026-12-05.
+const isoLabel = (iso) => `${Number(iso.slice(8, 10))} ${MONTH_NAMES[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`;
+
+// A <details> list of links for the tabs, so it works without JavaScript. Its button names the
+// entry shown, otherwise the label.
+function fortniteMenu(label, items, range) {
+  if (!items.length) return "";
+  const chosen = items.find((p) => p.id === range);
+  return `<details class="season-menu">
+        <summary${chosen ? ' aria-current="page"' : ""}>${esc(chosen ? chosen.name : label)} <span aria-hidden="true">▾</span></summary>
         <ul class="season-list">
-          ${past.map((p) => `<li><a href="/fortnite?window=${encodeURIComponent(p.id)}"${p.id === range ? ' aria-current="page"' : ""}>${esc(p.name)}<small>${compactNumber(p.overall.matches)} ${p.overall.matches === 1 ? "match" : "matches"}</small></a></li>`).join("\n          ")}
+          ${items.map((p) => `<li><a href="/fortnite?window=${encodeURIComponent(p.id)}"${p.id === range ? ' aria-current="page"' : ""}>${esc(p.name)}<small>${compactNumber(p.overall.matches)} ${p.overall.matches === 1 ? "match" : "matches"}</small></a></li>`).join("\n          ")}
         </ul>
-      </details>` : "";
+      </details>`;
+}
+
+// Tabs "Lifetime" and "This season", then a menu with every past season that has stats and one
+// with the years.
+function renderFortniteTabs(range, past, years, current, anim) {
   return `<nav class="tabs fn-tabs" aria-label="Time range"${anim()}>
       <a href="/fortnite"${range === "lifetime" ? ' aria-current="page"' : ""}>Lifetime</a>
       <a href="/fortnite?window=season"${range === "season" ? ' aria-current="page"' : ""}${current ? ` title="${esc(current)}"` : ""}>This season</a>
-      ${menu}
+      ${fortniteMenu("Past seasons", past, range)}
+      ${fortniteMenu("Years", years, range)}
     </nav>`;
+}
+
+// A year as a recap card: name and year, the win rate as the big number, four big tiles and the
+// most played seasons as cards with their share of the year's matches (Fortnite Tracker has the time
+// per season, the career screen doesn't, so matches it is). The card colors come from the season id,
+// so a season keeps its color in every year view.
+const FN_CARD_HUES = [45, 330, 265, 175, 215, 20, 140, 0, 195];
+function seasonParts(name) {
+  const m = /^Ch\.(\d+) (Mini )?Season (Mini |MS)?(\S+)$/.exec(name);
+  if (!m) return { chapter: null, label: name, mark: "" };
+  const mini = Boolean(m[2] || m[3]);
+  const num = m[4];
+  return { chapter: m[1], label: `Chapter ${m[1]} · ${mini ? "Mini season" : "Season"} ${num}`, mark: `${m[1]}.${mini ? "M" : ""}${num}`, short: `${mini ? "Mini season" : "Season"} ${num}` };
+}
+function renderYearReview(fn, year, anim) {
+  const o = year.overall;
+  const hours = Math.round(o.minutes / 60);
+  const tile = (icon, value, label, title = "") => `<div class="fn-wrap-tile"${title ? ` title="${esc(title)}"` : ""}><strong>${esc(value)}</strong><span>${renderIcon(icon)}${esc(label)}</span></div>`;
+  const total = Math.max(1, o.matches);
+  const top = [...year.seasons].filter((s) => s.matches > 0).sort((a, b) => b.matches - a.matches).slice(0, 5);
+  const cards = top.map((s) => {
+    const parts = seasonParts(s.name);
+    let hash = 0;
+    for (const ch of s.id) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+    const share = (s.matches / total) * 100;
+    const pct = share < 1 ? "<1%" : `${Math.round(share)}%`;
+    const href = s.id === "season" ? "/fortnite?window=season" : `/fortnite?window=${encodeURIComponent(s.id)}`;
+    const big = s.title || parts.short || s.name;
+    return `<li><a class="fn-wrap-card" href="${href}" title="${esc(`${s.name}${s.title ? ` – ${s.title}` : ""}: ${s.matches} of ${o.matches} matches`)}">
+          <span class="fn-wrap-pct">${esc(pct)}</span>
+          <span class="fn-wrap-art" style="--h:${FN_CARD_HUES[hash % FN_CARD_HUES.length]};--len:${Math.max(6, ...big.split(/\s+/).map((w) => w.length))}" data-mark="${esc(parts.mark)}"><strong>${esc(big)}</strong><small>${esc(s.title ? parts.label : parts.chapter ? `Chapter ${parts.chapter}` : "")}${s.end ? "" : " · running"}</small></span>
+          <span class="fn-wrap-pill">${compactNumber(s.matches)}<span class="fn-wrap-pill-word"> ${s.matches === 1 ? "match" : "matches"}</span></span>
+        </a></li>`;
+  });
+  return `<section class="fn-wrap"${anim()}>
+      <div class="fn-wrap-head">
+        <h2 class="fn-wrap-title"><span class="fn-wrap-name">${esc(fn.name || "My")}'s</span><span>Fortnite recap</span><span>${year.year}</span></h2>
+        <div class="fn-wrap-big"><strong>${esc(winRate(o).replace(" %", "%"))}</strong><span>Win rate</span></div>
+      </div>
+      <div class="fn-wrap-tiles">
+        ${tile("timer", `${hours}${year.untimed ? "+" : ""}`, hours === 1 ? "Hour" : "Hours", year.untimed ? "Plus the time of the season from the career screen, which has none on record" : "Time in matches")}
+        ${tile("gamepad", compactNumber(o.matches), o.matches === 1 ? "Match" : "Matches", o.matches.toLocaleString("en-US"))}
+        ${tile("trophy", compactNumber(o.wins), o.wins === 1 ? "Win" : "Wins", `${o.wins.toLocaleString("en-US")} Victory Royales · K/D ${kd(o)}`)}
+        ${tile("crosshair", compactNumber(o.kills), o.kills === 1 ? "Kill" : "Kills", `${o.kills.toLocaleString("en-US")} · ${(o.matches ? o.kills / o.matches : 0).toFixed(2)} per match`)}
+      </div>
+      ${cards.length ? `<h3 class="fn-wrap-sub">Most played seasons<small>by % of matches</small></h3>
+      <ol class="fn-wrap-seasons" style="--n:${cards.length}">
+        ${cards.join("\n        ")}
+      </ol>` : ""}
+    </section>`;
+}
+
+// The seasons a year is made of, under its tiles.
+function renderYearNote(year, anim) {
+  const items = [...year.seasons].reverse().map((s) => {
+    const name = s.id === "season" ? `<a href="/fortnite?window=season">${esc(s.name)}</a>` : `<a href="/fortnite?window=${encodeURIComponent(s.id)}">${esc(s.name)}</a>`;
+    const when = s.end ? `${isoLabel(s.start)} – ${isoLabel(s.end)}` : `since ${isoLabel(s.start)}, still running`;
+    return `${name} (${esc(when)})`;
+  });
+  return `<p class="year-ago-note fn-sum"${anim()}>${year.seasons.length === 1 ? "Season" : "Seasons"} in ${year.year}: ${items.join(", ")}. A season counts towards the year most of it ran in${year.seasons.some((s) => !s.end) ? " (the running one towards the year it began)" : ""}; the sums don't match the lifetime stats exactly.</p>`;
 }
 
 // /fortnite: lifetime, the current season or a past one (tabs and menu), with the modes; for
@@ -1177,9 +1300,11 @@ function renderFortniteTabs(range, past, current, anim) {
 // 30 days.
 function renderFortnite(fn, range, anim, owner = false) {
   const past = allPastSeasons(fn);
-  const chosen = past.find((p) => p.id === range);
+  const years = fortniteYears(fn);
+  const year = years.find((y) => y.id === range);
+  const chosen = past.find((p) => p.id === range) ?? year;
   if (!chosen && range !== "season") range = "lifetime";
-  const tabs = renderFortniteTabs(range, past, fn.seasonName, anim);
+  const tabs = renderFortniteTabs(range, past, years, fn.seasonName, anim);
   const w = chosen ?? fn[range];
   if (!w?.overall) {
     return `${tabs}
@@ -1189,13 +1314,16 @@ function renderFortnite(fn, range, anim, owner = false) {
   // The eighth tile: players outlived (API), the top 3/5/10 placements (Fortnite Tracker) or the
   // matches in the top 10 % (in-game career, which shows no time either: top 25 % instead).
   const pct = (n) => (o.matches ? ` (${((n / o.matches) * 100).toFixed(1)} % of the matches)` : "");
-  const last = o.outlived != null
-    ? musicTile(compactNumber(o.outlived), "Players outlived", o.outlived.toLocaleString("en-US"))
-    : o.top10pct != null
-      ? musicTile(compactNumber(o.top10pct), "Top 10 %", `Matches finished in the top 10 %${pct(o.top10pct)}`)
-      : musicTile(compactNumber(o.topSmall ?? 0), "Top 3 / 5 / 10", "Placements in the top 3 (squads), top 5 (duos) or top 10 (solo)");
+  // A year: the number of seasons in it instead.
+  const last = year
+    ? musicTile(String(year.seasons.length), year.seasons.length === 1 ? "Season" : "Seasons", year.seasons.map((s) => s.name).join(", "))
+    : o.outlived != null
+      ? musicTile(compactNumber(o.outlived), "Players outlived", o.outlived.toLocaleString("en-US"))
+      : o.top10pct != null
+        ? musicTile(compactNumber(o.top10pct), "Top 10 %", `Matches finished in the top 10 %${pct(o.top10pct)}`)
+        : musicTile(compactNumber(o.topSmall ?? 0), "Top 3 / 5 / 10", "Placements in the top 3 (squads), top 5 (duos) or top 10 (solo)");
   const time = o.minutes != null
-    ? musicTile(listenTime(o.minutes * 60_000), "Time in matches")
+    ? musicTile(listenTime(o.minutes * 60_000), "Time in matches", year?.untimed ? `Without the ${year.untimed === 1 ? "season" : `${year.untimed} seasons`} from the career screen, which has no time on record` : "")
     : musicTile(compactNumber(o.top25pct ?? 0), "Top 25 %", `Matches finished in the top 25 %${pct(o.top25pct ?? 0)}`);
   const tiles = `<div class="tiles fn-tiles"${anim()}>
       ${musicTile(compactNumber(o.wins), "Wins", `${o.wins.toLocaleString("en-US")} Victory Royales`)}
@@ -1207,7 +1335,7 @@ function renderFortnite(fn, range, anim, owner = false) {
       ${musicTile(o.matches ? (o.kills / o.matches).toFixed(2) : "0.00", "Kills per match")}
       ${last}
     </div>`;
-  const note = chosen
+  const note = year ? renderYearNote(year, anim) : chosen
     ? `<p class="year-ago-note fn-sum"${anim()}>${chosen.source === "tracker"
       ? `From <a href="https://fortnitetracker.com" target="_blank" rel="noopener noreferrer">Fortnite Tracker</a>, matchmaking playlists only – counted differently from lifetime.`
       : chosen.source === "ingame"
@@ -1239,7 +1367,7 @@ function renderFortnite(fn, range, anim, owner = false) {
       <figcaption class="voice-note">Share of the matches</figcaption>
     </figure>` : "";
   return `${tabs}
-    ${tiles}
+    ${year ? renderYearReview(fn, year, anim) : tiles}
     ${note}
     ${chosen ? "" : renderRecentMatches(fn.recent, anim, { owner, liveUntil: fn.liveUntil, run: fn.infinite, paused: fn.runsOn === false })}
     ${modes}
@@ -1277,6 +1405,21 @@ const seasonShort = (name) => {
   const m = /^Ch\.(\d+) (Mini )?Season (\S+)$/.exec(name);
   return m ? `${m[1]}.${m[2] ? "M" : ""}${m[3]}` : name.replace(/^Infinite, Season /, "I.").replace(/^Season until /, "");
 };
+// "Years": one row per year, each opening its page. Shown above the past seasons on every tab.
+function renderFortniteYears(fn, range, anim) {
+  const years = fortniteYears(fn);
+  if (!years.length) return "";
+  const rows = years.map((y) => `<tr><th scope="row"><a href="/fortnite?window=${y.id}"${y.id === range ? ' aria-current="page"' : ""}>${y.year}</a></th><td title="${esc(y.seasons.map((s) => s.name).join(", "))}">${y.seasons.length}</td><td>${compactNumber(y.overall.matches)}</td><td>${compactNumber(y.overall.wins)}</td><td>${winRate(y.overall)}</td><td>${compactNumber(y.overall.kills)}</td><td>${kd(y.overall)}</td></tr>`);
+  return `<h2 class="section"${anim()}>Years</h2>
+    <figure class="chart fn-modes fn-years"${anim()}>
+      <table>
+        <thead><tr><th scope="col">Year</th><th scope="col">Seasons</th><th scope="col">Matches</th><th scope="col">Wins</th><th scope="col">Win rate</th><th scope="col">Kills</th><th scope="col">K/D</th></tr></thead>
+        <tbody>${rows.join("")}</tbody>
+      </table>
+    </figure>
+    <p class="year-ago-note fn-sum"${anim()}>Added up from the seasons; each season counts towards the year most of it ran in. Open a year for its modes and seasons.</p>`;
+}
+
 function renderPastSeasons(fn, anim) {
   const seasons = allPastSeasons(fn);
   if (!seasons.length) return "";
@@ -1290,8 +1433,9 @@ function renderPastSeasons(fn, anim) {
 // the current one. Returns { id, name, values } with the six tile values, or null without stats.
 function fortniteCard(fn, range) {
   if (!fn) return null;
-  const chosen = allPastSeasons(fn).find((p) => p.id === range);
-  const name = chosen ? chosen.name : fn.seasonName || "This season";
+  const year = fortniteYears(fn).find((y) => y.id === range);
+  const chosen = allPastSeasons(fn).find((p) => p.id === range) ?? year;
+  const name = year ? `Year ${year.year}` : chosen ? chosen.name : fn.seasonName || "This season";
   const s = (chosen ? chosen.overall : fn.season?.overall) ?? { matches: 0, wins: 0, kills: 0, deaths: 0, minutes: 0 };
   const n = (v) => (v >= 1e6 ? compactNumber(v) : (v ?? 0).toLocaleString("en-US"));
   const values = [n(s.matches), n(s.wins), winRate(s), n(s.kills), kd(s), s.minutes != null ? listenTime(s.minutes * 60_000) : "–"];
@@ -1344,6 +1488,7 @@ function fortnitePage(c, _stats, { fortnite, fnRange, owner = false } = {}) {
     <p class="bio"${anim()}>My Battle Royale stats${fn?.name ? ` as <strong>${esc(fn.name)}</strong>` : ""}${fn?.level ? ` · level ${fn.level} this season` : ""}.</p>
     ${stale ? `<p class="empty-note"${anim()}>${esc(stale)}${fn ? " – showing the last known stats" : ""}.</p>` : ""}
     ${fn ? renderFortnite(fn, fnRange, anim, owner) : stale ? "" : `<p class="empty-note"${anim()}>The Fortnite stats aren't available yet.</p>`}
+    ${fn ? renderFortniteYears(fn, fnRange, anim) : ""}
     ${renderPastSeasons(fortnite, anim)}
     <p class="credit"${anim()}>Stats from <a href="https://fortnite-api.com" target="_blank" rel="noopener noreferrer">Fortnite-API</a>${updated ? ` · ${esc(updated)}` : ""}. Not affiliated with Epic Games.</p>
     ${renderFooter(c, anim)}`,
@@ -2404,6 +2549,117 @@ function renderPage(c, origin, page) {
     .fn-modes th:first-child { text-align: left; }
     .fn-modes thead th { font-size: .75rem; font-weight: 700; opacity: .65; }
     .fn-modes tbody tr + tr { border-top: 1px solid rgba(255, 255, 255, .1); }
+    /* Year recap (/fortnite?window=2026): a deep blue panel with light from the top right. */
+    .fn-wrap {
+      position: relative;
+      overflow: hidden;
+      box-sizing: border-box;
+      width: 100%;
+      margin-top: 20px;
+      padding: 30px 26px 30px;
+      text-align: left;
+      border-radius: calc(var(--radius) + 6px);
+      border: 1px solid rgba(255, 255, 255, .14);
+      background:
+        linear-gradient(112deg, transparent 52%, rgba(190, 220, 255, .07) 56%, transparent 61%, transparent 64%, rgba(190, 220, 255, .05) 68%, transparent 74%),
+        radial-gradient(110% 70% at 88% -8%, rgba(150, 200, 255, .38), transparent 62%),
+        linear-gradient(180deg, #24508c 0%, #1a3a6a 42%, #0e2142 100%);
+      box-shadow: 0 22px 60px rgba(0, 0, 0, .4);
+    }
+    .fn-wrap-head { display: flex; justify-content: space-between; align-items: center; gap: 12px 24px; flex-wrap: wrap; }
+    .fn-wrap-title {
+      display: flex;
+      flex-direction: column;
+      margin: 0;
+      font-size: clamp(1.45rem, 4.4vw, 2.35rem);
+      font-weight: 900;
+      line-height: 1.12;
+      letter-spacing: .01em;
+      text-transform: uppercase;
+      text-shadow: 0 2px 12px rgba(0, 0, 0, .3);
+    }
+    .fn-wrap-name { color: var(--accent); text-transform: none; }
+    .fn-wrap-big { margin: 0 auto; text-align: center; }
+    .fn-wrap-big strong { display: block; font-size: clamp(3rem, 10vw, 5rem); font-weight: 900; line-height: 1; letter-spacing: -.02em; text-shadow: 0 4px 18px rgba(0, 0, 0, .3); }
+    .fn-wrap-big span { display: block; margin-top: 4px; font-size: clamp(1.05rem, 3vw, 1.6rem); font-weight: 900; text-transform: uppercase; opacity: .55; }
+    .fn-wrap-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 28px; }
+    .fn-wrap-tile { padding: 20px 8px 18px; text-align: center; border-radius: 16px; background: rgba(12, 28, 60, .6); border: 1px solid rgba(255, 255, 255, .07); }
+    .fn-wrap-tile strong { display: block; font-size: clamp(1.7rem, 5vw, 2.7rem); font-weight: 900; line-height: 1.05; font-variant-numeric: tabular-nums; }
+    .fn-wrap-tile span { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: clamp(.72rem, 2vw, .95rem); font-weight: 800; letter-spacing: .02em; text-transform: uppercase; opacity: .6; }
+    .fn-wrap-tile .icon { width: 1.15em; height: 1.15em; stroke-width: 2.4; }
+    .fn-wrap-sub { margin: 34px 0 6px; text-align: center; font-size: 1.1rem; font-weight: 800; text-shadow: 0 2px 10px rgba(0, 0, 0, .4); }
+    .fn-wrap-sub small { display: block; margin-top: 2px; font-size: .68rem; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; opacity: .8; }
+    .fn-wrap-seasons { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 10px; margin: 0; padding: 16px 2px 14px; list-style: none; }
+    .fn-wrap-seasons li { min-width: 0; }
+    .fn-wrap-card { position: relative; display: block; color: inherit; text-decoration: none; transition: transform .2s ease; }
+    .fn-wrap-card:hover, .fn-wrap-card:focus-visible { transform: translateY(-3px); }
+    .fn-wrap-art {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      align-items: center;
+      overflow: hidden;
+      aspect-ratio: 3 / 4;
+      padding: 12px 8px 26px;
+      text-align: center;
+      border-radius: 10px;
+      container-type: inline-size;
+      background:
+        radial-gradient(90% 60% at 50% 18%, hsl(var(--h) 95% 75% / .55), transparent 70%),
+        linear-gradient(165deg, hsl(var(--h) 80% 55%) 0%, hsl(calc(var(--h) + 25) 70% 32%) 58%, hsl(calc(var(--h) + 40) 65% 14%) 100%);
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14), 0 8px 22px rgba(0, 0, 0, .35);
+    }
+    .fn-wrap-art::before {
+      content: attr(data-mark);
+      position: absolute;
+      top: 8%;
+      left: 0;
+      right: 0;
+      font-size: 34cqi;
+      font-weight: 900;
+      font-style: italic;
+      letter-spacing: -.03em;
+      opacity: .22;
+    }
+    .fn-wrap-art strong {
+      position: relative;
+      font-size: min(14.5cqi, calc(128cqi / var(--len, 8)));
+      font-weight: 900;
+      font-style: italic;
+      line-height: 1.02;
+      text-transform: uppercase;
+      text-wrap: balance;
+      text-shadow: 0 2px 0 rgba(0, 0, 0, .35), 0 0 16px rgba(0, 0, 0, .35);
+    }
+    .fn-wrap-art small { position: relative; margin-top: 5px; font-size: 7cqi; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; opacity: .85; }
+    .fn-wrap-pct, .fn-wrap-pill { position: absolute; left: 50%; transform: translateX(-50%); z-index: 1; white-space: nowrap; border-radius: 999px; box-shadow: 0 3px 10px rgba(0, 0, 0, .35); }
+    .fn-wrap-pct { top: -13px; padding: 3px 14px; font-size: 1rem; font-weight: 900; background: #f1f4f9; color: #0e2142; }
+    .fn-wrap-pill { bottom: -11px; padding: 3px 12px; font-size: .72rem; font-weight: 800; text-transform: uppercase; background: #8da2c0; color: #0e2142; }
+    /* Phones: like the square recap image – everything on one screen, tiles and cards in one row each. */
+    @media (max-width: 600px) {
+      .fn-wrap { margin-top: 14px; padding: 18px 12px 16px; }
+      .fn-wrap-head { flex-wrap: nowrap; gap: 8px; }
+      .fn-wrap-title { font-size: clamp(1rem, 5vw, 1.35rem); }
+      .fn-wrap-big { margin: 0; }
+      .fn-wrap-big strong { font-size: clamp(2rem, 11vw, 2.9rem); }
+      .fn-wrap-big span { font-size: clamp(.7rem, 3.4vw, .95rem); }
+      .fn-wrap-tiles { gap: 6px; margin-top: 16px; }
+      .fn-wrap-tile { padding: 10px 2px 9px; border-radius: 10px; }
+      .fn-wrap-tile strong { font-size: clamp(1.05rem, 5.6vw, 1.5rem); }
+      .fn-wrap-tile span { gap: 3px; margin-top: 3px; font-size: clamp(.48rem, 2.3vw, .62rem); letter-spacing: 0; }
+      .fn-wrap-sub { margin: 18px 0 2px; font-size: .92rem; }
+      .fn-wrap-sub small { font-size: .58rem; }
+      .fn-wrap-seasons { gap: 6px; padding: 13px 0 10px; }
+      .fn-wrap-art { padding: 6px 3px 14px; border-radius: 7px; }
+      .fn-wrap-art small { display: none; }
+      .fn-wrap-art strong { font-size: min(19cqi, calc(124cqi / var(--len, 8))); }
+      .fn-wrap-pct { top: -10px; padding: 1px 7px; font-size: clamp(.62rem, 3vw, .8rem); }
+      .fn-wrap-pill { bottom: -8px; padding: 1px 7px; font-size: clamp(.5rem, 2.4vw, .62rem); }
+      .fn-wrap-pill-word { display: none; }
+    }
+    .fn-years tbody th a { color: var(--accent); font-weight: 600; text-decoration: none; }
+    .fn-years tbody th a:hover, .fn-years tbody th a:focus-visible, .fn-years tbody th a[aria-current="page"] { text-decoration: underline; }
     .fn-sum { margin-top: 8px; }
     .fn-sum a { color: inherit; }
     /* /fortnite: "Past seasons" menu next to the tabs, styled like them; the list drops down */

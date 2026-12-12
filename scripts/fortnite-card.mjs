@@ -151,7 +151,7 @@ const tree = h(
       ]),
     ].filter(Boolean)),
     abs(PANEL.x, PANEL.y, { width: PANEL.w, height: PANEL.h, borderRadius: PANEL.r, backgroundColor: PANEL.color, border: "1px solid rgba(255,255,255,0.08)" }),
-    abs(PANEL.x + PAD, PANEL.y + 30, { fontSize: 22, fontWeight: 500, letterSpacing: 2, color: MUTED }, "SEASON STATS"),
+    abs(PANEL.x + PAD, PANEL.y + 30, { fontSize: 22, fontWeight: 500, letterSpacing: 2, color: MUTED }, "STATS"),
     abs(PANEL.x + PANEL.w - PAD - 300, PANEL.y + 30, { width: 300, justifyContent: "flex-end", fontSize: 22, fontWeight: 500, color: MUTED }, "mikubeam.de/fortnite"),
     ...tiles.flatMap((t) => [
       abs(t.x, t.y, { width: TILE.w, height: TILE.h, borderRadius: TILE.r, backgroundColor: TILE.color }),

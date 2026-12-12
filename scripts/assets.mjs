@@ -33,7 +33,7 @@ const manifest = { fonts: null, avatar: null, icons: {} };
 // Fonts: the theme font plus the retro font of the visitor counter.
 const theme = config.theme ?? {};
 const families = [
-  theme.font && theme.font !== "system" && `family=${encodeURIComponent(theme.font)}:wght@400;500;600;700`,
+  theme.font && theme.font !== "system" && `family=${encodeURIComponent(theme.font)}:wght@400;500;600;700;800;900`,
   config.counter && "family=VT323",
 ].filter(Boolean);
 if (families.length) {
