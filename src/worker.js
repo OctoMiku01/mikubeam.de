@@ -17,6 +17,9 @@ export { LobbyBot } from "./lobbybot.js";
 import { renderCard } from "./fortnite-card.js";
 // Finished seasons, copied once from Fortnite Tracker (the APIs have no past seasons).
 import pastSeasons from "./fortnite-seasons.json";
+import { fortniteYears as yearsOf, pastSeasonList, topSeasons, yearHash } from "./fortnite-years.js";
+// Recap images of the Fortnite years, drawn at build time ({ "2026": "<hash>" }, scripts/fortnite-years.mjs).
+import yearImages from "./generated/fortnite-years.json";
 import { activeNotice, areaOf, getSession, getSettings, handleAuth, isAuthPath, needsLogin, safeNext, visitorFilter } from "./auth.js";
 import { checkScrobbles } from "./watchdog.js";
 import { CHECK_MINUTE, SEND_HOUR as WEEKLY_HOUR, sendWeeklyRecap } from "./weekly.js";
@@ -98,6 +101,11 @@ const worker = {
       return new Response(renderRecentList(fn?.recent, () => "", fn?.infinite, fn?.runsOn === false), {
         headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" },
       });
+    }
+    // The archived seasons, for the build script that draws the year images (scripts/fortnite-years.mjs).
+    if (pathname === "/fortnite/archive.json") {
+      const fn = await getFortnite(config, env);
+      return Response.json({ archive: fn?.archive ?? [] }, { headers: { "cache-control": "public, max-age=300" } });
     }
     // The Fortnite link preview image (season stats), see fortniteCardResponse.
     if (pathname === "/fortnite/card.png") {
@@ -246,7 +254,7 @@ async function serve(request, env, ctx) {
     // Covers set by hand on /admin/covers change this, so cached covers are looked up again.
     if (settings) setCoverEpoch(settings.coverEpoch);
     if (locked && !session) {
-      const page = (request.method === "GET" || request.method === "HEAD") && !["/now", "/cover", "/feed.xml", "/fortnite/recent", "/fortnite/card.png"].includes(url.pathname);
+      const page = (request.method === "GET" || request.method === "HEAD") && !["/now", "/cover", "/feed.xml", "/fortnite/recent", "/fortnite/card.png", "/fortnite/archive.json"].includes(url.pathname);
       return page
         ? new Response(null, { status: 302, headers: { location: `/login?next=${encodeURIComponent(safeNext(url.pathname + url.search, "/"))}`, "cache-control": "no-store" } })
         : new Response("Login required", { status: 401, headers: { "cache-control": "no-store" } });
@@ -1153,57 +1161,11 @@ function renderRecentList(recent, anim, run = null, paused = false) {
 // All finished seasons, newest first: the ones the cron run archived (fortnite.js) and the ones
 // copied from Fortnite Tracker (fortnite-seasons.json).
 function allPastSeasons(fn) {
-  return [
-    ...(fn?.archive ?? []).map((a) => ({ ...a, source: "archive" })),
-    // Fortnite Tracker, or the in-game career screen for a season the tracker lacks ("ingame").
-    ...(pastSeasons?.seasons ?? []).map((s) => ({ ...s, source: s.source ?? "tracker" })),
-  ];
+  return pastSeasonList(fn?.archive, pastSeasons?.seasons);
 }
 
-// Years (/fortnite?window=2025, the "Years" menu and table): every finished season counts towards
-// the year most of its days fell in – a chapter starting early in December counts towards the next
-// year. fortnite-seasons.json has each season's first and last day; an archived season starts
-// where the one before it ended. The running season is left out until it ends and is archived
-// (owner's wish: a year only shows finished seasons). Returns [{ id: "2025", year, name, seasons, overall, modes }], newest first.
-const isoDay = (ms) => new Date(ms + localOffset(ms)).toISOString().slice(0, 10);
-function majorityYear(start, end) {
-  const [a, b] = [Number(start.slice(0, 4)), Number(end.slice(0, 4))];
-  if (a === b) return a;
-  const days = (from, to) => (Date.parse(to) - Date.parse(from)) / 86_400_000 + 1;
-  return days(start, `${a}-12-31`) > days(`${b}-01-01`, end) ? a : b;
-}
-// Fortnite Tracker and the career screen give K/D but no deaths: worked back from the K/D, or one
-// per match without a win.
-const deathsOf = (s) => s.deaths ?? (s.kd > 0 ? Math.round(s.kills / s.kd) : Math.max(0, s.matches - s.wins));
-function addStats(into, s) {
-  into.matches += s.matches ?? 0;
-  into.wins += s.wins ?? 0;
-  into.kills += s.kills ?? 0;
-  into.deaths += deathsOf(s);
-}
-function fortniteYears(fn) {
-  const past = allPastSeasons(fn);
-  const endOf = (s) => s?.end ?? (s?.ended ? isoDay(s.ended) : null);
-  const dated = past.map((s, i) => ({ season: s, start: s.start ?? endOf(past[i + 1]), end: endOf(s) }));
-  const years = new Map();
-  for (const { season, start, end } of dated) {
-    if (!start || !end) continue;
-    const year = majorityYear(start, end);
-    let y = years.get(year);
-    if (!y) {
-      y = { id: String(year), year, name: String(year), seasons: [], overall: { matches: 0, wins: 0, kills: 0, deaths: 0, minutes: 0 }, untimed: 0, modes: {} };
-      years.set(year, y);
-    }
-    y.seasons.push({ id: season.id, name: season.name, title: season.title ?? null, start, end, matches: season.overall.matches });
-    addStats(y.overall, season.overall);
-    if (season.overall.minutes != null) y.overall.minutes += season.overall.minutes;
-    else y.untimed++;
-    for (const [key, m] of Object.entries(season.modes ?? {})) {
-      addStats((y.modes[key] ??= { matches: 0, wins: 0, kills: 0, deaths: 0 }), m);
-    }
-  }
-  return [...years.values()].sort((a, b) => b.year - a.year);
-}
+// Years (/fortnite?window=2025, the "Years" menu and table), counted in fortnite-years.js.
+const fortniteYears = (fn) => yearsOf(allPastSeasons(fn));
 
 // "5 Dec 2026" for a day written as 2026-12-05.
 const isoLabel = (iso) => `${Number(iso.slice(8, 10))} ${MONTH_NAMES[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`;
@@ -1236,31 +1198,17 @@ function renderFortniteTabs(range, past, years, current, anim) {
 // most played seasons as cards with their share of the year's matches (Fortnite Tracker has the time
 // per season, the career screen doesn't, so matches it is). The card colors come from the season id,
 // so a season keeps its color in every year view.
-const FN_CARD_HUES = [45, 330, 265, 175, 215, 20, 140, 0, 195];
-function seasonParts(name) {
-  const m = /^Ch\.(\d+) (Mini )?Season (Mini |MS)?(\S+)$/.exec(name);
-  if (!m) return { chapter: null, label: name, mark: "" };
-  const mini = Boolean(m[2] || m[3]);
-  const num = m[4];
-  return { chapter: m[1], label: `Chapter ${m[1]} · ${mini ? "Mini season" : "Season"} ${num}`, mark: `${m[1]}.${mini ? "M" : ""}${num}`, short: `${mini ? "Mini season" : "Season"} ${num}` };
-}
 function renderYearReview(fn, year, anim) {
   const o = year.overall;
   const hours = Math.round(o.minutes / 60);
   const tile = (icon, value, label, title = "") => `<div class="fn-wrap-tile"${title ? ` title="${esc(title)}"` : ""}><strong>${esc(value)}</strong><span>${renderIcon(icon)}${esc(label)}</span></div>`;
-  const total = Math.max(1, o.matches);
-  const top = [...year.seasons].filter((s) => s.matches > 0).sort((a, b) => b.matches - a.matches).slice(0, 5);
-  const cards = top.map((s) => {
-    const parts = seasonParts(s.name);
-    let hash = 0;
-    for (const ch of s.id) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
-    const share = (s.matches / total) * 100;
-    const pct = share < 1 ? "<1%" : `${Math.round(share)}%`;
+  const cards = topSeasons(year).map((s) => {
+    const { parts, pct } = s;
     const href = `/fortnite?window=${encodeURIComponent(s.id)}`;
     const big = s.title || parts.short || s.name;
     return `<li><a class="fn-wrap-card" href="${href}" title="${esc(`${s.name}${s.title ? ` – ${s.title}` : ""}: ${s.matches} of ${o.matches} matches`)}">
           <span class="fn-wrap-pct">${esc(pct)}</span>
-          <span class="fn-wrap-art" style="--h:${FN_CARD_HUES[hash % FN_CARD_HUES.length]};--len:${Math.max(6, ...big.split(/\s+/).map((w) => w.length))}" data-mark="${esc(parts.mark)}"><strong>${esc(big)}</strong><small>${esc(s.title ? parts.label : parts.chapter ? `Chapter ${parts.chapter}` : "")}</small></span>
+          <span class="fn-wrap-art" style="--h:${s.hue};--len:${Math.max(6, ...big.split(/\s+/).map((w) => w.length))}" data-mark="${esc(parts.mark)}"><strong>${esc(big)}</strong><small>${esc(s.title ? parts.label : parts.chapter ? `Chapter ${parts.chapter}` : "")}</small></span>
           <span class="fn-wrap-pill">${compactNumber(s.matches)}<span class="fn-wrap-pill-word"> ${s.matches === 1 ? "match" : "matches"}</span></span>
         </a></li>`;
   });
@@ -1465,6 +1413,9 @@ function fortnitePage(c, _stats, { fortnite, fnRange, owner = false } = {}) {
   const name = c.meta?.title || c.name;
   const fn = fortnite?.lifetime ? fortnite : null;
   const card = fortniteCard(fn, fnRange);
+  const year = fn ? fortniteYears(fn).find((y) => y.id === fnRange) : null;
+  const yearHashNow = year ? yearHash(year, c.fortnite?.name) : null;
+  const yearImage = year && yearImages[year.id] === yearHashNow ? `/generated/fortnite-years/${year.id}-${yearHashNow}.jpg` : null;
   // Stats set to private (or the API down): the last good numbers stay, with a note.
   const stale = fortnite?.error
     ? { private: "The stats are set to private in Fortnite right now", "not found": "The account wasn't found", "no matches": "No Battle Royale matches on record yet", unavailable: "Fortnite-API isn't reachable right now" }[fortnite.error]
@@ -1474,8 +1425,10 @@ function fortnitePage(c, _stats, { fortnite, fnRange, owner = false } = {}) {
     path: card?.id ? `/fortnite?window=${encodeURIComponent(card.id)}` : "/fortnite",
     title: `Fortnite · ${name}`,
     description: `${name}'s Fortnite Battle Royale stats: wins, kills, K/D and matches per mode.`,
-    // Link previews show the season's stats as an image.
-    image: card ? `/fortnite/card.png?${card.id ? `window=${encodeURIComponent(card.id)}&` : ""}v=${cardVersion(card)}` : null,
+    // Link previews show the season's stats as an image; a year its recap, drawn at build time,
+    // as long as that image still matches the year (otherwise the stats card).
+    image: yearImage ?? (card ? `/fortnite/card.png?${card.id ? `window=${encodeURIComponent(card.id)}&` : ""}v=${cardVersion(card)}` : null),
+    imageSize: yearImage ? [1080, 1080] : null,
     wide: true,
     content: (anim) => `
     <a class="back" href="/"${anim()}>${renderIcon("arrow-left")}${esc(name)}</a>
@@ -1964,8 +1917,8 @@ function renderPage(c, origin, page) {
   <meta property="og:description" content="${esc(description)}">
   ${ogImage ? `<meta property="og:image" content="${esc(absoluteUrl(ogImage, origin))}">` : ""}
   <meta name="twitter:card" content="${largeImage ? "summary_large_image" : "summary"}">
-  ${largeImage ? `<meta property="og:image:width" content="1200">
-  <meta property="og:image:height" content="630">
+  ${largeImage ? `<meta property="og:image:width" content="${page.imageSize?.[0] ?? 1200}">
+  <meta property="og:image:height" content="${page.imageSize?.[1] ?? 630}">
   <meta name="twitter:image" content="${esc(absoluteUrl(ogImage, origin))}">` : ""}
   <link rel="icon" type="image/png" sizes="192x192" href="/favicon.png">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">

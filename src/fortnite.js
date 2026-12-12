@@ -213,22 +213,26 @@ async function playingFortnite(env, now) {
   return /fortnite/i.test(games?.last?.name ?? "") && now - (games.last.endedAt ?? 0) < AFTER_PLAY_MS;
 }
 
-// Season archive: the last stored season is kept as { id, name, ended, overall, modes, inputs } in
+// Season archive: the last stored season is kept as { id, name, started, ended, overall, modes, inputs } in
 // data.archive, newest first, as soon as a new season begins – seen either from the game version
 // (/v2/aes: "Release-44.00" → season 44; a new major version is a new season) or from the season
 // stats starting over (fewer matches than stored). The name ("Ch.8 Season 1") comes from the newest
 // cosmetics, which say which chapter and season introduced them; it is looked up once per season.
+// A season without a single match is never stored, so nothing is archived for it; the next season
+// played is still found by its new version number. started (data.seasonSince) is when the season
+// was first seen, so a skipped season in between doesn't count towards the next one's days
+// (fortnite-years.js); null for seasons that began before it was recorded.
 const slug = (name) => String(name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 function seasonEnded(prev, next) {
   return Boolean(prev?.overall && next?.overall && next.overall.matches < prev.overall.matches);
 }
-function archiveEntry(season, name, ended, archive) {
+function archiveEntry(season, name, ended, archive, started = null) {
   const date = new Date(ended + localOffset(ended)).toISOString().slice(0, 10);
   const taken = new Set(archive.map((a) => a.name));
   const label = name && !taken.has(name) ? name : `Season until ${date}`;
   let id = slug(label) || `season-${date}`;
   while (archive.some((a) => a.id === id)) id += "-2";
-  return { id, name: label, ended, overall: season.overall, modes: season.modes, inputs: season.inputs };
+  return { id, name: label, ...(started ? { started } : {}), ended, overall: season.overall, modes: season.modes, inputs: season.inputs };
 }
 
 const apiGet = (env, path) => fetch(`${BASE}${path}`, {
@@ -365,8 +369,10 @@ export async function refreshFortnite(config, env, now = Date.now(), { force = f
   // Without a name found, an archived season is called by its number ("Season 44").
   const numberName = old?.seasonKey ? `Season ${old.seasonKey}` : null;
   const previousName = (old?.season ? old?.seasonName : old?.pendingName ?? old?.seasonName) ?? numberName;
+  let seasonSince = old?.seasonSince ?? null;
   const keep = (s, name) => {
-    const entry = archiveEntry(s, name, now, archive);
+    const entry = archiveEntry(s, name, now, archive, seasonSince);
+    seasonSince = now;
     archive = [entry, ...archive];
     lastArchived = { matches: s.overall.matches, kills: s.overall.kills };
     console.log(`Fortnite: archived season "${entry.name}"`);
@@ -377,6 +383,7 @@ export async function refreshFortnite(config, env, now = Date.now(), { force = f
     keep(previous, previousName);
     pendingSeason = null;
   }
+  if (newVersion) seasonSince = now;
   // Stats that still show the season just archived (the API switching a bit later) don't count.
   const stale = (s) => s && lastArchived && s.overall.matches === lastArchived.matches && s.overall.kills === lastArchived.kills;
   if (stale(currentSeason)) currentSeason = null;
@@ -406,6 +413,7 @@ export async function refreshFortnite(config, env, now = Date.now(), { force = f
     lifetime: life,
     season: currentSeason,
     seasonKey: key,
+    seasonSince, // when the running season was first seen (a new version number or stats starting over)
     seasonName, // null until the name is found (looked up again after 6 h)
     nameChecked,
     pendingSeason,
