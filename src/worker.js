@@ -1163,8 +1163,8 @@ function allPastSeasons(fn) {
 // Years (/fortnite?window=2025, the "Years" menu and table): every finished season counts towards
 // the year most of its days fell in – a chapter starting early in December counts towards the next
 // year. fortnite-seasons.json has each season's first and last day; an archived season starts
-// where the one before it ended. The running season counts towards the year it began until it
-// ends and is archived. Returns [{ id: "2025", year, name, seasons, overall, modes }], newest first.
+// where the one before it ended. The running season is left out until it ends and is archived
+// (owner's wish: a year only shows finished seasons). Returns [{ id: "2025", year, name, seasons, overall, modes }], newest first.
 const isoDay = (ms) => new Date(ms + localOffset(ms)).toISOString().slice(0, 10);
 function majorityYear(start, end) {
   const [a, b] = [Number(start.slice(0, 4)), Number(end.slice(0, 4))];
@@ -1185,13 +1185,10 @@ function fortniteYears(fn) {
   const past = allPastSeasons(fn);
   const endOf = (s) => s?.end ?? (s?.ended ? isoDay(s.ended) : null);
   const dated = past.map((s, i) => ({ season: s, start: s.start ?? endOf(past[i + 1]), end: endOf(s) }));
-  if (fn?.season?.overall && dated[0]?.end) {
-    dated.unshift({ season: { id: "season", name: fn.seasonName || "This season", overall: fn.season.overall, modes: fn.season.modes }, start: dated[0].end, end: null });
-  }
   const years = new Map();
   for (const { season, start, end } of dated) {
-    if (!start) continue;
-    const year = end ? majorityYear(start, end) : Number(start.slice(0, 4));
+    if (!start || !end) continue;
+    const year = majorityYear(start, end);
     let y = years.get(year);
     if (!y) {
       y = { id: String(year), year, name: String(year), seasons: [], overall: { matches: 0, wins: 0, kills: 0, deaths: 0, minutes: 0 }, untimed: 0, modes: {} };
@@ -1259,11 +1256,11 @@ function renderYearReview(fn, year, anim) {
     for (const ch of s.id) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
     const share = (s.matches / total) * 100;
     const pct = share < 1 ? "<1%" : `${Math.round(share)}%`;
-    const href = s.id === "season" ? "/fortnite?window=season" : `/fortnite?window=${encodeURIComponent(s.id)}`;
+    const href = `/fortnite?window=${encodeURIComponent(s.id)}`;
     const big = s.title || parts.short || s.name;
     return `<li><a class="fn-wrap-card" href="${href}" title="${esc(`${s.name}${s.title ? ` – ${s.title}` : ""}: ${s.matches} of ${o.matches} matches`)}">
           <span class="fn-wrap-pct">${esc(pct)}</span>
-          <span class="fn-wrap-art" style="--h:${FN_CARD_HUES[hash % FN_CARD_HUES.length]};--len:${Math.max(6, ...big.split(/\s+/).map((w) => w.length))}" data-mark="${esc(parts.mark)}"><strong>${esc(big)}</strong><small>${esc(s.title ? parts.label : parts.chapter ? `Chapter ${parts.chapter}` : "")}${s.end ? "" : " · running"}</small></span>
+          <span class="fn-wrap-art" style="--h:${FN_CARD_HUES[hash % FN_CARD_HUES.length]};--len:${Math.max(6, ...big.split(/\s+/).map((w) => w.length))}" data-mark="${esc(parts.mark)}"><strong>${esc(big)}</strong><small>${esc(s.title ? parts.label : parts.chapter ? `Chapter ${parts.chapter}` : "")}</small></span>
           <span class="fn-wrap-pill">${compactNumber(s.matches)}<span class="fn-wrap-pill-word"> ${s.matches === 1 ? "match" : "matches"}</span></span>
         </a></li>`;
   });
@@ -1288,11 +1285,9 @@ function renderYearReview(fn, year, anim) {
 // The seasons a year is made of, under its tiles.
 function renderYearNote(year, anim) {
   const items = [...year.seasons].reverse().map((s) => {
-    const name = s.id === "season" ? `<a href="/fortnite?window=season">${esc(s.name)}</a>` : `<a href="/fortnite?window=${encodeURIComponent(s.id)}">${esc(s.name)}</a>`;
-    const when = s.end ? `${isoLabel(s.start)} – ${isoLabel(s.end)}` : `since ${isoLabel(s.start)}, still running`;
-    return `${name} (${esc(when)})`;
+    return `<a href="/fortnite?window=${encodeURIComponent(s.id)}">${esc(s.name)}</a> (${esc(`${isoLabel(s.start)} – ${isoLabel(s.end)}`)})`;
   });
-  return `<p class="year-ago-note fn-sum"${anim()}>${year.seasons.length === 1 ? "Season" : "Seasons"} in ${year.year}: ${items.join(", ")}. A season counts towards the year most of it ran in${year.seasons.some((s) => !s.end) ? " (the running one towards the year it began)" : ""}; the sums don't match the lifetime stats exactly.</p>`;
+  return `<p class="year-ago-note fn-sum"${anim()}>${year.seasons.length === 1 ? "Season" : "Seasons"} in ${year.year}: ${items.join(", ")}. A season counts towards the year most of it ran in and shows up once it has ended; the sums don't match the lifetime stats exactly.</p>`;
 }
 
 // /fortnite: lifetime, the current season or a past one (tabs and menu), with the modes; for
@@ -1417,7 +1412,7 @@ function renderFortniteYears(fn, range, anim) {
         <tbody>${rows.join("")}</tbody>
       </table>
     </figure>
-    <p class="year-ago-note fn-sum"${anim()}>Added up from the seasons; each season counts towards the year most of it ran in. Open a year for its modes and seasons.</p>`;
+    <p class="year-ago-note fn-sum"${anim()}>Added up from the finished seasons; each one counts towards the year most of it ran in. Open a year for its modes and seasons.</p>`;
 }
 
 function renderPastSeasons(fn, anim) {
