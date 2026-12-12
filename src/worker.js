@@ -2532,7 +2532,8 @@ function renderPage(c, origin, page) {
     .fn-modes th:first-child { text-align: left; }
     .fn-modes thead th { font-size: .75rem; font-weight: 700; opacity: .65; }
     .fn-modes tbody tr + tr { border-top: 1px solid rgba(255, 255, 255, .1); }
-    /* Year recap (/fortnite?window=2026): a deep blue panel with light from the top right. */
+    /* Year recap (/fortnite?window=2026): the Wrapped layout and type, in the colors of the rest of the
+       site – a glass panel like the other boxes, highlights in the accent color. */
     .fn-wrap {
       position: relative;
       overflow: hidden;
@@ -2543,11 +2544,9 @@ function renderPage(c, origin, page) {
       text-align: left;
       border-radius: calc(var(--radius) + 6px);
       border: 1px solid rgba(255, 255, 255, .14);
-      background:
-        linear-gradient(112deg, transparent 52%, rgba(190, 220, 255, .07) 56%, transparent 61%, transparent 64%, rgba(190, 220, 255, .05) 68%, transparent 74%),
-        radial-gradient(110% 70% at 88% -8%, rgba(150, 200, 255, .38), transparent 62%),
-        linear-gradient(180deg, #24508c 0%, #1a3a6a 42%, #0e2142 100%);
-      box-shadow: 0 22px 60px rgba(0, 0, 0, .4);
+      background: rgba(0, 0, 0, .28);
+      -webkit-backdrop-filter: blur(12px);
+      backdrop-filter: blur(12px);
     }
     .fn-wrap-head { display: flex; justify-content: space-between; align-items: center; gap: 12px 24px; flex-wrap: wrap; }
     .fn-wrap-title {
@@ -2563,19 +2562,20 @@ function renderPage(c, origin, page) {
     }
     .fn-wrap-name { color: var(--accent); text-transform: none; }
     .fn-wrap-big { margin: 0 auto; text-align: center; }
-    .fn-wrap-big strong { display: block; font-size: clamp(3rem, 10vw, 5rem); font-weight: 900; line-height: 1; letter-spacing: -.02em; text-shadow: 0 4px 18px rgba(0, 0, 0, .3); }
+    .fn-wrap-big strong { display: block; font-size: clamp(3rem, 10vw, 5rem); font-weight: 900; line-height: 1; letter-spacing: -.02em; color: var(--accent); text-shadow: 0 4px 18px rgba(0, 0, 0, .3); }
     .fn-wrap-big span { display: block; margin-top: 4px; font-size: clamp(1.05rem, 3vw, 1.6rem); font-weight: 900; text-transform: uppercase; opacity: .55; }
     .fn-wrap-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 28px; }
-    .fn-wrap-tile { padding: 20px 8px 18px; text-align: center; border-radius: 16px; background: rgba(12, 28, 60, .6); border: 1px solid rgba(255, 255, 255, .07); }
+    .fn-wrap-tile { padding: 20px 8px 18px; text-align: center; border-radius: 16px; background: rgba(255, 255, 255, .07); border: 1px solid rgba(255, 255, 255, .1); }
     .fn-wrap-tile strong { display: block; font-size: clamp(1.7rem, 5vw, 2.7rem); font-weight: 900; line-height: 1.05; font-variant-numeric: tabular-nums; }
     .fn-wrap-tile span { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: clamp(.72rem, 2vw, .95rem); font-weight: 800; letter-spacing: .02em; text-transform: uppercase; opacity: .6; }
-    .fn-wrap-tile .icon { width: 1.15em; height: 1.15em; stroke-width: 2.4; }
+    .fn-wrap-tile .icon { width: 1.15em; height: 1.15em; stroke-width: 2.4; color: var(--accent); }
     .fn-wrap-sub { margin: 34px 0 6px; text-align: center; font-size: 1.1rem; font-weight: 800; text-shadow: 0 2px 10px rgba(0, 0, 0, .4); }
     .fn-wrap-sub small { display: block; margin-top: 2px; font-size: .68rem; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; opacity: .8; }
     .fn-wrap-seasons { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 10px; margin: 0; padding: 16px 2px 14px; list-style: none; }
     .fn-wrap-seasons li { min-width: 0; }
     .fn-wrap-card { position: relative; display: block; color: inherit; text-decoration: none; transition: transform .2s ease; }
     .fn-wrap-card:hover, .fn-wrap-card:focus-visible { transform: translateY(-3px); }
+    .fn-wrap-card:hover .fn-wrap-art, .fn-wrap-card:focus-visible .fn-wrap-art { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 70%, transparent); }
     .fn-wrap-art {
       position: relative;
       display: flex;
@@ -2589,9 +2589,10 @@ function renderPage(c, origin, page) {
       border-radius: 10px;
       container-type: inline-size;
       background:
-        radial-gradient(90% 60% at 50% 18%, hsl(var(--h) 95% 75% / .55), transparent 70%),
-        linear-gradient(165deg, hsl(var(--h) 80% 55%) 0%, hsl(calc(var(--h) + 25) 70% 32%) 58%, hsl(calc(var(--h) + 40) 65% 14%) 100%);
-      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14), 0 8px 22px rgba(0, 0, 0, .35);
+        radial-gradient(100% 60% at 50% 0%, color-mix(in srgb, var(--accent) 32%, transparent), transparent 75%),
+        rgba(255, 255, 255, .07);
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .12);
+      transition: box-shadow .2s ease;
     }
     .fn-wrap-art::before {
       content: attr(data-mark);
@@ -2603,7 +2604,8 @@ function renderPage(c, origin, page) {
       font-weight: 900;
       font-style: italic;
       letter-spacing: -.03em;
-      opacity: .22;
+      color: var(--accent);
+      opacity: .4;
     }
     .fn-wrap-art strong {
       position: relative;
@@ -2617,8 +2619,8 @@ function renderPage(c, origin, page) {
     }
     .fn-wrap-art small { position: relative; margin-top: 5px; font-size: 7cqi; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; opacity: .85; }
     .fn-wrap-pct, .fn-wrap-pill { position: absolute; left: 50%; transform: translateX(-50%); z-index: 1; white-space: nowrap; border-radius: 999px; box-shadow: 0 3px 10px rgba(0, 0, 0, .35); }
-    .fn-wrap-pct { top: -13px; padding: 3px 14px; font-size: 1rem; font-weight: 900; background: #f1f4f9; color: #0e2142; }
-    .fn-wrap-pill { bottom: -11px; padding: 3px 12px; font-size: .72rem; font-weight: 800; text-transform: uppercase; background: #8da2c0; color: #0e2142; }
+    .fn-wrap-pct { top: -13px; padding: 3px 14px; font-size: 1rem; font-weight: 900; background: var(--accent); color: var(--accent-ink); }
+    .fn-wrap-pill { bottom: -11px; padding: 3px 12px; font-size: .72rem; font-weight: 800; text-transform: uppercase; color: var(--text); background: color-mix(in srgb, var(--accent) 22%, rgba(0, 0, 0, .65)); border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); }
     /* Phones: like the square recap image – everything on one screen, tiles and cards in one row each. */
     @media (max-width: 600px) {
       .fn-wrap { margin-top: 14px; padding: 18px 12px 16px; }
