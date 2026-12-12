@@ -18,8 +18,10 @@ import { renderCard } from "./fortnite-card.js";
 // Finished seasons, copied once from Fortnite Tracker (the APIs have no past seasons).
 import pastSeasons from "./fortnite-seasons.json";
 import { fortniteYears as yearsOf, pastSeasonList, topSeasons, yearHash } from "./fortnite-years.js";
-// Recap images of the Fortnite years, drawn at build time ({ "2026": "<hash>" }, scripts/fortnite-years.mjs).
-import yearImages from "./generated/fortnite-years.json";
+// Recap images of the Fortnite years, drawn at build time ({ built, years: { "2026": "<hash>" } },
+// scripts/fortnite-years.mjs).
+import yearImageList from "./generated/fortnite-years.json";
+const yearImages = yearImageList.years ?? {};
 import { activeNotice, areaOf, getSession, getSettings, handleAuth, isAuthPath, needsLogin, safeNext, visitorFilter } from "./auth.js";
 import { checkScrobbles } from "./watchdog.js";
 import { CHECK_MINUTE, SEND_HOUR as WEEKLY_HOUR, sendWeeklyRecap } from "./weekly.js";
@@ -54,6 +56,7 @@ const worker = {
       after(() => catchUpCovers(env).catch((err) => console.warn(`Cover catch-up: ${err.message}`)));
       // Fortnite stats (fortnite.js): at most one refresh an hour, skipped in the recap runs too.
       after(() => refreshFortnite(config, env).catch((err) => console.warn(`Fortnite: ${err.message}`)));
+      after(() => rebuildYearImages(env, event.scheduledTime ?? Date.now()).catch((err) => console.warn(`Fortnite year images: ${err.message}`)));
     }
     after(() => checkScrobbles(env));
     after(() => sendWeeklyRecap(env));
@@ -1230,12 +1233,22 @@ function renderYearReview(fn, year, anim) {
     </section>`;
 }
 
+// When the year's link preview image was built (at the last deploy); a year that changed since
+// gets a new one from the next automatic build (rebuildYearImages, at most once a week).
+function renderImageNote(year, anim) {
+  const built = yearImageList.built;
+  if (!built) return "";
+  const current = yearImages[year.id] === yearHash(year, config.fortnite?.name);
+  return `<p class="year-ago-note fn-sum fn-built"${anim()}>Link preview image built ${esc(localDateTime(built))}${current ? "" : " – the year has changed since, a new one is built automatically (at most once a week)"}.</p>`;
+}
+
 // The seasons a year is made of, under its tiles.
 function renderYearNote(year, anim) {
   const items = [...year.seasons].reverse().map((s) => {
     return `<a href="/fortnite?window=${encodeURIComponent(s.id)}">${esc(s.name)}</a> (${esc(`${isoLabel(s.start)} – ${isoLabel(s.end)}`)})`;
   });
-  return `<p class="year-ago-note fn-sum"${anim()}>${year.seasons.length === 1 ? "Season" : "Seasons"} in ${year.year}: ${items.join(", ")}. A season counts towards the year most of it ran in and shows up once it has ended; the sums don't match the lifetime stats exactly.</p>`;
+  return `<p class="year-ago-note fn-sum"${anim()}>${year.seasons.length === 1 ? "Season" : "Seasons"} in ${year.year}: ${items.join(", ")}. A season counts towards the year most of it ran in and shows up once it has ended; the sums don't match the lifetime stats exactly.</p>
+    ${renderImageNote(year, anim)}`;
 }
 
 // /fortnite: lifetime, the current season or a past one (tabs and menu), with the modes; for
@@ -1390,6 +1403,28 @@ function cardVersion(card) {
   let h = 2166136261;
   for (const ch of `${CONFIG_VERSION}|${card.name}|${card.values.join("|")}`) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
   return (h >>> 0).toString(36);
+}
+
+// The year images are drawn at build time (scripts/fortnite-years.mjs). When a year no longer matches
+// its image – a season was archived – the cron run starts a new build through the Workers Builds
+// deploy hook (secret DEPLOY_HOOK_URL, Settings → Builds → Deploy Hooks, branch main), so the
+// preview is ready without a push. Checked once an hour (one row read); at most one build every
+// 7 days, counted from the last build (a push too) or the last call of the hook (flag fortnite-rebuild).
+const REBUILD_GAP_MS = 7 * 24 * 60 * 60 * 1000;
+async function rebuildYearImages(env, now) {
+  if (!env.DEPLOY_HOOK_URL || !env.DB || new Date(now).getUTCMinutes() >= 5) return;
+  const fn = await getFortnite(config, env);
+  if (!fn) return;
+  const owner = config.fortnite?.name;
+  const stale = yearsOf(allPastSeasons(fn)).filter((y) => yearImages[y.id] !== yearHash(y, owner));
+  if (!stale.length) return;
+  const db = env.DB;
+  await db.prepare("CREATE TABLE IF NOT EXISTS flags (name TEXT PRIMARY KEY, until INTEGER NOT NULL)").run();
+  const flag = await db.prepare("SELECT until FROM flags WHERE name = 'fortnite-rebuild'").first();
+  if ((flag && flag.until > now) || now - (yearImageList.built ?? 0) < REBUILD_GAP_MS) return;
+  await db.prepare("INSERT OR REPLACE INTO flags (name, until) VALUES ('fortnite-rebuild', ?1)").bind(now + REBUILD_GAP_MS).run();
+  const res = await fetch(env.DEPLOY_HOOK_URL, { method: "POST", signal: AbortSignal.timeout(10_000) });
+  console.log(`Fortnite year images out of date (${stale.map((y) => y.id).join(", ")}): deploy hook answered ${res.status}`);
 }
 
 // /fortnite/card.png: rendered in a few ms (fortnite-card.js) and kept in the edge cache, so each
@@ -2606,6 +2641,7 @@ function renderPage(c, origin, page) {
       .fn-wrap-pill { bottom: -8px; padding: 1px 7px; font-size: clamp(.5rem, 2.4vw, .62rem); }
       .fn-wrap-pill-word { display: none; }
     }
+    .fn-built { margin-top: 4px; font-size: .72rem; opacity: .6; }
     .fn-years tbody th a { color: var(--accent); font-weight: 600; text-decoration: none; }
     .fn-years tbody th a:hover, .fn-years tbody th a:focus-visible, .fn-years tbody th a[aria-current="page"] { text-decoration: underline; }
     .fn-sum { margin-top: 8px; }

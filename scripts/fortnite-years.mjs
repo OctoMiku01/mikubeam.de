@@ -1,6 +1,7 @@
 // Builds the link preview images of the Fortnite years (/fortnite?window=2026): the recap panel of
 // the page as a 1080×1080 JPEG per year, in public/generated/fortnite-years/<year>-<hash>.jpg, and
-// the list of them in src/generated/fortnite-years.json ({ "2026": "<hash>" }).
+// the list of them in src/generated/fortnite-years.json ({ built: <time>, years: { "2026": "<hash>" } }).
+// built is shown on the year pages and spaces out the automatic rebuilds (worker.js, rebuildYearImages).
 // A real renderer (satori + resvg) is far too slow for the worker's 10 ms, but past years don't
 // change, so they are drawn here at build time. The worker links an image only while its hash
 // matches the year it would show now (fortnite-years.js, yearHash); a year that changed since the
@@ -167,5 +168,5 @@ try {
   console.warn(`Fortnite year images skipped: ${err.message}`);
 }
 await mkdir(new URL("src/generated/", root), { recursive: true });
-await writeFile(LIST, JSON.stringify(list, null, 2) + "\n");
+await writeFile(LIST, JSON.stringify({ built: Object.keys(list).length ? Date.now() : 0, years: list }, null, 2) + "\n");
 console.log(`Fortnite year images: ${Object.keys(list).join(", ") || "none"}`);
