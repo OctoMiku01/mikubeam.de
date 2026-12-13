@@ -54,7 +54,7 @@ function cleanSettings(raw) {
   return out;
 }
 
-const ACTIONS = new Set(["join", "invite", "leave", "cosmetic", "clearEmote", "copy", "kick", "promote", "addFriend", "acceptFriend", "removeFriend", "debug"]);
+const ACTIONS = new Set(["join", "invite", "leave", "cosmetic", "clearEmote", "copy", "kick", "promote", "addFriend", "acceptFriend", "removeFriend", "debug", "showcase", "stopShowcase"]);
 // What the picker searches and the bot can wear (the old pets no longer show in the lobby – they
 // came back as sidekicks). Emotes and emoticons play once, emoticons aren't part of the standard loadout.
 const KINDS = new Set(["outfit", "backpack", "pickaxe", "shoes", "sidekick", "emote", "emoji"]);
@@ -230,6 +230,11 @@ export async function lobbybotAdmin(request, env, ctx, ui, url) {
       Object.assign(cmd, { kind: body.kind, id: String(body.id) });
       if (STYLE_KINDS.has(body.kind)) cmd.styles = cleanStyles(body.styles);
     }
+    // Showcase of the latest update's cosmetics: optionally only one kind.
+    if (body.action === "showcase" && body.kind != null && body.kind !== "") {
+      if (!KINDS.has(body.kind)) return json({ error: "Ungültige Art." }, 400);
+      cmd.kind = body.kind;
+    }
     if (body.action === "kick" || body.action === "promote") {
       if (!/^[0-9a-f]{32}$/i.test(String(body.member ?? ""))) return json({ error: "Ungültiges Mitglied." }, 400);
       cmd.member = String(body.member);
@@ -369,6 +374,15 @@ function botPage(ui, hasToken) {
           <button class="auth-btn secondary small" type="button" data-action="copy" title="Übernimmt dein Outfit, Rücken-Accessoire, deine Spitzhacke, Schuhe und deinen Begleiter samt Stilen">Mein Outfit kopieren</button>
           <button class="auth-btn secondary small" type="button" data-action="clearEmote">Emote stoppen</button>
           <button class="auth-btn danger small" type="button" data-action="leave" style="margin-left:auto">Gruppe verlassen</button>
+        </div>
+        <div class="lb-part lb-form">
+          <select class="auth-select" id="showkind" aria-label="Welche Neuheiten">
+            <option value="">Alle Neuheiten</option><option value="outfit">Outfits</option><option value="backpack">Rücken-Accessoires</option>
+            <option value="shoes">Schuhe</option><option value="sidekick">Begleiter</option><option value="emote">Emotes</option><option value="emoji">Emoticons</option><option value="pickaxe">Spitzhacken</option>
+          </select>
+          <button class="auth-btn secondary small" type="button" data-action="showcase" title="Zeigt alle 10 s ein Cosmetic aus dem letzten Fortnite-Update und schreibt im Gruppenchat, was es ist (wie !new). Spitzhacken nur einzeln wählbar.">Neuheiten zeigen</button>
+          <button class="auth-btn secondary small" type="button" data-action="stopShowcase" id="show-stop" title="Beendet die Schau, der Bot zieht wieder an, was er vorher trug" hidden>Schau beenden</button>
+          <span class="hint" id="show-at"></span>
         </div>
         <p class="auth-msg" id="msg" role="status" aria-live="polite"></p>
       </section>
@@ -530,6 +544,9 @@ function draw() {
     if (document.activeElement !== sel) sel.value = String(s.settings[sel.dataset.setting]);
   }
   for (const b of document.querySelectorAll("[data-action]")) b.disabled = !s.online;
+  const sc = s.online && st.showcase;
+  $("show-stop").hidden = !sc;
+  $("show-at").textContent = sc ? "Läuft: " + sc.index + "/" + sc.total + (sc.name ? " – " + sc.name : "") : "";
   $("debug-link").hidden = !s.debugAt;
   $("debug-at").textContent = s.debugAt ? "(" + time(s.debugAt.at) + ")" : "";
   $("debug-link").title = s.debugAt && s.debugAt.reason ? s.debugAt.reason : "";
@@ -578,10 +595,10 @@ async function command(body, label) {
     setTimeout(load, 1200);
   } catch (err) { say(err.message, true); }
 }
-const LABELS = { addFriend: "Freundschaftsanfrage", acceptFriend: "Annehmen", removeFriend: "Entfernen", join: "Zu dir kommen", invite: "Einladung", copy: "Outfit kopieren", clearEmote: "Emote stoppen", leave: "Gruppe verlassen", debug: "Debug-Stand", kick: "Kicken", promote: "Leiter übergeben" };
+const LABELS = { addFriend: "Freundschaftsanfrage", acceptFriend: "Annehmen", removeFriend: "Entfernen", join: "Zu dir kommen", invite: "Einladung", copy: "Outfit kopieren", clearEmote: "Emote stoppen", leave: "Gruppe verlassen", debug: "Debug-Stand", kick: "Kicken", promote: "Leiter übergeben", showcase: "Neuheiten-Schau", stopShowcase: "Schau beenden" };
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-action]");
-  if (b) return command({ action: b.dataset.action }, LABELS[b.dataset.action]);
+  if (b) return command(b.dataset.action === "showcase" ? { action: "showcase", kind: $("showkind").value } : { action: b.dataset.action }, LABELS[b.dataset.action]);
   const m = e.target.closest("[data-member]");
   if (m) return command({ action: m.dataset.do, member: m.dataset.member }, LABELS[m.dataset.do]);
   const f = e.target.closest("[data-friend]");
