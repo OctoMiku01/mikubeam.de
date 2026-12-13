@@ -24,29 +24,41 @@ const accent = /^#[0-9a-f]{6}$/i.test(theme.accent ?? "") ? theme.accent : "#39c
 const family = theme.font && theme.font !== "system" ? theme.font : "Inter";
 
 // ---------- layout (all positions in pixels) ----------
+// The look of the year recap (fortnite-years.mjs): the site's blurred background, one glass panel,
+// the accent color for the highlights, heavy uppercase type and glass tiles with an icon each.
 
-const PANEL = { x: 48, y: 196, w: 1104, h: 398, r: 30, color: "#0e1726" };
-const TILE = { w: 328, h: 112, gapX: 20, gapY: 18, r: 20, color: "#17233a" };
+const PANEL = { x: 24, y: 24, w: W - 48, h: H - 48, r: 34 };
 const PAD = 40;
-const TITLE = { size: 46, weight: 800, color: lighten(accent, 0.2), x: PANEL.x + PAD, y: PANEL.y + 64 };
-const NUM = { size: 54, weight: 800, color: "#ffffff" };
+const TILE = { w: 344, h: 150, gapX: 20, gapY: 18, r: 22 };
+const TITLE = { size: 50, x: PANEL.x + PAD, y: 172, color: accent };
+const NUM = { size: 58, color: "#ffffff" };
 const LABELS = ["Matches", "Wins", "Win rate", "Kills", "K/D", "Time played"];
-const TILES_TOP = PANEL.y + 146;
+const ICON_NAMES = ["gamepad", "trophy", "percent", "crosshair", "swords", "timer"];
+const TILES_TOP = 256;
 const tiles = LABELS.map((label, i) => ({
   label,
+  icon: ICON_NAMES[i],
   x: PANEL.x + PAD + (i % 3) * (TILE.w + TILE.gapX),
   y: TILES_TOP + Math.floor(i / 3) * (TILE.h + TILE.gapY),
 }));
-const MUTED = "#93a1b8";
+const MUTED = "rgba(255,255,255,0.6)";
+
+// The tile icons (Lucide shapes, as in worker.js), drawn in the accent color.
+const ICONS = {
+  timer: '<line x1="10" y1="2" x2="14" y2="2"/><line x1="12" y1="14" x2="15" y2="11"/><circle cx="12" cy="14" r="8"/>',
+  gamepad: '<line x1="6" y1="11" x2="10" y2="11"/><line x1="8" y1="9" x2="8" y2="13"/><line x1="15" y1="12" x2="15.01" y2="12"/><line x1="18" y1="10" x2="18.01" y2="10"/><path d="M17.32 5H6.68a4 4 0 0 0-3.98 3.59l-.9 7.4a2.5 2.5 0 0 0 2.5 2.81c.9 0 1.7-.45 2.2-1.2L8 16h8l1.5 1.6c.5.75 1.3 1.2 2.2 1.2a2.5 2.5 0 0 0 2.5-2.81l-.9-7.4A4 4 0 0 0 17.32 5z"/>',
+  trophy: '<path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/>',
+  crosshair: '<circle cx="12" cy="12" r="10"/><line x1="22" y1="12" x2="18" y2="12"/><line x1="6" y1="12" x2="2" y2="12"/><line x1="12" y1="6" x2="12" y2="2"/><line x1="12" y1="22" x2="12" y2="18"/>',
+  percent: '<line x1="19" y1="5" x2="5" y2="19"/><circle cx="6.5" cy="6.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/>',
+  swords: '<polyline points="14.5 17.5 3 6 3 3 6 3 17.5 14.5"/><line x1="13" y1="19" x2="19" y2="13"/><line x1="16" y1="16" x2="20" y2="20"/><line x1="19" y1="21" x2="21" y2="19"/><polyline points="14.5 6.5 18 3 21 3 21 6 17.5 9.5"/><line x1="5" y1="14" x2="9" y2="18"/><line x1="7" y1="17" x2="4" y2="20"/><line x1="3" y1="19" x2="5" y2="21"/>',
+};
+const icon = (name) => `data:image/svg+xml;base64,${Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="${accent}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`).toString("base64")}`;
 
 // ---------- helpers ----------
 
 function rgb(hex) {
   const n = parseInt(hex.replace("#", ""), 16);
   return [n >> 16, (n >> 8) & 255, n & 255];
-}
-function lighten(hex, amount) {
-  return "#" + rgb(hex).map((c) => Math.round(c + (255 - c) * amount).toString(16).padStart(2, "0")).join("");
 }
 
 async function loadImage(src) {
@@ -59,11 +71,11 @@ async function loadImage(src) {
 }
 
 // Google Fonts hands out TTF files (which satori and opentype need) to clients without a browser user agent.
-async function loadFont(weight) {
-  const cssUrl = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(family)}:wght@${weight}`;
+async function loadFont(weight, italic = false) {
+  const cssUrl = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(family)}:${italic ? `ital,wght@1,${weight}` : `wght@${weight}`}`;
   const css = await (await fetch(cssUrl)).text();
   const url = css.match(/src:\s*url\(([^)]+)\)/)?.[1];
-  if (!url) throw new Error(`Font "${family}" (${weight}) not found on Google Fonts`);
+  if (!url) throw new Error(`Font "${family}" (${weight}${italic ? " italic" : ""}) not found on Google Fonts`);
   return (await fetch(url)).arrayBuffer();
 }
 
@@ -116,9 +128,9 @@ function decodePalettePng(png) {
 
 // ---------- template ----------
 
-const [background, avatar, font500, font800] = await Promise.all([
+const [background, avatar, font500, font800, font900, font900i] = await Promise.all([
   config.background?.image
-    ? loadImage(config.background.image).then((img) => sharp(img).resize(W, H, { fit: "cover" }).blur(14).jpeg({ quality: 90 }).toBuffer())
+    ? loadImage(config.background.image).then((img) => sharp(img).resize(W, H, { fit: "cover" }).blur(16).jpeg({ quality: 90 }).toBuffer())
     : null,
   // The avatar as assets.mjs saved it just before (falls back to config.avatar).
   config.avatar ? readFile(new URL("src/generated/assets.json", root), "utf8")
@@ -126,6 +138,8 @@ const [background, avatar, font500, font800] = await Promise.all([
     .then(loadImage).then((img) => sharp(img).resize(224, 224, { fit: "cover" }).png().toBuffer()) : null,
   loadFont(500),
   loadFont(800),
+  loadFont(900),
+  loadFont(900, true),
 ]);
 
 const name = config.meta?.title || config.name;
@@ -134,28 +148,30 @@ const tree = h(
   { width: W, height: H, display: "flex", position: "relative", fontFamily: family, color: "#ffffff", backgroundColor: config.background?.color ?? "#0f1724" },
   [
     background && { type: "img", props: { src: dataUri(background, "image/jpeg"), width: W, height: H, style: { position: "absolute", left: 0, top: 0 } } },
-    abs(0, 0, { width: W, height: H, backgroundColor: "rgba(8,13,22,0.62)" }),
-    abs(56, 46, { alignItems: "center" }, [
+    abs(0, 0, { width: W, height: H, backgroundColor: `rgba(0,0,0,${0.25 + 0.5 * (Number(config.background?.dim) || 0)})` }),
+    abs(PANEL.x, PANEL.y, { width: PANEL.w, height: PANEL.h, borderRadius: PANEL.r, backgroundColor: "rgba(0,0,0,0.28)", border: "2px solid rgba(255,255,255,0.14)" }),
+    abs(PANEL.x + PAD, 54, { alignItems: "center" }, [
       avatar && {
         type: "img",
         props: {
           src: dataUri(avatar, "image/png"),
-          width: 108,
-          height: 108,
-          style: { borderRadius: 999, border: `4px solid ${accent}`, boxShadow: `0 0 0 5px ${accent}40`, marginRight: 26 },
+          width: 92,
+          height: 92,
+          style: { borderRadius: 999, border: `4px solid ${accent}`, marginRight: 22 },
         },
       },
-      h("div", { display: "flex", flexDirection: "column" }, [
-        h("div", { fontSize: 58, fontWeight: 800, letterSpacing: -1.2, lineHeight: 1, textShadow: "0 3px 14px rgba(0,0,0,0.5)" }, name),
-        h("div", { fontSize: 28, fontWeight: 500, marginTop: 10, color: "#d5deea" }, "Fortnite · Battle Royale"),
+      h("div", { display: "flex", flexDirection: "column", fontSize: 40, fontWeight: 900, lineHeight: 1.08, textShadow: "0 3px 14px rgba(0,0,0,0.3)" }, [
+        h("div", { color: accent }, `${name}'s`),
+        h("div", {}, "FORTNITE STATS"),
       ]),
     ].filter(Boolean)),
-    abs(PANEL.x, PANEL.y, { width: PANEL.w, height: PANEL.h, borderRadius: PANEL.r, backgroundColor: PANEL.color, border: "1px solid rgba(255,255,255,0.08)" }),
-    abs(PANEL.x + PAD, PANEL.y + 30, { fontSize: 22, fontWeight: 500, letterSpacing: 2, color: MUTED }, "STATS"),
-    abs(PANEL.x + PANEL.w - PAD - 300, PANEL.y + 30, { width: 300, justifyContent: "flex-end", fontSize: 22, fontWeight: 500, color: MUTED }, "mikubeam.de/fortnite"),
+    abs(PANEL.x + PANEL.w - PAD - 320, 62, { width: 320, justifyContent: "flex-end", fontSize: 22, fontWeight: 500, color: "rgba(255,255,255,0.5)" }, "mikubeam.de/fortnite"),
     ...tiles.flatMap((t) => [
-      abs(t.x, t.y, { width: TILE.w, height: TILE.h, borderRadius: TILE.r, backgroundColor: TILE.color }),
-      abs(t.x + 24, t.y + 76, { fontSize: 22, fontWeight: 500, color: MUTED }, t.label),
+      abs(t.x, t.y, { width: TILE.w, height: TILE.h, borderRadius: TILE.r, backgroundColor: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.1)" }),
+      abs(t.x, t.y + 98, { width: TILE.w, justifyContent: "center", alignItems: "center", fontSize: 22, fontWeight: 800, letterSpacing: 0.5, color: MUTED }, [
+        { type: "img", props: { src: icon(t.icon), width: 24, height: 24, style: { marginRight: 8 } } },
+        h("div", {}, t.label.toUpperCase()),
+      ]),
     ]),
   ].filter(Boolean),
 );
@@ -166,16 +182,79 @@ const svg = await satori(tree, {
   fonts: [
     { name: family, data: font500, weight: 500, style: "normal" },
     { name: family, data: font800, weight: 800, style: "normal" },
+    { name: family, data: font900, weight: 900, style: "normal" },
   ],
 });
 const rgba = new Resvg(svg, { fitTo: { mode: "width", value: W } }).render().pixels;
 
-// The changing text is drawn on the two flat colors (panel and tiles) as shades between the
-// background and the text color, 16 each, so the palette keeps 32 places free for them.
-const RAMPS = { title: [PANEL.color, TITLE.color], num: [TILE.color, NUM.color] };
+// ---------- glyphs ----------
+
+const ASCII = Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)).join("") + "·–";
+const DIGITS = "0123456789 .,%+-–/:?KMBhmind";
+const fontNum = opentype.parse(font900);
+const fontTitle = opentype.parse(font900i);
+const glyphChunks = [];
+let glyphOffset = 0;
+// upper: lower-case letters get the capital's shape (the title is set in capitals, like on the recap).
+function glyphSet(fontFile, size, chars, upper = false) {
+  const scale = size / fontFile.unitsPerEm;
+  const ascent = Math.ceil(fontFile.ascender * scale);
+  const height = ascent + Math.ceil(-fontFile.descender * scale);
+  const glyphs = {};
+  for (const ch of chars) {
+    const glyph = fontFile.charToGlyph(upper ? ch.toUpperCase() : ch);
+    const advance = Math.round(glyph.advanceWidth * scale * 100) / 100;
+    // Horizontal extent from the outline points (control points included, so it never cuts off).
+    const xs = glyph.getPath(0, ascent, size).commands.flatMap((c) => [c.x, c.x1, c.x2].filter((v) => v != null));
+    if (ch === " " || !xs.length) {
+      glyphs[ch] = [0, 0, 0, advance];
+      continue;
+    }
+    const left = Math.floor(Math.min(...xs)) - 1;
+    const width = Math.ceil(Math.max(...xs)) - left + 1;
+    const d = glyph.getPath(-left, ascent, size).toPathData(3);
+    const px = new Resvg(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><path d="${d}" fill="#fff"/></svg>`).render().pixels;
+    const mask = new Uint8Array(width * height);
+    for (let i = 0; i < mask.length; i++) mask[i] = Math.round(px[i * 4 + 3] / 17);
+    glyphChunks.push(mask);
+    glyphs[ch] = [glyphOffset, width, left, advance];
+    glyphOffset += mask.length;
+  }
+  return { size, height, glyphs };
+}
+
+const fonts = { title: glyphSet(fontTitle, TITLE.size, ASCII, true), num: glyphSet(fontNum, NUM.size, DIGITS) };
+
+// Where the text goes: the season name left-aligned, the numbers centered in their tiles.
+const title = { x: TITLE.x, y: TITLE.y, font: "title", ramp: "title", maxWidth: PANEL.w - 2 * PAD };
+const tileSlots = tiles.map((t, i) => ({ x: t.x + 16, y: t.y + 22, font: "num", ramp: `tile${i}`, maxWidth: TILE.w - 32, align: "center" }));
+
+
+// ---------- palette ----------
+
+// The changing text is drawn as 16 shades between the text color and the average color behind its
+// place (the glass shows the blurred background, which barely changes within one place). Each
+// place gets its own shades, so the palette keeps 7 × 16 places free for them.
+function average(slot) {
+  const sum = [0, 0, 0];
+  let n = 0;
+  for (let y = slot.y; y < slot.y + fonts[slot.font].height; y++) {
+    for (let x = slot.x; x < slot.x + slot.maxWidth; x++) {
+      const i = (y * W + x) * 4;
+      for (let k = 0; k < 3; k++) sum[k] += rgba[i + k];
+      n++;
+    }
+  }
+  return "#" + sum.map((v) => Math.round(v / n).toString(16).padStart(2, "0")).join("");
+}
+const RAMPS = Object.fromEntries([
+  ["title", [average(title), TITLE.color]],
+  ...tileSlots.map((slot) => [slot.ramp, [average(slot), NUM.color]]),
+]);
+const BASE_COLORS = 256 - 16 * Object.keys(RAMPS).length;
 const quantized = await sharp(rgba, { raw: { width: W, height: H, channels: 4 } })
   .removeAlpha()
-  .png({ palette: true, colours: 256, dither: 0.6, effort: 7 })
+  .png({ palette: true, colours: 256, dither: 1, effort: 10 })
   .toBuffer();
 const { palette, indices } = decodePalettePng(quantized);
 // sharp pads the palette to 256 entries; only the ones in use are kept, renumbered from 0.
@@ -189,13 +268,13 @@ for (let i = 0; i < indices.length; i++) {
   }
   indices[i] = remap[v];
 }
-// sharp quantizes to a power of two (256); the most similar colors are merged until 224 are left.
+// sharp quantizes to a power of two (256); the most similar colors are merged until BASE_COLORS are left.
 {
   const count = new Float64Array(256);
   for (const v of indices) count[v]++;
   const alive = Array.from({ length: pal.length / 3 }, (_, i) => i);
   const target = new Int16Array(256).map((_, i) => i);
-  while (alive.length > 224) {
+  while (alive.length > BASE_COLORS) {
     let best = Infinity, bi = 0, bj = 0;
     for (let a = 0; a < alive.length; a++) {
       for (let b = a + 1; b < alive.length; b++) {
@@ -231,61 +310,15 @@ for (const [key, [bg, fg]] of Object.entries(RAMPS)) {
   for (let l = 0; l < 16; l++) pal.push(...b.map((c, i) => Math.round(c + ((f[i] - c) * l) / 15)));
   next += 16;
 }
-// Every pixel of exactly the panel or tile color becomes shade 0 of its ramp, so the text blends
-// into its surroundings without a visible box.
-for (const [key, [bg]] of Object.entries(RAMPS)) {
-  const [r, g, b] = rgb(bg);
-  for (let i = 0; i < W * H; i++) {
-    if (rgba[i * 4] === r && rgba[i * 4 + 1] === g && rgba[i * 4 + 2] === b && rgba[i * 4 + 3] === 255) indices[i] = rampBase[key];
-  }
-}
 // Rows as PNG stores them (a filter byte 0 in front of each).
 const rows = new Uint8Array(H * (W + 1));
 for (let y = 0; y < H; y++) rows.set(indices.subarray(y * W, (y + 1) * W), y * (W + 1) + 1);
-
-// ---------- glyphs ----------
-
-const ASCII = Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)).join("") + "·–";
-const DIGITS = "0123456789 .,%+-–/:?KMBhmind";
-const fontFile = opentype.parse(font800);
-const glyphChunks = [];
-let glyphOffset = 0;
-function glyphSet(size, chars) {
-  const scale = size / fontFile.unitsPerEm;
-  const ascent = Math.ceil(fontFile.ascender * scale);
-  const height = ascent + Math.ceil(-fontFile.descender * scale);
-  const glyphs = {};
-  for (const ch of chars) {
-    const glyph = fontFile.charToGlyph(ch);
-    const advance = Math.round(glyph.advanceWidth * scale * 100) / 100;
-    // Horizontal extent from the outline points (control points included, so it never cuts off).
-    const xs = glyph.getPath(0, ascent, size).commands.flatMap((c) => [c.x, c.x1, c.x2].filter((v) => v != null));
-    if (ch === " " || !xs.length) {
-      glyphs[ch] = [0, 0, 0, advance];
-      continue;
-    }
-    const left = Math.floor(Math.min(...xs)) - 1;
-    const width = Math.ceil(Math.max(...xs)) - left + 1;
-    const d = glyph.getPath(-left, ascent, size).toPathData(3);
-    const px = new Resvg(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><path d="${d}" fill="#fff"/></svg>`).render().pixels;
-    const mask = new Uint8Array(width * height);
-    for (let i = 0; i < mask.length; i++) mask[i] = Math.round(px[i * 4 + 3] / 17);
-    glyphChunks.push(mask);
-    glyphs[ch] = [glyphOffset, width, left, advance];
-    glyphOffset += mask.length;
-  }
-  return { size, height, glyphs };
-}
-
-const fonts = { title: glyphSet(TITLE.size, ASCII), num: glyphSet(NUM.size, DIGITS) };
 
 // ---------- PNG pieces ----------
 
 // Only the rows with text change. The others are compressed here, as finished IDAT chunks (a PNG
 // may split its image data over several), each ending byte-aligned (sync flush) so the worker can
 // append the text rows as uncompressed deflate blocks behind them.
-const title = { x: TITLE.x, y: TITLE.y, font: "title", ramp: "title", maxWidth: PANEL.w - 2 * PAD };
-const tileSlots = tiles.map((t) => ({ x: t.x + 24, y: t.y + 12, font: "num", ramp: "num", maxWidth: TILE.w - 48 }));
 const dynamic = new Uint8Array(H);
 for (const s of [title, ...tileSlots]) dynamic.fill(1, s.y, s.y + fonts[s.font].height);
 

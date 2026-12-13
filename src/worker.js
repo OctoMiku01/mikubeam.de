@@ -1399,9 +1399,11 @@ function fortniteCard(fn, range) {
 }
 
 // Short hash of the card's content for its URL, so Discord & co. load a new image when it changes.
+// CARD_LOOK: raise when the card's design changes (scripts/fortnite-card.mjs), for the same reason.
+const CARD_LOOK = 2;
 function cardVersion(card) {
   let h = 2166136261;
-  for (const ch of `${CONFIG_VERSION}|${card.name}|${card.values.join("|")}`) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+  for (const ch of `${CARD_LOOK}|${CONFIG_VERSION}|${card.name}|${card.values.join("|")}`) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
   return (h >>> 0).toString(36);
 }
 

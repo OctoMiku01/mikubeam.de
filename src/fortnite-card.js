@@ -20,18 +20,29 @@ async function loadTemplate(env, origin) {
   return { meta, palette, pieces, rows, glyphs: buf.subarray(pos) };
 }
 
-// Draws `text` left-aligned into the rows (one palette index per pixel, a filter byte in front of
-// each row). Glyph coverage 1–15 becomes shade 1–15 of the slot's ramp; characters beyond
-// maxWidth are left out.
+// Draws `text` into the rows (one palette index per pixel, a filter byte in front of each row),
+// left-aligned or, with slot.align "center", centered in maxWidth. Glyph coverage 1–15 becomes
+// shade 1–15 of the slot's ramp; characters beyond maxWidth are left out.
 function drawText(t, rows, slot, text) {
   const { width, segments } = t.meta;
   const font = t.meta.fonts[slot.font];
   const base = t.meta.ramps[slot.ramp];
   const stride = width + 1;
   let x = slot.x;
+  if (slot.align === "center") {
+    let w = 0;
+    for (const ch of String(text)) {
+      const advance = (font.glyphs[ch] ?? font.glyphs["?"])[3];
+      if (w + advance > slot.maxWidth) break;
+      w += advance;
+    }
+    x += Math.floor((slot.maxWidth - w) / 2);
+  }
+  let used = 0;
   for (const ch of String(text)) {
     const [offset, w, left, advance] = font.glyphs[ch] ?? font.glyphs["?"];
-    if (x + advance - slot.x > slot.maxWidth) break;
+    if (used + advance > slot.maxWidth) break;
+    used += advance;
     const gx = Math.round(x) + left;
     for (let gy = 0; gy < font.height && w; gy++) {
       const y = slot.y + gy;
