@@ -13,6 +13,8 @@
 
 import { DurableObject } from "cloudflare:workers";
 import { back, page } from "./admin.js";
+import { getSettings, visitorFilter } from "./auth.js";
+import { getMusic } from "./music.js";
 import { sameSecret } from "./presence.js";
 
 // Settings the owner changes on the page; sent to the bot on connect and on every change.
@@ -23,6 +25,10 @@ const SETTINGS = {
   sitOut: { values: ["onReady", "always"], fallback: "onReady" },
   // Copy the owner's outfit, backpack and pickaxe whenever they change.
   copyOutfit: { values: [true, false], fallback: false },
+  // Play the owner's (or an admin's) emotes along.
+  emoteSync: { values: [true, false], fallback: false },
+  // Show the song playing right now as the bot's Fortnite status (asked for every 30 s by the bot).
+  songStatus: { values: [true, false], fallback: false },
   // Who may use the chat commands (!skin, !emote, …); admin commands (!kick, …) always need admin.
   commands: { values: ["owner", "admins", "party", "off"], fallback: "owner" },
   // Whose friend requests are accepted automatically.
@@ -51,10 +57,15 @@ function cleanSettings(raw) {
     if (validName(name) && !names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
   }
   out.admins = [...names.values()].slice(0, MAX_ADMINS);
+  // Greeting for whoever joins: a chat message ({name} = their name) and/or an emote, both optional.
+  const greet = String(raw?.greetText ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").trim();
+  out.greetText = greet.slice(0, MAX_GREET);
+  out.greetEmote = typeof raw?.greetEmote === "string" && COSMETIC_ID.test(raw.greetEmote) ? raw.greetEmote : null;
   return out;
 }
+const MAX_GREET = 150;
 
-const ACTIONS = new Set(["join", "invite", "leave", "cosmetic", "clearEmote", "copy", "kick", "promote", "addFriend", "acceptFriend", "removeFriend", "debug", "showcase", "stopShowcase"]);
+const ACTIONS = new Set(["join", "invite", "leave", "cosmetic", "clearEmote", "copy", "kick", "promote", "addFriend", "acceptFriend", "removeFriend", "debug", "showcase", "stopShowcase", "random", "mirror", "stopMirror"]);
 // What the picker searches and the bot can wear (the old pets no longer show in the lobby – they
 // came back as sidekicks). Emotes and emoticons play once, emoticons aren't part of the standard loadout.
 const KINDS = new Set(["outfit", "backpack", "pickaxe", "shoes", "sidekick", "emote", "emoji"]);
@@ -69,6 +80,21 @@ function cleanStyles(raw) {
   const styles = raw.slice(0, MAX_CHANNELS).map((v) => (Number.isInteger(v) && v >= 0 && v < 256 ? v : 0));
   while (styles.length && styles.at(-1) === 0) styles.pop();
   return styles;
+}
+// What the bot wore lately (from its status, not during a showcase) and the owner's favorites:
+// [{ kind, id, name, styles }], newest first; one entry per cosmetic.
+const HISTORY_KINDS = ["outfit", "backpack", "pickaxe", "shoes", "sidekick", "emote"];
+const HISTORY_KEEP = 40;
+const MAX_FAVORITES = 60;
+const sameItem = (a, b) => a.kind === b.kind && a.id === b.id;
+// The name of a cosmetic (Fortnite-API), null if it can't be found right now.
+async function cosmeticName(id) {
+  try {
+    const res = await fetch(`https://fortnite-api.com/v2/cosmetics/br/${encodeURIComponent(id)}`, { headers: { "user-agent": "mikubeam.de" }, signal: AbortSignal.timeout(5000) });
+    return res.ok ? String((await res.json()).data?.name ?? "").slice(0, 80) || null : null;
+  } catch {
+    return null;
+  }
 }
 const LOG_KEEP = 40;
 const MAX_MESSAGE = 64 * 1024;
@@ -104,7 +130,12 @@ export class LobbyBot extends DurableObject {
     }
     if (raw.length > MAX_MESSAGE) return;
     if (msg?.type === "status" && msg.status && typeof msg.status === "object") {
+      const before = await this.ctx.storage.get("status");
       await this.ctx.storage.put("status", { ...msg.status, at: Date.now() });
+      if (!msg.status.showcase) await this.remember(before?.me, msg.status.me);
+    } else if (msg?.type === "song") {
+      // The bot asks for the song to show as its status.
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "song", song: await this.currentSong() }));
     } else if (msg?.type === "log" && msg.text) {
       const log = (await this.ctx.storage.get("log")) ?? [];
       log.unshift({ at: Date.now(), text: String(msg.text).slice(0, 300), bad: msg.bad === true });
@@ -129,13 +160,61 @@ export class LobbyBot extends DurableObject {
     return cleanSettings(await this.ctx.storage.get("settings"));
   }
 
+  // The song playing right now as visitors of the start page may see it: nothing during a pause
+  // ("right now" box on /admin), for blocked songs or with the setting off.
+  async currentSong() {
+    if (!(await this.settings()).songStatus) return null;
+    const [music, site] = await Promise.all([getMusic(this.env).catch(() => null), getSettings(this.env)]);
+    if (!music?.playing || !site) return null;
+    const filter = visitorFilter(site);
+    if (filter && (filter.paused || filter.songBlocked(music.artist, music.name) || filter.inPause(music.playedAt))) return null;
+    return { artist: music.artist, name: music.name };
+  }
+
+  // Adds what the bot put on since the last status to the history.
+  async remember(before, now) {
+    if (!now || typeof now !== "object") return;
+    const added = [];
+    for (const kind of HISTORY_KINDS) {
+      const id = now[kind];
+      if (typeof id !== "string" || !COSMETIC_ID.test(id)) continue;
+      const styles = STYLE_KINDS.has(kind) ? cleanStyles(now.styles?.[kind]) : [];
+      if (before?.[kind] === id && JSON.stringify(cleanStyles(before.styles?.[kind])) === JSON.stringify(styles)) continue;
+      added.push({ kind, id, styles });
+    }
+    if (!added.length) return;
+    const got = await this.ctx.storage.get(["history", "favorites"]);
+    const history = got.get("history") ?? [];
+    const known = [...history, ...(got.get("favorites") ?? [])];
+    for (const item of added) {
+      item.name = known.find((k) => sameItem(k, item) && k.name)?.name ?? await cosmeticName(item.id);
+    }
+    const rest = history.filter((h) => !added.some((a) => sameItem(a, h)));
+    await this.ctx.storage.put("history", [...added.reverse(), ...rest].slice(0, HISTORY_KEEP));
+  }
+
+  // Adds (on) or removes a favorite; returns the list.
+  async setFavorite(item, on) {
+    const got = await this.ctx.storage.get(["history", "favorites"]);
+    const favorites = (got.get("favorites") ?? []).filter((f) => !sameItem(f, item));
+    if (on) {
+      const name = item.name || (got.get("history") ?? []).find((h) => sameItem(h, item) && h.name)?.name || await cosmeticName(item.id);
+      favorites.unshift({ kind: item.kind, id: item.id, styles: item.styles, name });
+    }
+    const list = favorites.slice(0, MAX_FAVORITES);
+    await this.ctx.storage.put("favorites", list);
+    return list;
+  }
+
   // ----- called by the admin routes (RPC) -----
   async getState() {
-    const got = await this.ctx.storage.get(["status", "log", "connectedAt", "disconnectedAt", "debugAt"]);
+    const got = await this.ctx.storage.get(["status", "log", "connectedAt", "disconnectedAt", "debugAt", "history", "favorites"]);
     return {
       online: Boolean(this.socket()),
       status: got.get("status") ?? null,
       log: got.get("log") ?? [],
+      history: got.get("history") ?? [],
+      favorites: got.get("favorites") ?? [],
       connectedAt: got.get("connectedAt") ?? null,
       disconnectedAt: got.get("disconnectedAt") ?? null,
       debugAt: got.get("debugAt") ?? null,
@@ -231,11 +310,12 @@ export async function lobbybotAdmin(request, env, ctx, ui, url) {
       if (STYLE_KINDS.has(body.kind)) cmd.styles = cleanStyles(body.styles);
     }
     // Showcase of the latest update's cosmetics: optionally only one kind.
-    if (body.action === "showcase" && body.kind != null && body.kind !== "") {
+    // Showcase of the latest update's cosmetics / random cosmetics: optionally only one kind.
+    if ((body.action === "showcase" || body.action === "random") && body.kind != null && body.kind !== "") {
       if (!KINDS.has(body.kind)) return json({ error: "Ungültige Art." }, 400);
       cmd.kind = body.kind;
     }
-    if (body.action === "kick" || body.action === "promote") {
+    if (body.action === "kick" || body.action === "promote" || body.action === "mirror") {
       if (!/^[0-9a-f]{32}$/i.test(String(body.member ?? ""))) return json({ error: "Ungültiges Mitglied." }, 400);
       cmd.member = String(body.member);
     }
@@ -254,6 +334,15 @@ export async function lobbybotAdmin(request, env, ctx, ui, url) {
   }
   if (pathname === "/admin/lobbybot/settings") {
     return json({ ok: true, settings: await stub(env).updateSettings(body) });
+  }
+  if (pathname === "/admin/lobbybot/favorite") {
+    if (!KINDS.has(body.kind) || body.kind === "emoji" || !COSMETIC_ID.test(String(body.id ?? ""))) return json({ error: "Ungültiges Cosmetic." }, 400);
+    const item = {
+      kind: body.kind, id: String(body.id),
+      styles: STYLE_KINDS.has(body.kind) ? cleanStyles(body.styles) : [],
+      name: typeof body.name === "string" ? body.name.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 80) || null : null,
+    };
+    return json({ ok: true, favorites: await stub(env).setFavorite(item, body.on !== false) });
   }
   return new Response("Not Found", { status: 404 });
 }
@@ -287,6 +376,14 @@ const STYLE = `
   .lb-x { position: absolute; top: 4px; right: 4px; font: inherit; font-size: .8rem; line-height: 1; padding: 3px 7px; border-radius: 99px; cursor: pointer;
     color: var(--text); background: rgba(0, 0, 0, .55); border: 1px solid rgba(255, 255, 255, .2); }
   .lb-x:hover { border-color: #ff8a8a; color: #ff8a8a; }
+  /* Favorite star (top left) and a tile that's one big button underneath */
+  .lb-star { position: absolute; top: 4px; left: 4px; z-index: 1; font: inherit; font-size: .85rem; line-height: 1; padding: 3px 6px; border-radius: 99px; cursor: pointer;
+    color: var(--text); background: rgba(0, 0, 0, .55); border: 1px solid rgba(255, 255, 255, .2); }
+  .lb-star:hover, .lb-star.on { color: var(--accent); border-color: var(--accent); }
+  .lb-tile .lb-wear { all: unset; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; }
+  .lb-tile:has(.lb-wear:hover) { border-color: var(--accent); }
+  .lb-tile .lb-wear:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 8px; }
+  .lb-tile small { opacity: .6; font-size: .7rem; }
   /* Lists: party, friends, log */
   .lb-list { list-style: none; margin: 0; padding: 0; }
   .lb-list li { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid rgba(255, 255, 255, .08); }
@@ -361,7 +458,8 @@ function botPage(ui, hasToken) {
           <div class="lb-head"><span class="lb-dot" id="dot"></span><div><strong id="online">Lade …</strong> <span class="hint" id="since"></span><span class="hint" id="botname"></span></div></div>
         </div>
         <div class="lb-part">
-          <div class="lb-subhead"><h3>Trägt gerade</h3></div>
+          <div class="lb-subhead"><h3>Trägt gerade</h3>
+            <span class="lb-form"><span class="hint" id="mirror-at"></span><button class="auth-btn secondary small" type="button" data-action="stopMirror" id="mirror-stop" hidden>Spiegeln beenden</button></span></div>
           <div class="lb-tiles" id="loadout"></div>
         </div>
         <div class="lb-part">
@@ -384,6 +482,13 @@ function botPage(ui, hasToken) {
           <button class="auth-btn secondary small" type="button" data-action="stopShowcase" id="show-stop" title="Beendet die Schau, der Bot zieht wieder an, was er vorher trug" hidden>Schau beenden</button>
           <span class="hint" id="show-at"></span>
         </div>
+        <div class="lb-part lb-form">
+          <select class="auth-select" id="randkind" aria-label="Was zufällig">
+            <option value="">Ganzes Loadout</option><option value="outfit">Outfit</option><option value="backpack">Rücken-Accessoire</option>
+            <option value="pickaxe">Spitzhacke</option><option value="shoes">Schuhe</option><option value="sidekick">Begleiter</option><option value="emote">Emote</option><option value="emoji">Emoticon</option>
+          </select>
+          <button class="auth-btn secondary small" type="button" data-action="random" title="Zieht etwas Zufälliges mit zufälligen Stilen an (wie !random). Ganzes Loadout: Outfit, Rücken-Accessoire, Spitzhacke, Schuhe und Begleiter.">Zufällig 🎲</button>
+        </div>
         <p class="auth-msg" id="msg" role="status" aria-live="polite"></p>
       </section>
 
@@ -400,8 +505,9 @@ function botPage(ui, hasToken) {
         <div class="lb-form">
           <span class="hint">Klick auf ein Ergebnis:</span>
           <select class="auth-select" id="clickmode" aria-label="Klick auf ein Ergebnis">
-            <option value="wear">jetzt anziehen</option><option value="default">als Standard setzen</option><option value="both">beides</option>
+            <option value="wear">jetzt anziehen</option><option value="default">als Standard setzen</option><option value="both">beides</option><option value="greet">als Begrüßungs-Emote</option>
           </select>
+          <span class="hint">(gilt auch für Verlauf und Favoriten)</span>
         </div>
         <div class="lb-tiles" id="results"></div>
         <div class="lb-styles" id="styles" hidden></div>
@@ -410,6 +516,17 @@ function botPage(ui, hasToken) {
             <button class="auth-btn secondary small" type="button" id="take-current">Aktuelles übernehmen</button></div>
           <p class="lb-note">Zieht der Bot beim Start an und sobald er allein in der Gruppe ist (auch <code>!default</code>). Leere Plätze bleiben unverändert.</p>
           <div class="lb-tiles" id="defaults"></div>
+        </div>
+      </section>
+
+      <section class="auth-card">
+        <div class="lb-cardhead"><h2>Favoriten &amp; Verlauf</h2></div>
+        <p class="lb-note">Klick zieht an (oder setzt als Standard, je nach Auswahl oben), ☆ merkt als Favorit – auch bei „Trägt gerade“. Stile werden mitgemerkt.</p>
+        <div class="lb-subhead"><h3>Favoriten</h3></div>
+        <div class="lb-tiles" id="favorites"></div>
+        <div class="lb-part">
+          <div class="lb-subhead"><h3>Zuletzt getragen</h3></div>
+          <div class="lb-tiles" id="history"></div>
         </div>
       </section>
 
@@ -449,7 +566,14 @@ function botPage(ui, hasToken) {
             ${select("sitOut", [["onReady", "sobald jemand bereit ist"], ["always", "immer"]])}</label>
           <label class="lb-setting"><span><strong>Dein Outfit automatisch kopieren</strong><small>Outfit, Rücken-Accessoire, Spitzhacke, Schuhe und Begleiter samt Stilen, sobald du sie änderst (bist du nicht in der Gruppe: von einem Admin)</small></span>
             ${select("copyOutfit", [["false", "aus"], ["true", "an"]])}</label>
-          <label class="lb-setting"><span><strong>Chat-Befehle</strong><small><code>!skin</code>, <code>!backpack</code>, <code>!pickaxe</code>, <code>!shoes</code>, <code>!sidekick</code>, <code>!emote</code>, <code>!emoji</code>, <code>!style</code>, <code>!copy</code>, <code>!help</code> – mit Stil: <code>!skin renegade raider | checkered</code></small></span>
+          <label class="lb-setting"><span><strong>Deine Emotes mitmachen</strong><small>Spielt dasselbe Emote wie du und hört mit dir auf (bist du nicht in der Gruppe: wie ein Admin). Jemand Bestimmtes samt Loadout: „Spiegeln“ bei der Gruppe oder <code>!mirror</code>.</small></span>
+            ${select("emoteSync", [["false", "aus"], ["true", "an"]])}</label>
+          <label class="lb-setting"><span><strong>Song im Status</strong><small>Zeigt im Fortnite-Status des Bots, was du gerade hörst (♪ Künstler – Titel). Pause und Sperrliste der Jetzt-Box gelten auch hier.</small></span>
+            ${select("songStatus", [["false", "aus"], ["true", "an"]])}</label>
+          <div class="lb-setting"><span><strong>Begrüßung</strong><small>Wenn jemand der Gruppe beitritt: Chat-Nachricht (<code>{name}</code> = Name) und/oder ein Emote für 10 s – Emote bei Cosmetics mit „als Begrüßungs-Emote“ wählen. Leer = aus.</small></span>
+            <span><form class="lb-form" id="greet"><input type="text" id="greettext" maxlength="${MAX_GREET}" placeholder="z. B. Hi {name}!" autocomplete="off" aria-label="Begrüßungstext"><button class="auth-btn small" type="submit">Speichern</button></form>
+            <span class="lb-tiles" id="greetemote" style="margin-top:8px"></span></span></div>
+          <label class="lb-setting"><span><strong>Chat-Befehle</strong><small><code>!skin</code>, <code>!backpack</code>, <code>!pickaxe</code>, <code>!shoes</code>, <code>!sidekick</code>, <code>!emote</code>, <code>!emoji</code>, <code>!style</code>, <code>!random</code>, <code>!new</code>, <code>!mirror</code>, <code>!copy</code>, <code>!help</code> – mit Stil: <code>!skin renegade raider | checkered</code></small></span>
             ${select("commands", [["owner", "nur ich"], ["admins", "ich und Admins"], ["party", "alle in der Gruppe"], ["off", "aus"]])}</label>
           <label class="lb-setting"><span><strong>Freundschaftsanfragen annehmen</strong></span>
             ${select("friends", [["owner", "nur von mir"], ["admins", "von mir und Admins"], ["all", "von allen"]])}</label>
@@ -486,9 +610,36 @@ const ONCE = { emote: true, emoji: true }; // played once, no styles
 const tile = (img, label, extra) => '<div class="lb-tile' + (img ? "" : " empty") + '">' + (img ? '<img src="' + esc(img) + '" alt="" loading="lazy">' : '<span class="lb-ph"></span>') +
   "<span>" + label + "</span>" + (extra || "") + "</div>";
 const tag = (t) => ' <span class="tag">' + t + "</span>";
+const KIND_NAME = { outfit: "Outfit", backpack: "Rücken", pickaxe: "Spitzhacke", shoes: "Schuhe", sidekick: "Begleiter", emote: "Emote", emoji: "Emoticon" };
+// Favorites, history and the worn loadout as items { kind, id, name, styles }, addressed in the page
+// as "f:<index>", "h:<index>" or "l:<kind>".
+const sameItem = (a, b) => a.kind === b.kind && a.id === b.id;
+const knownName = (it) => { const k = ((state && state.favorites) || []).concat((state && state.history) || []).find((x) => sameItem(x, it) && x.name); return k ? k.name : null; };
+function itemOf(ref) {
+  const [list, key] = [ref.slice(0, 1), ref.slice(2)];
+  if (list === "f") return (state.favorites || [])[+key] || null;
+  if (list === "h") return (state.history || [])[+key] || null;
+  const me = (state.status && state.status.me) || {};
+  if (!me[key]) return null;
+  const it = { kind: key, id: me[key], styles: (me.styles && me.styles[key]) || [] };
+  it.name = knownName(it);
+  return it;
+}
+const isFav = (it) => ((state && state.favorites) || []).some((f) => sameItem(f, it));
+function star(it, ref) {
+  const on = isFav(it);
+  const what = on ? "Aus den Favoriten entfernen" : "Als Favorit merken";
+  return '<button class="lb-star' + (on ? " on" : "") + '" type="button" data-fav="' + ref + '" title="' + what + '" aria-label="' + what + '">' + (on ? "★" : "☆") + "</button>";
+}
+function itemTile(it, ref) {
+  const name = it.name || it.id;
+  return '<div class="lb-tile">' + star(it, ref) + '<button class="lb-wear" type="button" data-wear="' + ref + '" title="' + esc(name) + '">' +
+    '<img src="' + esc(icon(it.id)) + '" alt="" loading="lazy"><span>' + esc(name) + "</span><small>" + (KIND_NAME[it.kind] || "") + (it.styles && it.styles.length ? " · eigener Stil" : "") + "</small></button></div>";
+}
 const time = (ms) => new Date(ms).toLocaleString("de-DE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 let state = null;
 let armed = null;
+let greetShown = null; // the greeting text last put into the field (kept while it's being edited)
 async function post(path, body) {
   const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
@@ -504,14 +655,32 @@ function draw() {
   $("botname").textContent = st.name ? "Bot-Account: " + st.name + (st.friends != null ? " · " + st.friends + (st.friends === 1 ? " Freund" : " Freunde") : "") + (st.error ? " · Fehler: " + st.error : "") : "";
   // Offline: the last status is old – no loadout, no party.
   const me = (s.online && st.me) || {};
-  $("loadout").innerHTML = SLOTS.map(([k, l]) => tile(icon(me[k]), l + (me[k] ? "" : " – leer"))).join("");
+  $("loadout").innerHTML = SLOTS.map(([k, l]) => tile(icon(me[k]), l + (me[k] ? "" : " – leer"), me[k] ? star({ kind: k, id: me[k] }, "l:" + k) : "")).join("");
+  const mirror = s.online && st.mirror;
+  $("mirror-at").textContent = mirror ? "Spiegelt " + mirror.name : "";
+  $("mirror-stop").hidden = !mirror;
   const members = (s.online && st.party && st.party.members) || [];
   $("members").innerHTML = members.length ? members.map((m) =>
     "<li>" + (m.outfit ? '<img class="lb-avatar" src="' + icon(m.outfit) + '" alt="" loading="lazy">' : '<span class="lb-avatar"></span>') +
     '<span class="who">' + (m.leader ? "👑 " : "") + esc(m.name || m.id) + (m.bot ? tag("Bot") : m.owner ? tag("Du") : m.admin ? tag("Admin") : "") +
-    "<small>" + (m.sittingOut ? "sitzt aus" : m.ready ? "bereit" : "nicht bereit") + "</small></span>" +
-    (st.party.botIsLeader && !m.bot ? '<span class="btns"><button class="auth-btn secondary small" type="button" data-member="' + esc(m.id) + '" data-do="promote">Leiter</button><button class="auth-btn danger small" type="button" data-member="' + esc(m.id) + '" data-do="kick">Kicken</button></span>' : "") +
+    "<small>" + (m.sittingOut ? "sitzt aus" : m.ready ? "bereit" : "nicht bereit") + (mirror && mirror.id === m.id ? " · wird gespiegelt" : "") + "</small></span>" +
+    (m.bot ? "" : '<span class="btns">' +
+      (mirror && mirror.id === m.id
+        ? '<button class="auth-btn secondary small" type="button" data-action="stopMirror">Nicht mehr spiegeln</button>'
+        : '<button class="auth-btn secondary small" type="button" data-member="' + esc(m.id) + '" data-do="mirror" title="Der Bot folgt Loadout und Emotes dieser Person (wie !mirror)">Spiegeln</button>') +
+      (st.party.botIsLeader ? '<button class="auth-btn secondary small" type="button" data-member="' + esc(m.id) + '" data-do="promote">Leiter</button><button class="auth-btn danger small" type="button" data-member="' + esc(m.id) + '" data-do="kick">Kicken</button>' : "") +
+      "</span>") +
     "</li>").join("") : '<li class="hint">' + (s.online ? "Allein in seiner Gruppe" : "–") + "</li>";
+  const favorites = s.favorites || [];
+  $("favorites").innerHTML = favorites.length ? favorites.map((it, i) => itemTile(it, "f:" + i)).join("") : '<span class="hint">Noch keine – ☆ bei einem Cosmetic antippen.</span>';
+  const history = s.history || [];
+  $("history").innerHTML = history.length ? history.map((it, i) => itemTile(it, "h:" + i)).join("") : '<span class="hint">Noch nichts</span>';
+  const ge = s.settings.greetEmote;
+  $("greetemote").innerHTML = ge ? tile(icon(ge), esc(knownName({ kind: "emote", id: ge }) || "Emote"), '<button class="lb-x" type="button" data-cleargreet title="Entfernen" aria-label="Begrüßungs-Emote entfernen">×</button>') : "";
+  if (!greetShown || (document.activeElement !== $("greettext") && $("greettext").value === greetShown.text)) {
+    $("greettext").value = s.settings.greetText || "";
+    greetShown = { text: $("greettext").value };
+  }
   const pending = (s.online && st.pending) || [];
   const row = (p, buttons, tags) => "<li>" + (p.online != null ? '<span class="dot' + (p.online ? " on" : "") + '"></span>' : "") + '<span class="who">' + esc(p.name || p.id) + (tags || "") + "</span>" + (buttons ? '<span class="btns">' + buttons + "</span>" : "") + "</li>";
   const btn = (action, id, label, cls) => '<button class="auth-btn ' + cls + ' small" type="button" data-friend="' + esc(id) + '" data-do="' + action + '"' + (cls === "danger" ? " data-confirm" : "") + ">" + (cls === "danger" && armed === id ? "Sicher?" : label) + "</button>";
@@ -595,10 +764,42 @@ async function command(body, label) {
     setTimeout(load, 1200);
   } catch (err) { say(err.message, true); }
 }
-const LABELS = { addFriend: "Freundschaftsanfrage", acceptFriend: "Annehmen", removeFriend: "Entfernen", join: "Zu dir kommen", invite: "Einladung", copy: "Outfit kopieren", clearEmote: "Emote stoppen", leave: "Gruppe verlassen", debug: "Debug-Stand", kick: "Kicken", promote: "Leiter übergeben", showcase: "Neuheiten-Schau", stopShowcase: "Schau beenden" };
+const LABELS = { addFriend: "Freundschaftsanfrage", acceptFriend: "Annehmen", removeFriend: "Entfernen", join: "Zu dir kommen", invite: "Einladung", copy: "Outfit kopieren", clearEmote: "Emote stoppen", leave: "Gruppe verlassen", debug: "Debug-Stand", kick: "Kicken", promote: "Leiter übergeben", showcase: "Neuheiten-Schau", stopShowcase: "Schau beenden", random: "Zufall", mirror: "Spiegeln", stopMirror: "Spiegeln beenden" };
+// What a click on a cosmetic does (select "Klick auf ein Ergebnis"): wear it, make it standard,
+// both, or (emotes) make it the greeting emote.
+function useItem(kind, id, label, styles) {
+  const mode = $("clickmode").value;
+  if (mode === "greet") {
+    if (kind !== "emote") return say("Als Begrüßung geht nur ein Emote.", true);
+    return saveSettings({ greetEmote: id }, "Begrüßungs-Emote gespeichert.");
+  }
+  const st = ONCE[kind] ? undefined : styles || [];
+  // Emoticons aren't part of the standard loadout.
+  if (mode !== "wear" && kind !== "emoji") setDefault(kind, id, st);
+  if (mode === "default" && kind === "emoji") say("Emoticons gehören nicht zum Standard-Loadout.", true);
+  if (mode !== "default") command({ action: "cosmetic", kind, id, styles: st }, label || id);
+}
+async function toggleFavorite(it) {
+  const on = !isFav(it);
+  try {
+    const res = await post("/admin/lobbybot/favorite", { kind: it.kind, id: it.id, styles: it.styles || [], name: it.name || null, on });
+    state.favorites = res.favorites;
+    draw();
+    say(on ? "Als Favorit gemerkt." : "Aus den Favoriten entfernt.");
+  } catch (err) { say(err.message, true); }
+}
 document.addEventListener("click", (e) => {
+  const fav = e.target.closest("[data-fav]");
+  if (fav) { const it = itemOf(fav.dataset.fav); return it && toggleFavorite(it); }
+  const w = e.target.closest("[data-wear]");
+  if (w) { const it = itemOf(w.dataset.wear); return it && useItem(it.kind, it.id, it.name, it.styles); }
+  if (e.target.closest("[data-cleargreet]")) return saveSettings({ greetEmote: null }, "Begrüßungs-Emote entfernt.");
   const b = e.target.closest("[data-action]");
-  if (b) return command(b.dataset.action === "showcase" ? { action: "showcase", kind: $("showkind").value } : { action: b.dataset.action }, LABELS[b.dataset.action]);
+  if (b) {
+    const action = b.dataset.action;
+    const kind = action === "showcase" ? $("showkind").value : action === "random" ? $("randkind").value : null;
+    return command(kind == null ? { action } : { action, kind }, LABELS[action]);
+  }
   const m = e.target.closest("[data-member]");
   if (m) return command({ action: m.dataset.do, member: m.dataset.member }, LABELS[m.dataset.do]);
   const f = e.target.closest("[data-friend]");
@@ -651,6 +852,12 @@ $("take-current").addEventListener("click", () => {
   if (!me) return;
   saveSettings({ defaults: { outfit: me.outfit || null, backpack: me.backpack || null, pickaxe: me.pickaxe || null, shoes: me.shoes || null, sidekick: me.sidekick || null, emote: me.emote || null }, defaultStyles: me.styles || {} }, "Aktuelles Loadout ist jetzt Standard.");
 });
+$("greet").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const text = $("greettext").value.trim();
+  greetShown = { text };
+  saveSettings({ greetText: text }, text ? "Begrüßung gespeichert." : "Begrüßungstext entfernt.");
+});
 $("addfriend").addEventListener("submit", (e) => {
   e.preventDefault();
   const name = $("friendname").value.trim();
@@ -668,13 +875,9 @@ const pickedStyles = () => {
   return styles;
 };
 function apply() {
-  const mode = $("clickmode").value;
   const styles = ONCE[picked.kind] ? undefined : pickedStyles();
   const label = picked.item.name + (styles && styles.length ? " (" + picked.item.styles.map((ch, i) => (ch.options[styles[i] || 0] || {}).name).join(", ") + ")" : "");
-  // Emoticons aren't part of the standard loadout.
-  if (mode !== "wear" && picked.kind !== "emoji") setDefault(picked.kind, picked.item.id, styles);
-  if (mode === "default" && picked.kind === "emoji") say("Emoticons gehören nicht zum Standard-Loadout.", true);
-  if (mode !== "default") command({ action: "cosmetic", kind: picked.kind, id: picked.item.id, styles }, label);
+  useItem(picked.kind, picked.item.id, label, styles);
 }
 function drawStyles() {
   const box = $("styles");
