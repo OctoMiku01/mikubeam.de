@@ -568,7 +568,7 @@ function botPage(ui, hasToken) {
             ${select("copyOutfit", [["false", "aus"], ["true", "an"]])}</label>
           <label class="lb-setting"><span><strong>Deine Emotes mitmachen</strong><small>Spielt dasselbe Emote wie du und hört mit dir auf (bist du nicht in der Gruppe: wie ein Admin). Jemand Bestimmtes samt Loadout: „Spiegeln“ bei der Gruppe oder <code>!mirror</code>.</small></span>
             ${select("emoteSync", [["false", "aus"], ["true", "an"]])}</label>
-          <label class="lb-setting"><span><strong>Song im Status</strong><small>Zeigt im Fortnite-Status des Bots, was du gerade hörst (♪ Künstler – Titel). Pause und Sperrliste der Jetzt-Box gelten auch hier.</small></span>
+          <label class="lb-setting"><span><strong>Song im Status</strong><small>Zeigt im Fortnite-Status des Bots, was du gerade hörst (♪ Titel – Künstler). Pause und Sperrliste der Jetzt-Box gelten auch hier.</small></span>
             ${select("songStatus", [["false", "aus"], ["true", "an"]])}</label>
           <div class="lb-setting"><span><strong>Begrüßung</strong><small>Wenn jemand der Gruppe beitritt: Chat-Nachricht (<code>{name}</code> = Name) und/oder ein Emote für 10 s – Emote bei Cosmetics mit „als Begrüßungs-Emote“ wählen. Leer = aus.</small></span>
             <span><form class="lb-form" id="greet"><input type="text" id="greettext" maxlength="${MAX_GREET}" placeholder="z. B. Hi {name}!" autocomplete="off" aria-label="Begrüßungstext"><button class="auth-btn small" type="submit">Speichern</button></form>
