@@ -384,6 +384,14 @@ const STYLE = `
   .lb-tile:has(.lb-wear:hover) { border-color: var(--accent); }
   .lb-tile .lb-wear:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 8px; }
   .lb-tile small { opacity: .6; font-size: .7rem; }
+  /* Foldable part (history): the heading is the switch, closed by default */
+  .lb-fold > summary { list-style: none; display: flex; gap: 8px; align-items: center; opacity: 1; }
+  .lb-fold > summary::-webkit-details-marker { display: none; }
+  .lb-fold > summary::before { content: "▸"; font-size: .8rem; opacity: .7; transition: transform .15s; }
+  .lb-fold[open] > summary::before { transform: rotate(90deg); }
+  .lb-fold[open] > summary { margin-bottom: 8px; }
+  .lb-fold > summary h3 { margin: 0; font-size: .9rem; font-weight: 600; opacity: .85; }
+  .lb-fold > summary:hover h3 { color: var(--accent); opacity: 1; }
   /* Lists: party, friends, log */
   .lb-list { list-style: none; margin: 0; padding: 0; }
   .lb-list li { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid rgba(255, 255, 255, .08); }
@@ -524,10 +532,10 @@ function botPage(ui, hasToken) {
         <p class="lb-note">Klick zieht an (oder setzt als Standard, je nach Auswahl oben), ☆ merkt als Favorit – auch bei „Trägt gerade“. Stile werden mitgemerkt.</p>
         <div class="lb-subhead"><h3>Favoriten</h3></div>
         <div class="lb-tiles" id="favorites"></div>
-        <div class="lb-part">
-          <div class="lb-subhead"><h3>Zuletzt getragen</h3></div>
+        <details class="lb-part lb-fold" id="history-box">
+          <summary><h3>Zuletzt getragen</h3><span class="hint" id="history-count"></span></summary>
           <div class="lb-tiles" id="history"></div>
-        </div>
+        </details>
       </section>
 
       <section class="auth-card">
@@ -675,6 +683,7 @@ function draw() {
   $("favorites").innerHTML = favorites.length ? favorites.map((it, i) => itemTile(it, "f:" + i)).join("") : '<span class="hint">Noch keine – ☆ bei einem Cosmetic antippen.</span>';
   const history = s.history || [];
   $("history").innerHTML = history.length ? history.map((it, i) => itemTile(it, "h:" + i)).join("") : '<span class="hint">Noch nichts</span>';
+  $("history-count").textContent = history.length ? "(" + history.length + ")" : "";
   const ge = s.settings.greetEmote;
   $("greetemote").innerHTML = ge ? tile(icon(ge), esc(knownName({ kind: "emote", id: ge }) || "Emote"), '<button class="lb-x" type="button" data-cleargreet title="Entfernen" aria-label="Begrüßungs-Emote entfernen">×</button>') : "";
   if (!greetShown || (document.activeElement !== $("greettext") && $("greettext").value === greetShown.text)) {
@@ -905,6 +914,10 @@ $("search").addEventListener("submit", async (e) => {
       (c.icon ? '<img src="' + esc(c.icon) + '" alt="" loading="lazy">' : '<span class="lb-ph"></span>') + "<span>" + esc(c.name) + "</span></button>").join("") : '<span class="hint">Nichts gefunden.</span>';
   } catch { $("results").innerHTML = '<span class="hint">Suche fehlgeschlagen.</span>'; }
 });
+// "Zuletzt getragen" starts closed; the browser remembers whether it was open.
+const historyBox = $("history-box");
+try { historyBox.open = localStorage.getItem("lbHistoryOpen") === "1"; } catch {}
+historyBox.addEventListener("toggle", () => { try { localStorage.setItem("lbHistoryOpen", historyBox.open ? "1" : "0"); } catch {} });
 let timer = null;
 const start = () => { if (!timer) timer = setInterval(load, 4000); };
 const stop = () => { clearInterval(timer); timer = null; };
