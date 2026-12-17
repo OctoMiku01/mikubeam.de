@@ -530,9 +530,11 @@ function botPage(ui, hasToken) {
       <section class="auth-card">
         <div class="lb-cardhead"><h2>Favoriten &amp; Verlauf</h2></div>
         <p class="lb-note">Klick zieht an (oder setzt als Standard, je nach Auswahl oben), ☆ merkt als Favorit – auch bei „Trägt gerade“. Stile werden mitgemerkt.</p>
-        <div class="lb-subhead"><h3>Favoriten</h3></div>
-        <div class="lb-tiles" id="favorites"></div>
-        <details class="lb-part lb-fold" id="history-box">
+        <details class="lb-fold" data-fold="lbFavoritesOpen" open>
+          <summary><h3>Favoriten</h3><span class="hint" id="favorites-count"></span></summary>
+          <div class="lb-tiles" id="favorites"></div>
+        </details>
+        <details class="lb-part lb-fold" data-fold="lbHistoryOpen">
           <summary><h3>Zuletzt getragen</h3><span class="hint" id="history-count"></span></summary>
           <div class="lb-tiles" id="history"></div>
         </details>
@@ -681,6 +683,7 @@ function draw() {
     "</li>").join("") : '<li class="hint">' + (s.online ? "Allein in seiner Gruppe" : "–") + "</li>";
   const favorites = s.favorites || [];
   $("favorites").innerHTML = favorites.length ? favorites.map((it, i) => itemTile(it, "f:" + i)).join("") : '<span class="hint">Noch keine – ☆ bei einem Cosmetic antippen.</span>';
+  $("favorites-count").textContent = favorites.length ? "(" + favorites.length + ")" : "";
   const history = s.history || [];
   $("history").innerHTML = history.length ? history.map((it, i) => itemTile(it, "h:" + i)).join("") : '<span class="hint">Noch nichts</span>';
   $("history-count").textContent = history.length ? "(" + history.length + ")" : "";
@@ -914,10 +917,12 @@ $("search").addEventListener("submit", async (e) => {
       (c.icon ? '<img src="' + esc(c.icon) + '" alt="" loading="lazy">' : '<span class="lb-ph"></span>') + "<span>" + esc(c.name) + "</span></button>").join("") : '<span class="hint">Nichts gefunden.</span>';
   } catch { $("results").innerHTML = '<span class="hint">Suche fehlgeschlagen.</span>'; }
 });
-// "Zuletzt getragen" starts closed; the browser remembers whether it was open.
-const historyBox = $("history-box");
-try { historyBox.open = localStorage.getItem("lbHistoryOpen") === "1"; } catch {}
-historyBox.addEventListener("toggle", () => { try { localStorage.setItem("lbHistoryOpen", historyBox.open ? "1" : "0"); } catch {} });
+// Foldable parts (favorites open, history closed by default); the browser remembers each one.
+for (const box of document.querySelectorAll("[data-fold]")) {
+  const key = box.dataset.fold;
+  try { const saved = localStorage.getItem(key); if (saved) box.open = saved === "1"; } catch {}
+  box.addEventListener("toggle", () => { try { localStorage.setItem(key, box.open ? "1" : "0"); } catch {} });
+}
 let timer = null;
 const start = () => { if (!timer) timer = setInterval(load, 4000); };
 const stop = () => { clearInterval(timer); timer = null; };
