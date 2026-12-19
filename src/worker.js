@@ -600,6 +600,15 @@ function timeAgo(ms) {
 }
 
 
+// Position in a video: "4:05", "1:02:09".
+function clock(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = String(s % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
+}
+
 // "25 min", "1 h 20 min"
 function duration(ms) {
   const minutes = Math.max(1, Math.floor((Date.now() - ms) / 60000));
@@ -663,12 +672,23 @@ function renderNow(now) {
   // The video being watched (pc-presence), or otherwise the last one – like the last game.
   const video = watching?.item ?? watching?.last;
   if (video?.title) {
-    const label = watching.item ? `Watching · ${duration(video.start)}` : video.endedAt ? `Last watched · ${timeAgo(video.endedAt)}` : "Last watched";
+    // Watching: where in the video (counted on in the browser, see the page script), or for a live
+    // stream / unknown length how long already. Paused: the position stands still.
+    let label;
+    if (watching.item) {
+      const { position: pos, duration: length, paused } = video;
+      const where = pos != null && length
+        ? `<span class="vt" data-pos="${pos}" data-dur="${length}"${paused ? "" : " data-run"}>${clock(pos)} / ${clock(length)}</span>`
+        : esc(duration(video.start));
+      label = `${paused ? "Paused" : "Watching"} · ${where}`;
+    } else {
+      label = esc(video.endedAt ? `Last watched · ${timeAgo(video.endedAt)}` : "Last watched");
+    }
     rows.push(`<div class="now-row now-video">
         ${video.thumb
           ? `<img class="cover" src="${esc(video.thumb)}" alt="" width="44" height="44" loading="lazy">`
           : `<span class="cover cover-empty">📺</span>`}
-        <span class="now-text"><span class="now-label">${esc(label)}</span><span class="now-title">${esc(video.title)}</span>${video.channel ? `<span class="now-sub">${esc(video.channel)}</span>` : ""}</span>
+        <span class="now-text"><span class="now-label">${label}</span><span class="now-title">${esc(video.title)}</span>${video.channel ? `<span class="now-sub">${esc(video.channel)}</span>` : ""}</span>
       </div>`);
   }
   // The current song, or otherwise the last one played – however long ago that was.
@@ -2347,6 +2367,7 @@ function renderPage(c, origin, page) {
     .now-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
     .now-text > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .now-label { font-size: .7rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--accent); }
+    .now-label .vt { font-variant-numeric: tabular-nums; }
     .now-title { font-weight: 600; font-size: .95rem; }
     .now-sub { font-size: .8rem; opacity: .75; }
     .live-badge {
@@ -2991,6 +3012,20 @@ function renderPage(c, origin, page) {
           if (html !== box.innerHTML.trim()) box.innerHTML = html;
         } catch {}
       }
+      // The video position in the "Watching" row counts on every second between two refreshes.
+      const clock = (ms) => {
+        const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+        const sec = String(s % 60).padStart(2, "0");
+        return h ? h + ":" + String(m).padStart(2, "0") + ":" + sec : m + ":" + sec;
+      };
+      const shownAt = new WeakMap();
+      setInterval(() => {
+        for (const el of box.querySelectorAll(".vt[data-run]")) {
+          if (!shownAt.has(el)) shownAt.set(el, Date.now());
+          const length = Number(el.dataset.dur);
+          el.textContent = clock(Math.min(length, Number(el.dataset.pos) + Date.now() - shownAt.get(el))) + " / " + clock(length);
+        }
+      }, 1000);
       const start = () => { if (!timer) timer = setInterval(refresh, 30000); };
       const stop = () => { clearInterval(timer); timer = null; };
       document.addEventListener("visibilitychange", () => {

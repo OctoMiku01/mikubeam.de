@@ -75,24 +75,46 @@ async function thumbOf(db, item, now) {
   return /^[0-9a-f]{16}$/.test(item?.thumbHash ?? "") ? item.thumbHash : null;
 }
 
-// Keeps only the fields the page shows, in the expected types and lengths.
+const MAX_LENGTH_MS = 24 * 3_600_000;
+const ms = (value) => {
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 && n <= MAX_LENGTH_MS ? Math.round(n) : null;
+};
+
+// Keeps only the fields the page shows, in the expected types and lengths. The position in the video
+// (if the program knows it) is the one at the time of the update (posAt, the server's clock), so it
+// can be carried forward until the next one; length 0 or none = a live stream or unknown.
 function clean(item, thumb, now) {
   const title = text(item?.title);
   if (!title) return null;
   const start = Number(item?.start);
+  const duration = ms(item?.duration) || null;
+  const position = ms(item?.position);
   return {
     title,
     channel: text(item?.channel, 100),
     thumb,
     start: Number.isFinite(start) && start > now - 7 * 86_400_000 && start <= now + 60_000 ? start : now,
+    duration,
+    position: position == null ? null : duration ? Math.min(position, duration) : position,
+    posAt: now,
+    paused: item?.paused === true,
   };
+}
+
+// Where the video is now: the reported position plus the time since, unless paused.
+export function positionNow(item, now = Date.now()) {
+  if (item?.position == null) return null;
+  const pos = item.paused ? item.position : item.position + Math.max(0, now - (item.posAt ?? now));
+  return item.duration ? Math.min(pos, item.duration) : pos;
 }
 
 const sameVideo = (a, b) => Boolean(a && b && a.title === b.title && a.channel === b.channel);
 const isStale = (updated, now) => now - updated > STALE_MS;
 const asLast = (item, endedAt) => ({ title: item.title, channel: item.channel, thumb: item.thumb, endedAt });
 
-// POST /api/watching from pc-presence: { device: "pc", item: { title, channel, start, thumb | thumbHash } | null }.
+// POST /api/watching from pc-presence / phone-presence:
+// { device: "pc" | "phone", item: { title, channel, start, thumb | thumbHash, position, duration, paused } | null }.
 // Answers { thumb: "<hash>" | null } so the program knows the thumbnail arrived.
 export async function saveWatching(request, env, fromDesktopProgram) {
   if (!env.PRESENCE_TOKEN || !env.DB) return new Response("Not Found", { status: 404 });
@@ -135,7 +157,8 @@ export async function saveWatching(request, env, fromDesktopProgram) {
 
 const thumbPath = (hash) => (hash ? `/watching/${hash}.jpg` : null);
 
-// { item: { title, channel, thumb, start } | null (watching right now), last: {...} | null }
+// { item: { title, channel, thumb, start, duration, position, paused, now } | null (watching right now),
+//   last: { title, channel, thumb, endedAt } | null }
 export async function getWatching(env) {
   if (!env.PRESENCE_TOKEN || !env.DB) return null;
   const { results } = await withTables(env.DB, () => env.DB.prepare(READ_ALL).all());
@@ -147,14 +170,17 @@ export async function getWatching(env) {
     const data = JSON.parse(row.data);
     const live = data.item && !data.item.music ? data.item : null;
     if (live && !isStale(row.updated, now)) {
-      if (!item || live.start > item.start) item = live;
+      // Something playing beats something paused (phone paused, PC playing), then the newer one.
+      if (!item || (item.paused && !live.paused) || (Boolean(item.paused) === Boolean(live.paused) && live.start > item.start)) item = live;
     } else if (live && row.updated - (live.start ?? row.updated) >= MIN_LAST_MS) {
       last = later(asLast(live, row.updated), last);
     }
     if (data.last) last = later(data.last, last);
   }
   const withThumb = (v) => v && { ...v, thumb: thumbPath(v.thumb) };
-  return { item: withThumb(item), last: withThumb(last) };
+  // The live item carries its position as of now (now = the moment it was worked out).
+  const live = item && { ...withThumb(item), position: positionNow(item, now), now };
+  return { item: live, last: withThumb(last) };
 }
 
 // GET /watching/<hash>.jpg: a stored thumbnail. Its address changes with the image, so it is cached for good.
