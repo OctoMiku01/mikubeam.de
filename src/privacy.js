@@ -36,6 +36,7 @@ export function privacyContent({ controller, esc, updated }) {
       <li><strong>GitHub</strong> (GitHub, Inc., USA): Versionen, Downloads und Release-Notes der Projekte.</li>
       <li><strong>Twitch</strong> (Twitch Interactive, Inc., USA): ob der Betreiber gerade streamt.</li>
       <li><strong>Discord</strong> (Discord Inc., USA): welche Spiele der Betreiber gerade spielt und wie lange welches Spiel in der letzten Woche lief, samt Spiele-Icons. Diese Angaben übermittelt ein Programm auf dem PC des Betreibers an den Server.</li>
+      <li><strong>Videos</strong>: welches Video der Betreiber gerade schaut oder zuletzt geschaut hat (Titel, Kanal, Vorschaubild). Diese Angaben übermittelt ein Programm auf dem PC des Betreibers an den Server; die Vorschaubilder werden von mikubeam.de ausgeliefert.</li>
       <li><strong>Fortnite-API</strong> (fortnite-api.com): die öffentlichen Fortnite-Statistiken des Betreibers (Siege, Kills, Matches). Sie werden höchstens stündlich abgerufen und gespeichert.</li>
       <li><strong>Apple iTunes, Deezer und YouTube</strong>: Album-Cover zu den angezeigten Songs.</li>
     </ul>

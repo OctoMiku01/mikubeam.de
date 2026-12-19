@@ -10,6 +10,7 @@ import { catchUpCovers, getArtistPage, setCoverEpoch, getMusicPage, getNow, getS
 import { renderMarkdown } from "./markdown.js";
 import { privacyContent } from "./privacy.js";
 import { fromDesktopProgram, savePresence } from "./presence.js";
+import { pruneThumbs, saveWatching, serveThumb } from "./watching.js";
 import { getFortnite, refreshFortnite, touchFortniteLive } from "./fortnite.js";
 import { lobbybotSocket } from "./lobbybot.js";
 // EXPERIMENT: Durable Object of the lobby bot (lobbybot.js); has to be exported by the main module.
@@ -38,7 +39,7 @@ function recapRun(ms) {
 }
 
 // Date shown under the privacy policy; update it whenever src/privacy.js changes.
-const PRIVACY_UPDATED = "9. Dezember 2026";
+const PRIVACY_UPDATED = "19. Dezember 2026";
 
 const worker = {
   // Cron trigger (wrangler.jsonc): looks up covers whose search failed earlier, warns on Discord
@@ -59,6 +60,9 @@ const worker = {
       after(() => rebuildYearImages(env, event.scheduledTime ?? Date.now()).catch((err) => console.warn(`Fortnite year images: ${err.message}`)));
     }
     after(() => checkScrobbles(env));
+    // Unused video thumbnails of the "Watching" row (watching.js), once a day at 03:00 UTC.
+    const at = new Date(event.scheduledTime ?? Date.now());
+    if (at.getUTCHours() === 3 && at.getUTCMinutes() < 5) after(() => pruneThumbs(env).catch((err) => console.warn(`Watching thumbnails: ${err.message}`)));
     after(() => sendWeeklyRecap(env));
     after(() => sendMonthlyRecap(env));
   },
@@ -70,6 +74,11 @@ const worker = {
     if (pathname === "/api/presence" && request.method === "POST") {
       return savePresence(request, env);
     }
+    // The video the owner is watching, sent by the desktop program pc-presence (watching.js).
+    if (pathname === "/api/watching" && request.method === "POST") {
+      return saveWatching(request, env, fromDesktopProgram);
+    }
+    if (pathname.startsWith("/watching/")) return serveThumb(pathname, env, ctx);
     // EXPERIMENT: the lobby bot program's WebSocket (lobbybot.js).
     if (pathname === "/api/lobbybot") return lobbybotSocket(request, env);
     // Songs from the owner's scrobbler apps (ListenBrainz API). A new song's cover is looked up
@@ -257,7 +266,7 @@ async function serve(request, env, ctx) {
     // Covers set by hand on /admin/covers change this, so cached covers are looked up again.
     if (settings) setCoverEpoch(settings.coverEpoch);
     if (locked && !session) {
-      const page = (request.method === "GET" || request.method === "HEAD") && !["/now", "/cover", "/feed.xml", "/fortnite/recent", "/fortnite/card.png", "/fortnite/archive.json"].includes(url.pathname);
+      const page = (request.method === "GET" || request.method === "HEAD") && !["/now", "/cover", "/feed.xml", "/fortnite/recent", "/fortnite/card.png", "/fortnite/archive.json"].includes(url.pathname) && !url.pathname.startsWith("/watching/");
       return page
         ? new Response(null, { status: 302, headers: { location: `/login?next=${encodeURIComponent(safeNext(url.pathname + url.search, "/"))}`, "cache-control": "no-store" } })
         : new Response("Login required", { status: 401, headers: { "cache-control": "no-store" } });
@@ -593,25 +602,32 @@ function duration(ms) {
 }
 
 // The "right now" data as visitors may see it (filter from auth.js visitorFilter, null = all):
-// during a pause no music and no games; blocked songs and games never; and a song or game from the
-// latest pause stays hidden afterwards as "last listened / last played" too. The Twitch row stays.
+// during a pause no music, games or videos; blocked songs and games never; and a song, game or video
+// from the latest pause stays hidden afterwards as "last listened / played / watched" too. The
+// Twitch row stays.
 function forVisitors(now, filter) {
   if (!now || !filter) return now;
-  let { music, games } = now;
+  let { music, games, watching } = now;
+  if (watching) {
+    watching = {
+      item: filter.paused ? null : watching.item,
+      last: watching.last && !filter.paused && !filter.inPause(watching.last.endedAt) ? watching.last : null,
+    };
+  }
   if (music && (filter.paused || filter.songBlocked(music.artist, music.name) || filter.inPause(music.playedAt))) music = null;
   if (games) {
     const playing = filter.paused ? [] : (games.games ?? []).filter((g) => !filter.gameBlocked(g.name));
     const last = games.last && !filter.paused && !filter.gameBlocked(games.last.name) && !filter.inPause(games.last.endedAt) ? games.last : null;
     games = { games: playing, last };
   }
-  return { ...now, music, games };
+  return { ...now, music, games, watching };
 }
 
 // Inner HTML of the "right now" box; empty when there is nothing to show.
 function renderNow(now) {
   if (!now) return "";
   const rows = [];
-  const { twitch, music, games } = now;
+  const { twitch, music, games, watching } = now;
   if (twitch?.live) {
     const details = [twitch.game, `${compactNumber(twitch.viewers ?? 0)} watching`].filter(Boolean).join(" · ");
     rows.push(`<a class="now-row now-live" href="${esc(safeUrl(twitch.url))}" target="_blank" rel="noopener noreferrer">
@@ -636,6 +652,17 @@ function renderNow(now) {
   const last = games?.last;
   if (!playing.length && last?.name && !(games.games ?? []).length) {
     rows.push(gameRow(last, last.endedAt ? `Last played · ${timeAgo(last.endedAt)}` : "Last played", last.details));
+  }
+  // The video being watched (pc-presence), or otherwise the last one – like the last game.
+  const video = watching?.item ?? watching?.last;
+  if (video?.title) {
+    const label = watching.item ? `Watching · ${duration(video.start)}` : video.endedAt ? `Last watched · ${timeAgo(video.endedAt)}` : "Last watched";
+    rows.push(`<div class="now-row now-video">
+        ${video.thumb
+          ? `<img class="cover" src="${esc(video.thumb)}" alt="" width="44" height="44" loading="lazy">`
+          : `<span class="cover cover-empty">📺</span>`}
+        <span class="now-text"><span class="now-label">${esc(label)}</span><span class="now-title">${esc(video.title)}</span>${video.channel ? `<span class="now-sub">${esc(video.channel)}</span>` : ""}</span>
+      </div>`);
   }
   // The current song, or otherwise the last one played – however long ago that was.
   if (music?.name) {

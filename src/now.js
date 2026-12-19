@@ -3,6 +3,7 @@
 // briefly in the Cloudflare cache; a source without credentials is simply skipped.
 
 import { getGames, getTopGames as topGamesFromDb } from "./presence.js";
+import { getWatching } from "./watching.js";
 import { getArtist, getListeningStreak, getMusic, getMusicStats, getRecentListens, getRecentSongs, getSong, getSongPlays, getTopListens, getVoice, getYearReview, RANGES, songRank, videoId } from "./music.js";
 import { blockYoutube, pickResult, songKey, storedCover, storedCovers, storeCover, youtubeBlocked } from "./covers.js";
 
@@ -513,15 +514,17 @@ async function discordGames(env) {
   return { games: result.games.map(withIcon), last: result.last && withIcon(result.last) };
 }
 
-// { twitch: {...} | null, music: {...} | null, games: { games: [...], last: {...} | null } | null }
+// { twitch: {...} | null, music: {...} | null, games: { games: [...], last: {...} | null } | null,
+//   watching: { item: {...} | null, last: {...} | null } | null }
 export async function getNow(config, env, ctx) {
   const now = config.now ?? {};
-  const [twitch, music, games] = await Promise.all([
+  const [twitch, music, games, watching] = await Promise.all([
     safe(twitchStatus(now.twitch, env), "Twitch"),
     now.music ? safe(musicTrack(env, ctx), "Music") : null,
     now.discord ? safe(discordGames(env), "Discord") : null,
+    now.watching ? safe(getWatching(env), "Watching") : null,
   ]);
-  return { twitch, music, games };
+  return { twitch, music, games, watching };
 }
 
 // /cover?src=<url>: album art served through the worker so visitors' browsers don't contact
