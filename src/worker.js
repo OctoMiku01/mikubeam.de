@@ -10,7 +10,7 @@ import { catchUpCovers, getArtistPage, setCoverEpoch, getMusicPage, getNow, getS
 import { renderMarkdown } from "./markdown.js";
 import { privacyContent } from "./privacy.js";
 import { fromDesktopProgram, savePresence } from "./presence.js";
-import { pruneThumbs, saveWatching, serveThumb } from "./watching.js";
+import { getWatching, pruneThumbs, saveWatching, serveThumb } from "./watching.js";
 import { getFortnite, refreshFortnite, touchFortniteLive } from "./fortnite.js";
 import { lobbybotSocket } from "./lobbybot.js";
 // EXPERIMENT: Durable Object of the lobby bot (lobbybot.js); has to be exported by the main module.
@@ -224,6 +224,13 @@ const worker = {
     if (pathname === "/api/now-playing") {
       if (!(await fromDesktopProgram(request, env))) return new Response("Not Found", { status: 404 });
       return Response.json({ track: await getMusic(env) }, { headers: { "cache-control": "no-store" } });
+    }
+    // The video being watched, for the desktop program's Discord status ("Watching …", same token).
+    if (pathname === "/api/watching-now") {
+      if (!(await fromDesktopProgram(request, env))) return new Response("Not Found", { status: 404 });
+      const watching = await getWatching(env).catch(() => null);
+      const item = watching?.item ? { ...watching.item, thumb: watching.item.thumb ? origin + watching.item.thumb : null } : null;
+      return Response.json({ item }, { headers: { "cache-control": "no-store" } });
     }
     if (pathname === "/cover") {
       return serveCover(new URL(request.url).searchParams.get("src"));
