@@ -2444,6 +2444,10 @@ function renderPage(c, origin, page) {
     .mod footer .icon { width: 16px; height: 16px; }
     @media (max-width: 480px) {
       body { padding: 44px 14px 36px; }
+      .fn-box { padding: 12px 10px 8px; }
+      .fn-mini { gap: 6px; }
+      .fn-mini > div { padding: 9px 4px; }
+      .fn-mini strong { font-size: 1rem; }
       .mod { padding: 16px; }
       .dl small { display: none; }
     }
@@ -2764,7 +2768,7 @@ function renderPage(c, origin, page) {
     }
     .fn-mini { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
     .fn-mini > div { padding: 10px 6px; border-radius: 10px; background: rgba(255, 255, 255, .045); border: 1px solid rgba(255, 255, 255, .08); }
-    .fn-mini strong { display: block; font-size: 1.2rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+    .fn-mini strong { display: block; font-size: 1.2rem; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
     .fn-mini span { font-size: .75rem; opacity: .72; }
     .fn-season { margin: 4px 0 2px; font-size: .85rem; opacity: .8; }
     /* "Lifetime" / "This season" above each row of numbers; the second one set off by a line */
