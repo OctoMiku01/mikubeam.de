@@ -9,7 +9,7 @@
   // Fortnite years (scripts/fortnite-years.mjs) and copy the modules of
   // /admin/music into public/generated/fix/ (scripts/admin-assets.mjs).
   "build": {
-    "command": "node scripts/assets.mjs && node scripts/banner.mjs && node scripts/fortnite-card.mjs && node scripts/fortnite-years.mjs && node scripts/admin-assets.mjs"
+    "command": "node scripts/assets.mjs && node scripts/banner.mjs && node scripts/fortnite-card.mjs && node scripts/music-card.mjs && node scripts/fortnite-years.mjs && node scripts/admin-assets.mjs"
   },
   // Visitor counter (D1 database created in the Cloudflare dashboard, Western Europe).
   // The table is created by the worker on first use; locally `wrangler dev` uses a local SQLite file.

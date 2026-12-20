@@ -123,6 +123,10 @@ const worker = {
     if (pathname === "/fortnite/card.png") {
       return fortniteCardResponse(request, env, ctx, origin, (searchParams.get("window") || "").slice(0, 60));
     }
+    // The Music link preview image (listening stats / year in review), see musicCardResponse.
+    if (pathname === "/music/card.png") {
+      return musicCardResponse(request, env, ctx, origin, searchParams);
+    }
     // /music/artist/<name>: one artist's plays, songs and history (a 404 page if never scrobbled).
     const artistName = /^\/music\/artist\/([^/]+)\/?$/.exec(pathname)?.[1];
     if (artistName) return artistResponse(config, origin, env, ctx, artistName);
@@ -273,7 +277,7 @@ async function serve(request, env, ctx) {
     // Covers set by hand on /admin/covers change this, so cached covers are looked up again.
     if (settings) setCoverEpoch(settings.coverEpoch);
     if (locked && !session) {
-      const page = (request.method === "GET" || request.method === "HEAD") && !["/now", "/cover", "/feed.xml", "/fortnite/recent", "/fortnite/card.png", "/fortnite/archive.json"].includes(url.pathname) && !url.pathname.startsWith("/watching/");
+      const page = (request.method === "GET" || request.method === "HEAD") && !["/now", "/cover", "/feed.xml", "/fortnite/recent", "/fortnite/card.png", "/fortnite/archive.json", "/music/card.png"].includes(url.pathname) && !url.pathname.startsWith("/watching/");
       return page
         ? new Response(null, { status: 302, headers: { location: `/login?next=${encodeURIComponent(safeNext(url.pathname + url.search, "/"))}`, "cache-control": "no-store" } })
         : new Response("Login required", { status: 401, headers: { "cache-control": "no-store" } });
@@ -1155,13 +1159,96 @@ function renderMusic(m, anim) {
 // come from its database, which is CC BY 4.0 and asks for a link back.
 const musicCredit = (anim) => `<p class="credit"${anim()}>Some artist and song names corrected with data from <a href="https://vocadb.net" target="_blank" rel="noopener noreferrer">VocaDB</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>).</p>`;
 
+// ---------- /music/card.png: link preview card for /music and /music/<year> ----------
+
+const MUSIC_CARD_LOOK = 1;
+const MUSIC_CARD_RANGE = { week: "Last 7 days", month: "Last 30 days", year: "Last 12 months", all: "All time" };
+
+function peakDayAndHour(weekdays, hours) {
+  const bestIdx = (list) => {
+    let best = -1;
+    let max = 0;
+    list.forEach((v, i) => {
+      if (v > max) {
+        max = v;
+        best = i;
+      }
+    });
+    return best;
+  };
+  const d = bestIdx(weekdays ?? []);
+  const h = bestIdx(hours ?? []);
+  return [
+    d >= 0 ? LONG_WEEKDAYS_MON_FIRST[d] : "–",
+    h >= 0 ? `${String(h).padStart(2, "0")}:00` : "–",
+  ];
+}
+
+function musicCard(m) {
+  const t = m?.stats?.totals;
+  if (!t) return null;
+  const weekdays = m.stats.heatmap ? m.stats.heatmap.map((row) => row.reduce((a, b) => a + b, 0)) : [];
+  const [favDay, peakHour] = peakDayAndHour(weekdays, m.stats.hours);
+  const n = (v) => (v >= 1e6 ? compactNumber(v) : (v ?? 0).toLocaleString("en-US"));
+  const range = m.range && MUSIC_CARD_RANGE[m.range] ? m.range : "week";
+  return {
+    query: range === "week" ? "" : `range=${range}`,
+    name: MUSIC_CARD_RANGE[range],
+    values: [n(t.plays), t.plays ? listenTime(t.ms) : "0 min", n(t.songs), n(t.artists), favDay, peakHour],
+  };
+}
+
+function musicYearCard(r, year) {
+  const t = r?.totals;
+  if (!t) return null;
+  const [favDay, peakHour] = peakDayAndHour(r.weekdays, r.hours);
+  const n = (v) => (v >= 1e6 ? compactNumber(v) : (v ?? 0).toLocaleString("en-US"));
+  return {
+    query: `year=${year}`,
+    name: `${year} in music`,
+    values: [n(t.plays), t.plays ? listenTime(t.ms) : "0 min", n(t.songs), n(t.artists), favDay, peakHour],
+  };
+}
+
+function musicCardVersion(card) {
+  let h = 2166136261;
+  for (const ch of `${MUSIC_CARD_LOOK}|${CONFIG_VERSION}|${card.name}|${card.values.join("|")}`) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+  return (h >>> 0).toString(36);
+}
+
+async function musicCardResponse(request, env, ctx, origin, searchParams) {
+  const cache = caches.default;
+  const key = new Request(request.url);
+  const hit = await cache.match(key);
+  if (hit) return hit;
+  const rawYear = searchParams.get("year");
+  let card = null;
+  if (rawYear) {
+    const yr = Number(rawYear);
+    if (yr >= 2002 && yr <= new Date(Date.now() + 3_600_000).getUTCFullYear()) {
+      card = musicYearCard(await getYearPage(config, env, ctx, yr), yr);
+    }
+  } else {
+    card = musicCard(await getMusicPage(config, env, ctx, searchParams.get("range")));
+  }
+  if (!card) return new Response("Not Found", { status: 404 });
+  const png = await renderCard(env, origin, card.name, card.values, "/generated/music-card.bin");
+  const res = new Response(png, {
+    headers: { "content-type": "image/png", "cache-control": "public, max-age=86400", "x-content-type-options": "nosniff" },
+  });
+  ctx.waitUntil(cache.put(key, res.clone()));
+  return res;
+}
+
 // /music: top songs and artists, listening activity and the latest songs.
 function musicPage(c, _stats, { music } = {}) {
   const name = c.meta?.title || c.name;
+  const card = musicCard(music);
   return {
-    path: "/music",
+    path: music?.range && music.range !== "week" ? `/music?range=${encodeURIComponent(music.range)}` : "/music",
     title: `Music · ${name}`,
     description: `What ${name} has been listening to: top songs, top artists and listening activity.`,
+    image: card ? `/music/card.png?${card.query ? `${card.query}&` : ""}v=${musicCardVersion(card)}` : null,
     wide: true,
     content: (anim) => `
     <a class="back" href="/"${anim()}>${renderIcon("arrow-left")}${esc(name)}</a>
@@ -1667,10 +1754,12 @@ function renderYear(r, anim) {
 function yearPage(c, _stats, { music, year } = {}) {
   const name = c.meta?.title || c.name;
   const current = year === localYear(Date.now());
+  const card = musicYearCard(music, year);
   return {
     path: `/music/${year}`,
     title: `${year} in music · ${name}`,
     description: `${name}'s year in music ${year}: top songs, top artists and highlights.`,
+    image: card ? `/music/card.png?year=${year}&v=${musicCardVersion(card)}` : null,
     wide: true,
     content: (anim) => `
     <a class="back" href="/music"${anim()}>${renderIcon("arrow-left")}Music</a>

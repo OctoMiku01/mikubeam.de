@@ -5,11 +5,11 @@
 // Here the text is only stamped into a copy of those rows, which go into the PNG uncompressed
 // (compressing them costs too much of the 10 ms CPU). The worker caches every card (worker.js).
 
-let template = null;
+const templates = new Map();
 
-async function loadTemplate(env, origin) {
-  const res = await env.ASSETS.fetch(new Request(`${origin}/generated/fortnite-card.bin`));
-  if (!res.ok) throw new Error(`Card template missing (HTTP ${res.status})`);
+async function loadTemplate(env, origin, assetPath) {
+  const res = await env.ASSETS.fetch(new Request(`${origin}${assetPath}`));
+  if (!res.ok) throw new Error(`Card template missing (${assetPath}, HTTP ${res.status})`);
   const buf = new Uint8Array(await new Response(res.body.pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer());
   const jsonLength = buf[0] | (buf[1] << 8) | (buf[2] << 16) | (buf[3] << 24);
   const meta = JSON.parse(new TextDecoder().decode(buf.subarray(4, 4 + jsonLength)));
@@ -121,14 +121,18 @@ function storedBlocks(data) {
   return out;
 }
 
-// title: the season name; values: six strings for the tiles (Matches, Wins, Win rate, Kills, K/D,
-// Time played). Returns the PNG bytes.
-export async function renderCard(env, origin, title, values) {
-  template ??= loadTemplate(env, origin).catch((err) => {
-    template = null;
-    throw err;
-  });
-  const t = await template;
+// title: the heading; values: six strings for the tiles. Returns the PNG bytes.
+// assetPath chooses which build-time .bin template to stamp (default: Fortnite stats card).
+export async function renderCard(env, origin, title, values, assetPath = "/generated/fortnite-card.bin") {
+  let pending = templates.get(assetPath);
+  if (!pending) {
+    pending = loadTemplate(env, origin, assetPath).catch((err) => {
+      templates.delete(assetPath);
+      throw err;
+    });
+    templates.set(assetPath, pending);
+  }
+  const t = await pending;
   const { width, height, segments } = t.meta;
   const rows = t.rows.slice();
   drawText(t, rows, t.meta.title, title);
