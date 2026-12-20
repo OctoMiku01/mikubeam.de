@@ -130,7 +130,7 @@ function decodePalettePng(png) {
 
 const [background, avatar, font500, font800, font900, font900i] = await Promise.all([
   config.background?.image
-    ? loadImage(config.background.image).then((img) => sharp(img).resize(W, H, { fit: "cover" }).blur(16).jpeg({ quality: 90 }).toBuffer())
+    ? loadImage(config.background.image).then((img) => sharp(img).resize(W, H, { fit: "cover" }).modulate({ saturation: 1.12 }).blur(16).jpeg({ quality: 90 }).toBuffer())
     : null,
   // The avatar as assets.mjs saved it just before (falls back to config.avatar).
   config.avatar ? readFile(new URL("src/generated/assets.json", root), "utf8")
@@ -148,8 +148,22 @@ const tree = h(
   { width: W, height: H, display: "flex", position: "relative", fontFamily: family, color: "#ffffff", backgroundColor: config.background?.color ?? "#0f1724" },
   [
     background && { type: "img", props: { src: dataUri(background, "image/jpeg"), width: W, height: H, style: { position: "absolute", left: 0, top: 0 } } },
-    abs(0, 0, { width: W, height: H, backgroundColor: `rgba(0,0,0,${0.25 + 0.5 * (Number(config.background?.dim) || 0)})` }),
-    abs(PANEL.x, PANEL.y, { width: PANEL.w, height: PANEL.h, borderRadius: PANEL.r, backgroundColor: "rgba(0,0,0,0.28)", border: "2px solid rgba(255,255,255,0.14)" }),
+    abs(0, 0, { width: W, height: H, backgroundColor: "rgba(6,10,20,0.42)" }),
+    abs(0, 0, { width: W, height: H, backgroundImage: "radial-gradient(circle at 50% 42%, rgba(7,12,24,0.10) 0%, rgba(5,9,18,0.68) 100%)" }),
+    abs(0, 0, { width: W, height: H, backgroundImage: `radial-gradient(circle at 50% 0%, ${accent}38 0%, transparent 62%)` }),
+    abs(PANEL.x, PANEL.y, {
+      width: PANEL.w,
+      height: PANEL.h,
+      borderRadius: PANEL.r,
+      backgroundColor: "rgba(11,17,30,0.56)",
+      border: "2px solid rgba(255,255,255,0.16)",
+      boxShadow: "0 20px 56px rgba(0,0,0,0.42)",
+    }),
+    abs(PANEL.x + PANEL.r, PANEL.y + 1, {
+      width: PANEL.w - PANEL.r * 2,
+      height: 1,
+      backgroundImage: "linear-gradient(90deg, transparent, rgba(255,255,255,0.28), transparent)",
+    }),
     abs(PANEL.x + PAD, 54, { alignItems: "center" }, [
       avatar && {
         type: "img",
@@ -157,17 +171,41 @@ const tree = h(
           src: dataUri(avatar, "image/png"),
           width: 92,
           height: 92,
-          style: { borderRadius: 999, border: `4px solid ${accent}`, marginRight: 22 },
+          style: { borderRadius: 999, border: `4px solid ${accent}`, boxShadow: `0 0 0 6px ${accent}30, 0 10px 28px rgba(0,0,0,0.45)`, marginRight: 24 },
         },
       },
-      h("div", { display: "flex", flexDirection: "column", fontSize: 40, fontWeight: 900, lineHeight: 1.08, textShadow: "0 3px 14px rgba(0,0,0,0.3)" }, [
+      h("div", { display: "flex", flexDirection: "column", fontSize: 40, fontWeight: 900, lineHeight: 1.08, textShadow: "0 3px 14px rgba(0,0,0,0.38)" }, [
         h("div", { color: accent }, `${name}'s`),
         h("div", {}, "FORTNITE STATS"),
       ]),
     ].filter(Boolean)),
-    abs(PANEL.x + PANEL.w - PAD - 320, 62, { width: 320, justifyContent: "flex-end", fontSize: 22, fontWeight: 500, color: "rgba(255,255,255,0.5)" }, "mikubeam.de/fortnite"),
+    abs(PANEL.x + PANEL.w - PAD - 270, 58, { width: 270, justifyContent: "flex-end" }, [
+      h("div", {
+        display: "flex",
+        padding: "8px 18px",
+        borderRadius: 999,
+        backgroundColor: "rgba(11,17,30,0.54)",
+        border: "1px solid rgba(255,255,255,0.16)",
+        fontSize: 20,
+        fontWeight: 500,
+        color: "rgba(255,255,255,0.82)",
+      }, "mikubeam.de/fortnite"),
+    ]),
     ...tiles.flatMap((t) => [
-      abs(t.x, t.y, { width: TILE.w, height: TILE.h, borderRadius: TILE.r, backgroundColor: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.1)" }),
+      abs(t.x, t.y, {
+        width: TILE.w,
+        height: TILE.h,
+        borderRadius: TILE.r,
+        backgroundColor: "rgba(255,255,255,0.055)",
+        backgroundImage: "linear-gradient(180deg, rgba(255,255,255,0.06) 0%, transparent 48%)",
+        border: "1px solid rgba(255,255,255,0.12)",
+        boxShadow: "0 8px 24px rgba(0,0,0,0.22)",
+      }),
+      abs(t.x + TILE.r, t.y + 1, {
+        width: TILE.w - TILE.r * 2,
+        height: 1,
+        backgroundImage: "linear-gradient(90deg, transparent, rgba(255,255,255,0.18), transparent)",
+      }),
       abs(t.x, t.y + 98, { width: TILE.w, justifyContent: "center", alignItems: "center", fontSize: 22, fontWeight: 800, letterSpacing: 0.5, color: MUTED }, [
         { type: "img", props: { src: icon(t.icon), width: 24, height: 24, style: { marginRight: 8 } } },
         h("div", {}, t.label.toUpperCase()),
