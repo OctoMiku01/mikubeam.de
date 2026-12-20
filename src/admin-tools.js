@@ -8,14 +8,14 @@ const STYLE = `
   .cover-list { list-style: none; margin: 0; padding: 0; }
   .cover-list li { display: grid; grid-template-columns: 56px 1fr; gap: 6px 14px; padding: 14px 0; border-top: 1px solid rgba(255, 255, 255, .1); }
   .cover-list li:first-child { border-top: 0; }
-  .cover-list .thumb { grid-row: span 2; width: 56px; height: 56px; border-radius: 8px; object-fit: cover; background: rgba(255, 255, 255, .08); display: grid; place-items: center; font-size: 1.4rem; }
+  .cover-list .thumb { grid-row: span 2; width: 56px; height: 56px; border-radius: 10px; object-fit: cover; background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .14); box-shadow: 0 4px 12px rgba(0, 0, 0, .35); display: grid; place-items: center; font-size: 1.4rem; }
   .cover-list .name { font-weight: 600; overflow-wrap: anywhere; }
   .cover-list .name small { display: block; font-weight: 400; opacity: .6; font-size: .8rem; }
   .cover-list form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 0; }
   .cover-list form input[type=text] { flex: 1 1 220px; }
   .search-row { display: flex; gap: 8px; }
   .search-row input { flex: 1; }
-  .embed { border-left: 4px solid #39c5bb; background: rgba(0, 0, 0, .3); border-radius: 6px; padding: 12px 16px; margin-top: 12px; line-height: 1.45; font-size: .92rem; overflow-wrap: anywhere; }
+  .embed { border: 1px solid var(--border); border-left: 4px solid var(--accent); background: rgba(6, 10, 18, .55); border-radius: 12px; padding: 14px 18px; margin-top: 12px; line-height: 1.48; font-size: .92rem; overflow-wrap: anywhere; }
   .embed .e-title { font-weight: 700; margin-bottom: 6px; }
   .embed .e-title a { color: var(--accent); text-decoration: none; }
   .embed .e-field { margin-top: 10px; }

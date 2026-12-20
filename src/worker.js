@@ -2658,10 +2658,10 @@ function renderPage(c, origin, page) {
       -webkit-backdrop-filter: var(--blur);
       backdrop-filter: var(--blur);
     }
-    .tile { padding: 14px 16px; text-align: left; }
-    .tile strong { display: block; font-size: 1.5rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+    .tile { padding: 16px 18px; text-align: left; transition: border-color .2s ease, transform .2s var(--ease); }
+    .tile strong { display: block; font-size: 1.5rem; font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
     .tile span { font-size: .8rem; opacity: .7; }
-    .chart { width: 100%; margin: 0; padding: 10px 14px 8px; }
+    .chart { width: 100%; margin: 0; padding: 14px 16px 12px; }
     .y-title { text-align: left; font-size: .7rem; font-weight: 700; letter-spacing: .04em; opacity: .65; }
     /* y-axis | plot, then an empty cell | the x labels */
     .chart-grid { display: grid; grid-template-columns: var(--axis) 1fr; column-gap: 8px; margin-top: 8px; }
@@ -2705,7 +2705,18 @@ function renderPage(c, origin, page) {
     .song-artist:hover, .song-artist:focus-visible { color: var(--accent); opacity: 1; }
     .song-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 18px; margin: 0; }
     .tags { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin: 14px 0 0; }
-    .tags a, .tags span { padding: 3px 11px; border-radius: 999px; font-size: .8rem; color: var(--text); text-decoration: none; background: rgba(255, 255, 255, .1); border: 1px solid rgba(255, 255, 255, .16); }
+    .tags a, .tags span {
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-size: .8rem;
+      color: var(--text);
+      text-decoration: none;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      -webkit-backdrop-filter: blur(10px);
+      backdrop-filter: blur(10px);
+      transition: background-color .18s ease, border-color .18s ease, color .18s ease;
+    }
     .tags a { border-color: var(--accent); font-weight: 600; }
     .tags a:hover, .tags a:focus-visible { background: var(--accent); color: var(--accent-ink); }
     /* five tiles, two of them dates: a size that fits "10 Jul 2026" on one line */
@@ -2726,7 +2737,7 @@ function renderPage(c, origin, page) {
     .heat-grid i, .heat-legend i {
       display: block;
       aspect-ratio: 1;
-      border-radius: 2px;
+      border-radius: 3px;
       background: color-mix(in srgb, var(--accent) calc(var(--a) * 100%), rgba(255, 255, 255, .07));
     }
     .heat-day { font-size: .7rem; opacity: .65; text-align: left; line-height: 1; }
@@ -2795,7 +2806,9 @@ function renderPage(c, origin, page) {
     .fn-modes table { width: 100%; border-collapse: collapse; font-size: .9rem; font-variant-numeric: tabular-nums; }
     .fn-modes th, .fn-modes td { padding: 6px 8px; text-align: right; white-space: nowrap; }
     .fn-modes th:first-child { text-align: left; }
-    .fn-modes thead th { font-size: .75rem; font-weight: 700; opacity: .65; }
+    .fn-modes thead th { font-size: .72rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; opacity: .68; }
+    .fn-modes tbody tr { transition: background-color .15s ease; }
+    .fn-modes tbody tr:hover { background: rgba(255, 255, 255, .05); }
     .fn-modes tbody tr + tr { border-top: 1px solid rgba(255, 255, 255, .1); }
     /* Year recap (/fortnite?window=2026): the Wrapped layout and type, in the colors of the rest of the
        site – a glass panel like the other boxes, highlights in the accent color. */
@@ -2944,9 +2957,9 @@ function renderPage(c, origin, page) {
       list-style: none;
       text-align: left;
       border-radius: var(--radius);
-      background: rgba(15, 23, 36, .92);
-      border: 1px solid rgba(255, 255, 255, .16);
-      box-shadow: 0 12px 40px rgba(0, 0, 0, .45);
+      background: rgba(11, 17, 30, .94);
+      border: 1px solid var(--border-strong);
+      box-shadow: 0 16px 44px rgba(0, 0, 0, .55);
       -webkit-backdrop-filter: blur(16px);
       backdrop-filter: blur(16px);
     }
@@ -3011,14 +3024,17 @@ function renderPage(c, origin, page) {
       display: flex;
       flex-direction: column;
       gap: 2px;
-      padding: 10px 16px;
-      border-radius: 14px;
-      background: rgba(0, 0, 0, .35);
-      border: 1px solid rgba(255, 255, 255, .1);
+      padding: 12px 16px;
+      border-radius: var(--radius-lg);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-card);
+      -webkit-backdrop-filter: var(--blur);
+      backdrop-filter: var(--blur);
     }
     .fn-run strong { font-size: 1.15rem; }
     .fn-run span { font-size: .8rem; opacity: .75; }
-    .fn-run-live { border-color: var(--accent); }
+    .fn-run-live { border-color: var(--border-accent); box-shadow: var(--shadow-card), 0 0 20px color-mix(in srgb, var(--accent) 16%, transparent); }
     .fn-run-live strong { color: var(--accent); }
     .fn-recent li.fn-new .top-row { animation: fn-new 2.4s ease-out; }
     @keyframes fn-pulse { 50% { opacity: .35; } }
@@ -3168,12 +3184,14 @@ function renderPage(c, origin, page) {
     }
     /* Link to /admin while the owner is logged in (added by serve()) */
     .admin-chip {
-      position: fixed; top: 14px; left: 14px; z-index: 20; padding: 6px 12px; border-radius: 99px;
+      position: fixed; top: 12px; left: 12px; z-index: 20; padding: 7px 14px; border-radius: 999px;
       font-size: .8rem; font-weight: 600; color: var(--text); text-decoration: none;
-      background: rgba(0, 0, 0, .45); border: 1px solid color-mix(in srgb, var(--accent) 60%, transparent);
-      -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+      background: rgba(11, 17, 30, .58); border: 1px solid var(--border-accent);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .14);
+      -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+      transition: transform .2s var(--ease), color .2s ease, border-color .2s ease, box-shadow .2s ease;
     }
-    .admin-chip:hover, .admin-chip:focus-visible { color: var(--accent); }
+    .admin-chip:hover, .admin-chip:focus-visible { color: var(--accent); transform: translateY(-1px); box-shadow: 0 10px 28px rgba(0, 0, 0, .42), 0 0 16px var(--glow-accent); }
     ${page.style ?? ""}
   </style>
   ${entrance ? `<noscript><style>
