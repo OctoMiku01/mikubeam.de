@@ -23,6 +23,9 @@ const SETTINGS = {
   // sits out all the time; "onReady" only while someone else is ready or in a match (plus a minute) – sitting out puts a
   // white effect over the bot's outfit.
   sitOut: { values: ["onReady", "always"], fallback: "onReady" },
+  // Silent mode: the bot writes nothing in the chat (replies, greeting, showcase announcements);
+  // commands still work.
+  silent: { values: [true, false], fallback: false },
   // Copy the owner's outfit, backpack and pickaxe whenever they change.
   copyOutfit: { values: [true, false], fallback: false },
   // Play the owner's (or an admin's) emotes along.
@@ -574,6 +577,8 @@ function botPage(ui, hasToken) {
         <div>
           <label class="lb-setting"><span><strong>Aussetzen</strong><small>Mit dem Bot in der Gruppe findet Fortnite nur ein Match, solange er aussetzt. Weil das einen weißen Effekt über sein Outfit legt, standardmäßig nur, solange jemand bereit oder im Match ist, plus eine Minute.</small></span>
             ${select("sitOut", [["onReady", "sobald jemand bereit ist"], ["always", "immer"]])}</label>
+          <label class="lb-setting"><span><strong>Stummer Modus</strong><small>Der Bot schreibt nichts mehr in den Gruppenchat oder per Flüstern – keine Antworten auf Befehle, keine Begrüßungsnachricht, keine Ansagen der Neuheiten-Schau. Befehle funktionieren weiter.</small></span>
+            ${select("silent", [["false", "aus"], ["true", "an"]])}</label>
           <label class="lb-setting"><span><strong>Dein Outfit automatisch kopieren</strong><small>Outfit, Rücken-Accessoire, Spitzhacke, Schuhe und Begleiter samt Stilen, sobald du sie änderst (bist du nicht in der Gruppe: von einem Admin)</small></span>
             ${select("copyOutfit", [["false", "aus"], ["true", "an"]])}</label>
           <label class="lb-setting"><span><strong>Deine Emotes mitmachen</strong><small>Spielt dasselbe Emote wie du und hört mit dir auf (bist du nicht in der Gruppe: wie ein Admin). Jemand Bestimmtes samt Loadout: „Spiegeln“ bei der Gruppe oder <code>!mirror</code>.</small></span>
