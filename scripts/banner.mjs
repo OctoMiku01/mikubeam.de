@@ -86,33 +86,70 @@ const tree = h(
       top: 0,
       width: WIDTH,
       height: HEIGHT,
-      backgroundImage: "linear-gradient(to top, rgba(15,23,36,0.92) 0%, rgba(15,23,36,0.65) 26%, rgba(15,23,36,0) 52%)",
+      backgroundImage: "linear-gradient(to top, rgba(6,10,20,0.82) 0%, rgba(7,12,24,0.42) 32%, rgba(7,12,24,0) 60%)",
     }),
-    h("div", { position: "absolute", left: 56, bottom: 48, right: 56, display: "flex", alignItems: "center" }, [
+    h("div", {
+      position: "absolute",
+      left: 0,
+      top: 0,
+      width: WIDTH,
+      height: HEIGHT,
+      backgroundImage: `radial-gradient(circle at 50% 0%, ${accent}28 0%, transparent 55%)`,
+    }),
+    h("div", {
+      position: "absolute",
+      left: 44,
+      bottom: 38,
+      right: 44,
+      display: "flex",
+      alignItems: "center",
+      padding: "22px 28px",
+      borderRadius: 28,
+      backgroundColor: "rgba(11,17,30,0.68)",
+      border: "1px solid rgba(255,255,255,0.16)",
+      boxShadow: "0 18px 48px rgba(0,0,0,0.45)",
+    }, [
+      h("div", {
+        position: "absolute",
+        left: 28,
+        right: 28,
+        top: 0,
+        height: 1,
+        backgroundImage: "linear-gradient(90deg, transparent, rgba(255,255,255,0.28), transparent)",
+      }),
       avatar &&
         {
           type: "img",
           props: {
             src: dataUri(avatar, "image/png"),
-            width: 132,
-            height: 132,
+            width: 118,
+            height: 118,
             style: {
               borderRadius: 999,
-              border: `5px solid ${accent}`,
-              boxShadow: `0 0 0 6px ${accent}40, 0 10px 30px rgba(0,0,0,0.45)`,
-              marginRight: 28,
+              border: `4px solid ${accent}`,
+              boxShadow: `0 0 0 6px ${accent}38, 0 10px 28px rgba(0,0,0,0.45)`,
+              marginRight: 26,
               flexShrink: 0,
             },
           },
         },
       h("div", { display: "flex", flexDirection: "column", flexGrow: 1, minWidth: 0 }, [
-        h("div", { fontSize: 68, fontWeight: 800, letterSpacing: -1.5, lineHeight: 1, textShadow: shadow }, meta.title || config.name),
-        subtitle.length &&
-          // Site name and bio on their own lines, so a longer bio can wrap cleanly.
-          h("div", { display: "flex", flexDirection: "column", marginTop: 14, fontWeight: 500, lineHeight: 1.25, textShadow: "0 2px 10px rgba(0,0,0,0.5)" }, [
-            meta.siteName && h("div", { color: lighten(accent, 0.25), fontWeight: 800, fontSize: 30 }, meta.siteName),
-            bio && h("div", { fontSize: 34, opacity: 0.95, marginTop: 4 }, bio),
-          ].filter(Boolean)),
+        h("div", { display: "flex", alignItems: "center", flexWrap: "wrap" }, [
+          h("div", { fontSize: 60, fontWeight: 800, letterSpacing: -1.5, lineHeight: 1, textShadow: shadow }, meta.title || config.name),
+          meta.siteName &&
+            h("div", {
+              display: "flex",
+              marginLeft: 18,
+              padding: "7px 16px",
+              borderRadius: 999,
+              backgroundColor: `${accent}26`,
+              border: `1px solid ${accent}80`,
+              color: lighten(accent, 0.3),
+              fontWeight: 800,
+              fontSize: 22,
+            }, meta.siteName),
+        ].filter(Boolean)),
+        bio && h("div", { fontSize: 30, fontWeight: 500, opacity: 0.92, marginTop: 10, lineHeight: 1.25 }, bio),
       ].filter(Boolean)),
     ].filter(Boolean)),
   ].filter(Boolean),

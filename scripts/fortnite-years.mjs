@@ -61,7 +61,7 @@ async function background() {
   const data = /^https?:/i.test(src)
     ? Buffer.from(await (await fetch(src)).arrayBuffer())
     : await readFile(new URL(`public/${src.replace(/^\//, "")}`, root));
-  const jpeg = await sharp(data).resize(S, S, { fit: "cover" }).blur(16).jpeg({ quality: 90 }).toBuffer();
+  const jpeg = await sharp(data).resize(S, S, { fit: "cover" }).modulate({ saturation: 1.12 }).blur(16).jpeg({ quality: 90 }).toBuffer();
   return `data:image/jpeg;base64,${jpeg.toString("base64")}`;
 }
 
@@ -90,10 +90,14 @@ function tree(year, bg) {
   const rate = `${(o.matches ? (o.wins / o.matches) * 100 : 0).toFixed(1)}%`;
   const tile = (name, value, label) => h("div", {
     display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
-    width: 220, height: 190, borderRadius: 26, backgroundColor: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.1)",
+    width: 220, height: 190, borderRadius: 26,
+    backgroundColor: "rgba(255,255,255,0.055)",
+    backgroundImage: "linear-gradient(180deg, rgba(255,255,255,0.06) 0%, transparent 50%)",
+    border: "1px solid rgba(255,255,255,0.12)",
+    boxShadow: "0 8px 24px rgba(0,0,0,0.22)",
   }, [
     h("div", { fontSize: 78, fontWeight: 900, lineHeight: 1 }, value),
-    h("div", { display: "flex", alignItems: "center", marginTop: 14, fontSize: 28, fontWeight: 800, color: "rgba(255,255,255,0.6)", letterSpacing: 0.5 }, [img(icon(name), 30), h("div", { marginLeft: 9 }, label.toUpperCase())]),
+    h("div", { display: "flex", alignItems: "center", marginTop: 14, fontSize: 28, fontWeight: 800, color: "rgba(255,255,255,0.62)", letterSpacing: 0.5 }, [img(icon(name), 30), h("div", { marginLeft: 9 }, label.toUpperCase())]),
   ]);
   const cards = topSeasons(year).map((s) => {
     const big = (s.title || s.parts.short || s.name).toUpperCase();
@@ -105,9 +109,10 @@ function tree(year, bg) {
       h("div", {
         display: "flex", flexDirection: "column", justifyContent: "flex-end", alignItems: "center",
         width: 176, height: 236, boxSizing: "border-box", padding: "12px 8px 34px", borderRadius: 14, overflow: "hidden",
-        backgroundColor: "rgba(255,255,255,0.07)",
+        backgroundColor: "rgba(11,17,30,0.42)",
         backgroundImage: `radial-gradient(circle at 50% 0%, ${accent}52 0%, transparent 70%)`,
-        border: "1px solid rgba(255,255,255,0.12)",
+        border: "1px solid rgba(255,255,255,0.15)",
+        boxShadow: "0 10px 26px rgba(0,0,0,0.28)",
       }, [
         h("div", { position: "absolute", top: 26, left: 0, right: 0, display: "flex", justifyContent: "center", fontSize: 64, fontWeight: 900, fontStyle: "italic", letterSpacing: -2, color: `${accent}66` }, s.parts.mark),
         h("div", { display: "flex", textAlign: "center", justifyContent: "center", fontSize: Math.min(30, Math.floor(208 / longest)), fontWeight: 900, fontStyle: "italic", lineHeight: 1.04, textShadow: "0 2px 0 rgba(0,0,0,0.35)" }, big),
@@ -115,7 +120,7 @@ function tree(year, bg) {
       ]),
       // Share on top and matches below, over the card's edges like on the page.
       pill({ top: -22 }, { padding: "4px 18px", backgroundColor: accent, color: accentInk, fontSize: 28, fontWeight: 900 }, s.pct),
-      pill({ bottom: -16 }, { padding: "2px 13px", backgroundColor: "rgba(0,0,0,0.65)", backgroundImage: `linear-gradient(${accent}38, ${accent}38)`, border: `1px solid ${accent}8c`, fontSize: 19, fontWeight: 800 }, `${compact(s.matches)} ${s.matches === 1 ? "MATCH" : "MATCHES"}`),
+      pill({ bottom: -16 }, { padding: "2px 13px", backgroundColor: "rgba(11,17,30,0.84)", backgroundImage: `linear-gradient(${accent}30, ${accent}30)`, border: `1px solid ${accent}99`, fontSize: 19, fontWeight: 800 }, `${compact(s.matches)} ${s.matches === 1 ? "MATCH" : "MATCHES"}`),
     ]);
   });
   // The site's background, dimmed, and on it a glass panel like the other boxes of the page. The
@@ -125,17 +130,20 @@ function tree(year, bg) {
     backgroundColor: config.background?.color ?? "#0f1724",
   }, [
     bg && { type: "img", props: { src: bg, width: S, height: S, style: { position: "absolute", left: 0, top: 0, width: S, height: S } } },
-    h("div", { position: "absolute", left: 0, top: 0, width: S, height: S, backgroundColor: `rgba(0,0,0,${0.25 + 0.5 * (Number(config.background?.dim) || 0)})` }),
-    h("div", { position: "absolute", left: 26, top: 26, width: S - 52, height: S - 52, borderRadius: 36, backgroundColor: "rgba(0,0,0,0.28)", border: "2px solid rgba(255,255,255,0.14)" }),
+    h("div", { position: "absolute", left: 0, top: 0, width: S, height: S, backgroundColor: "rgba(6,10,20,0.42)" }),
+    h("div", { position: "absolute", left: 0, top: 0, width: S, height: S, backgroundImage: "radial-gradient(circle at 50% 42%, rgba(7,12,24,0.10) 0%, rgba(5,9,18,0.68) 100%)" }),
+    h("div", { position: "absolute", left: 0, top: 0, width: S, height: S, backgroundImage: `radial-gradient(circle at 50% 0%, ${accent}38 0%, transparent 62%)` }),
+    h("div", { position: "absolute", left: 26, top: 26, width: S - 52, height: S - 52, borderRadius: 36, backgroundColor: "rgba(11,17,30,0.56)", border: "2px solid rgba(255,255,255,0.16)", boxShadow: "0 24px 64px rgba(0,0,0,0.45)" }),
+    h("div", { position: "absolute", left: 62, top: 27, width: S - 124, height: 1, backgroundImage: "linear-gradient(90deg, transparent, rgba(255,255,255,0.28), transparent)" }),
     h("div", { display: "flex", position: "relative", justifyContent: "space-between", alignItems: "center", height: 250 }, [
-      h("div", { display: "flex", flexDirection: "column", flexShrink: 0, whiteSpace: "nowrap", fontSize: 62, fontWeight: 900, lineHeight: 1.1, textShadow: "0 3px 14px rgba(0,0,0,0.3)" }, [
+      h("div", { display: "flex", flexDirection: "column", flexShrink: 0, whiteSpace: "nowrap", fontSize: 54, fontWeight: 900, lineHeight: 1.12, letterSpacing: -0.5, textShadow: "0 3px 14px rgba(0,0,0,0.38)" }, [
         h("div", { color: accent }, `${owner || "My"}'s`),
         h("div", {}, "FORTNITE RECAP"),
         h("div", {}, String(year.year)),
       ]),
-      h("div", { display: "flex", flexDirection: "column", alignItems: "center", marginRight: 6 }, [
-        h("div", { fontSize: 128, fontWeight: 900, lineHeight: 1, letterSpacing: -4, color: accent, textShadow: "0 4px 18px rgba(0,0,0,0.3)" }, rate),
-        h("div", { marginTop: 8, fontSize: 46, fontWeight: 900, color: "rgba(255,255,255,0.55)" }, "WIN RATE"),
+      h("div", { display: "flex", flexDirection: "column", alignItems: "center", marginLeft: 32 }, [
+        h("div", { fontSize: 112, fontWeight: 900, lineHeight: 1, letterSpacing: -3, color: accent, textShadow: "0 4px 18px rgba(0,0,0,0.38)" }, rate),
+        h("div", { marginTop: 8, fontSize: 38, fontWeight: 900, letterSpacing: 1, color: "rgba(255,255,255,0.58)" }, "WIN RATE"),
       ]),
     ]),
     h("div", { display: "flex", position: "relative", justifyContent: "space-between", marginTop: 46 }, [
@@ -149,7 +157,19 @@ function tree(year, bg) {
       h("div", { marginTop: 2, fontSize: 21, fontWeight: 800, letterSpacing: 1, color: "rgba(255,255,255,0.8)" }, "BY % OF MATCHES"),
     ]),
     h("div", { display: "flex", justifyContent: "center", marginTop: 40 }, cards),
-    h("div", { display: "flex", position: "absolute", right: 64, bottom: 44, fontSize: 22, fontWeight: 500, color: "rgba(255,255,255,0.5)" }, "mikubeam.de/fortnite"),
+    h("div", {
+      display: "flex",
+      position: "absolute",
+      right: 54,
+      bottom: 42,
+      padding: "7px 16px",
+      borderRadius: 999,
+      backgroundColor: "rgba(11,17,30,0.54)",
+      border: "1px solid rgba(255,255,255,0.16)",
+      fontSize: 19,
+      fontWeight: 500,
+      color: "rgba(255,255,255,0.78)",
+    }, "mikubeam.de/fortnite"),
   ].filter(Boolean));
 }
 

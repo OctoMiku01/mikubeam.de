@@ -79,7 +79,7 @@ export function yearHash(year, owner) {
   return (h >>> 0).toString(36);
 }
 // Raise when the image's look changes, so link previews load the new one.
-const IMAGE_VERSION = 2;
+const IMAGE_VERSION = 3;
 
 // "Ch.7 Mini Season 1" → { chapter: "7", label: "Chapter 7 · Mini season 1", mark: "7.M1", short: "Mini season 1" }.
 export function seasonParts(name) {
