@@ -69,6 +69,8 @@ const STYLE = `
   }
   .auth-card h2 { margin: 0 0 12px; font-size: 1.08rem; font-weight: 700; letter-spacing: -.01em; color: var(--accent); }
   .auth-card p { margin: 8px 0; line-height: 1.5; opacity: .92; }
+  .auth-card a:not(.auth-btn) { color: var(--accent); text-underline-offset: 3px; }
+  .auth-card a:not(.auth-btn):hover { filter: brightness(1.15); }
   .auth .hint { font-size: .85rem; opacity: .68; }
   .auth-btn {
     font: inherit; font-weight: 600; cursor: pointer; padding: 10px 18px; border-radius: 12px;
@@ -128,6 +130,7 @@ const STYLE = `
   .auth .state { font-weight: 600; }
   .auth .state.on { color: var(--accent); }
   .auth a.auth-btn { display: inline-block; text-decoration: none; }
+  .auth > .row a.auth-btn { padding: 8px 13px; font-size: .88rem; }
   .auth .out { font-size: .82rem; opacity: .75; }
   .auth .out.bad { color: #ff8a8a; opacity: 1; }
 `;

@@ -2659,7 +2659,7 @@ function renderPage(c, origin, page) {
       backdrop-filter: var(--blur);
     }
     .tile { padding: 16px 18px; text-align: left; transition: border-color .2s ease, transform .2s var(--ease); }
-    .tile strong { display: block; font-size: 1.5rem; font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+    .tile strong { display: block; font-size: clamp(1.1rem, 2.2vw, 1.38rem); font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
     .tile span { font-size: .8rem; opacity: .7; }
     .chart { width: 100%; margin: 0; padding: 14px 16px 12px; }
     .y-title { text-align: left; font-size: .7rem; font-weight: 700; letter-spacing: .04em; opacity: .65; }
