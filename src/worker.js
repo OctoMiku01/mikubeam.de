@@ -10,6 +10,7 @@ import { catchUpCovers, getArtistPage, setCoverEpoch, getMusicPage, getNow, getS
 import { renderMarkdown } from "./markdown.js";
 import { privacyContent } from "./privacy.js";
 import { fromDesktopProgram, savePresence } from "./presence.js";
+import { getDiscordLeader, updateDiscordLeader } from "./discord-leader.js";
 import { getWatching, pruneThumbs, saveWatching, serveThumb } from "./watching.js";
 import { getFortnite, refreshFortnite, touchFortniteLive } from "./fortnite.js";
 import { lobbybotSocket } from "./lobbybot.js";
@@ -77,6 +78,11 @@ const worker = {
     // The video the owner is watching, sent by the desktop program pc-presence (watching.js).
     if (pathname === "/api/watching" && request.method === "POST") {
       return saveWatching(request, env, fromDesktopProgram);
+    }
+    // Leader lease for Discord RPC/Gateway failover (primary → pc → phone).
+    if (pathname === "/api/discord-leader") {
+      if (request.method === "POST") return updateDiscordLeader(request, env, fromDesktopProgram);
+      if (request.method === "GET") return getDiscordLeader(request, env, fromDesktopProgram);
     }
     if (pathname.startsWith("/watching/")) return serveThumb(pathname, env, ctx);
     if (pathname.startsWith("/icon/")) return serveIcon(pathname, env, ctx);
