@@ -202,3 +202,211 @@ export function recapInfo(kind, recap, sentNow = false) {
     : recap.sent ? "automatisch schon gesendet" : recap.complete ? "noch nicht gesendet" : `Zwischenstand bis ${when(Date.now())}`;
   return `${range}: ${state}`;
 }
+
+// ---------- /admin/links: live editor for socials and links (D1 override for config.json) ----------
+
+const LINKS_STYLE = `
+  .link-editor-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+  .link-item {
+    display: flex; flex-direction: column; gap: 8px; padding: 12px 14px;
+    border-radius: 12px; background: rgba(6, 10, 18, .38); border: 1px solid var(--border);
+  }
+  .link-item.is-header { border-left: 3px solid var(--accent); background: color-mix(in srgb, var(--accent) 8%, rgba(6, 10, 18, .38)); }
+  .link-item-head { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+  .link-item-title { font-weight: 600; font-size: .86rem; color: var(--accent); }
+  .link-item-actions { display: flex; gap: 6px; align-items: center; }
+  .link-item-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
+  .link-item-grid input[type=text] { width: 100%; }
+  .link-editor-bar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+`;
+
+const LINKS_SCRIPT = String.raw`
+const state = window.__LINKS_INIT__ || { socials: [], links: [], custom: false };
+const socialsEl = document.getElementById("socials-list");
+const linksEl = document.getElementById("links-list");
+const sourceTag = document.getElementById("source-tag");
+const resetBtn = document.getElementById("reset-links");
+
+function escAttr(v) {
+  return String(v ?? "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function moveItem(list, index, delta) {
+  const next = index + delta;
+  if (next < 0 || next >= list.length) return;
+  const tmp = list[index];
+  list[index] = list[next];
+  list[next] = tmp;
+  renderAll();
+}
+
+function renderRowControls(list, index, label) {
+  return '<div class="link-item-actions">'
+    + '<button class="auth-btn secondary small" type="button" data-move="-1" aria-label="' + escAttr(label) + ' nach oben"' + (index === 0 ? " disabled" : "") + '>↑</button>'
+    + '<button class="auth-btn secondary small" type="button" data-move="1" aria-label="' + escAttr(label) + ' nach unten"' + (index === list.length - 1 ? " disabled" : "") + '>↓</button>'
+    + '<button class="auth-btn danger small" type="button" data-del="1">Entfernen</button>'
+    + '</div>';
+}
+
+function renderSocials() {
+  if (!state.socials.length) {
+    socialsEl.innerHTML = '<li class="hint">Keine Social-Icons.</li>';
+    return;
+  }
+  socialsEl.innerHTML = state.socials.map((s, i) => '<li class="link-item" data-i="' + i + '">'
+    + '<div class="link-item-head"><span class="link-item-title">Icon ' + (i + 1) + '</span>' + renderRowControls(state.socials, i, s.label || "Icon") + '</div>'
+    + '<div class="link-item-grid">'
+    + '<input type="text" data-k="label" placeholder="Label (z. B. GitHub)" value="' + escAttr(s.label) + '">'
+    + '<input type="text" data-k="url" placeholder="https://…" value="' + escAttr(s.url) + '">'
+    + '<input type="text" data-k="icon" list="icon-hints" placeholder="Icon (z. B. github oder /icons/vrchat.svg)" value="' + escAttr(s.icon) + '">'
+    + '</div></li>').join("");
+}
+
+function renderLinks() {
+  if (!state.links.length) {
+    linksEl.innerHTML = '<li class="hint">Keine Links.</li>';
+    return;
+  }
+  linksEl.innerHTML = state.links.map((l, i) => {
+    const isHeader = l.type === "header";
+    return '<li class="link-item' + (isHeader ? " is-header" : "") + '" data-i="' + i + '">'
+      + '<div class="link-item-head"><span class="link-item-title">' + (isHeader ? "Überschrift" : "Link") + '</span>' + renderRowControls(state.links, i, l.label || "Eintrag") + '</div>'
+      + (isHeader
+        ? '<div class="link-item-grid"><input type="text" data-k="label" placeholder="Abschnittstitel (z. B. Projects)" value="' + escAttr(l.label) + '"></div>'
+        : '<div class="link-item-grid">'
+          + '<input type="text" data-k="label" placeholder="Label" value="' + escAttr(l.label) + '">'
+          + '<input type="text" data-k="url" placeholder="https://… oder /mods" value="' + escAttr(l.url) + '">'
+          + '<input type="text" data-k="icon" list="icon-hints" placeholder="Icon (optional)" value="' + escAttr(l.icon) + '">'
+          + '<input type="text" data-k="description" placeholder="Beschreibung (optional)" value="' + escAttr(l.description) + '">'
+          + '</div>')
+      + '</li>';
+  }).join("");
+}
+
+function updateSource() {
+  sourceTag.textContent = state.custom ? "Eigene Links aus D1 aktiv" : "Standard aus config.json aktiv";
+  resetBtn.disabled = !state.custom;
+}
+
+function renderAll() {
+  renderSocials();
+  renderLinks();
+  updateSource();
+}
+
+function bindList(el, list) {
+  el.addEventListener("input", (e) => {
+    const li = e.target.closest("li[data-i]");
+    const k = e.target.dataset.k;
+    if (!li || !k) return;
+    list[Number(li.dataset.i)][k] = e.target.value;
+  });
+  el.addEventListener("click", (e) => {
+    const li = e.target.closest("li[data-i]");
+    if (!li) return;
+    const i = Number(li.dataset.i);
+    if (e.target.dataset.move) moveItem(list, i, Number(e.target.dataset.move));
+    if (e.target.dataset.del) {
+      list.splice(i, 1);
+      renderAll();
+    }
+  });
+}
+
+bindList(socialsEl, state.socials);
+bindList(linksEl, state.links);
+
+document.getElementById("add-social").addEventListener("click", () => {
+  state.socials.push({ label: "", url: "", icon: "" });
+  renderAll();
+});
+document.getElementById("add-link").addEventListener("click", () => {
+  state.links.push({ label: "", url: "", icon: "", description: "" });
+  renderAll();
+});
+document.getElementById("add-header").addEventListener("click", () => {
+  state.links.push({ type: "header", label: "" });
+  renderAll();
+});
+
+document.getElementById("save-links").addEventListener("click", (e) => busy(e.currentTarget, async () => {
+  say("Speichert …");
+  const res = await api("/admin/links/save", { socials: state.socials, links: state.links });
+  state.socials.splice(0, state.socials.length, ...(res.socials || []));
+  state.links.splice(0, state.links.length, ...(res.links || []));
+  state.custom = Boolean(res.custom);
+  renderAll();
+  say("Gespeichert – überall sichtbar nach spätestens einer Minute.");
+}));
+
+resetBtn.addEventListener("click", (e) => {
+  if (!confirm("Eigene Links aus D1 löschen und wieder config.json verwenden?")) return;
+  busy(e.currentTarget, async () => {
+    const res = await api("/admin/links/reset");
+    state.socials.splice(0, state.socials.length, ...(res.socials || []));
+    state.links.splice(0, state.links.length, ...(res.links || []));
+    state.custom = Boolean(res.custom);
+    renderAll();
+    say("Zurückgesetzt auf config.json.");
+  });
+});
+
+renderAll();
+`;
+
+export function linksPage(ui, { socials, links, custom }) {
+  const initJson = JSON.stringify({ socials, links, custom }).replace(/</g, "\\u003c");
+  const base = page(ui, {
+    path: "/admin/links",
+    title: "Links",
+    content: (anim) => `
+    ${back(ui, anim, "/admin", "Verwaltung")}
+    <h1${anim()}>Links</h1>
+    <div class="auth"${anim()}>
+      <datalist id="icon-hints">
+        <option value="github">
+        <option value="x">
+        <option value="reddit">
+        <option value="discord">
+        <option value="fluxer">
+        <option value="steam">
+        <option value="youtube">
+        <option value="youtubemusic">
+        <option value="tiktok">
+        <option value="twitch">
+        <option value="package">
+        <option value="/icons/vrchat.svg">
+        <option value="/icons/nintendo.svg">
+        <option value="/icons/medal.png">
+      </datalist>
+      <section class="auth-card">
+        <div class="link-editor-bar">
+          <span class="tag" id="source-tag"></span>
+          <div class="row">
+            <button class="auth-btn" type="button" id="save-links">Speichern</button>
+            <button class="auth-btn secondary" type="button" id="reset-links">Auf config.json zurücksetzen</button>
+          </div>
+        </div>
+        <p class="auth-msg" id="msg" role="status" aria-live="polite" style="margin-top:10px"></p>
+        <p class="hint">Änderungen werden in D1 gespeichert und ersetzen <code>config.json</code> ohne Git-Push (Cache: 1 Minute). Leere Einträge oder ungültige URLs werden beim Speichern übersprungen.</p>
+      </section>
+      <section class="auth-card">
+        <h2>Social-Icons</h2>
+        <ul class="link-editor-list" id="socials-list"></ul>
+        <p style="margin-top:12px"><button class="auth-btn secondary small" type="button" id="add-social">+ Social-Icon hinzufügen</button></p>
+      </section>
+      <section class="auth-card">
+        <h2>Links &amp; Überschriften</h2>
+        <p class="hint">Einfache Links ohne Beschreibung und ohne GitHub-Repo werden auf der Startseite automatisch in einem 2-Spalten-Grid gruppiert.</p>
+        <ul class="link-editor-list" id="links-list"></ul>
+        <p class="row" style="margin-top:12px">
+          <button class="auth-btn secondary small" type="button" id="add-link">+ Link hinzufügen</button>
+          <button class="auth-btn secondary small" type="button" id="add-header">+ Überschrift hinzufügen</button>
+        </p>
+      </section>
+    </div>
+    ${ui.renderFooter(ui.config, anim)}`,
+    script: `window.__LINKS_INIT__ = ${initJson};\n${LINKS_SCRIPT}`,
+  });
+  return { ...base, style: base.style + STYLE + LINKS_STYLE };
+}

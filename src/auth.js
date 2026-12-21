@@ -23,7 +23,7 @@ import { linkRepo, refreshRepoNow } from "./github.js";
 import { fortniteLive, getFortnite, refreshFortnite, setFortniteRuns, touchFortniteLive } from "./fortnite.js";
 import { fixPage } from "../scripts/lib/fix-page.mjs";
 import { lobbybotAdmin } from "./lobbybot.js";
-import { coversPage, recapInfo, recapsPage } from "./admin-tools.js";
+import { coversPage, linksPage, recapInfo, recapsPage } from "./admin-tools.js";
 import { setCoverByHand, songKey, storedCovers } from "./covers.js";
 import { coverFromInput, coverPath } from "./now.js";
 import { sendWeeklyRecapNow, weeklyRecapFor } from "./weekly.js";
@@ -705,6 +705,91 @@ async function call(name, body = {}) {
   });
 }
 
+// ---------- live links (site_settings key "links", fallback to config.json) ----------
+
+const LINKS_MAX = 100;
+const SOCIALS_MAX = 20;
+let linksCache = null;
+
+function cleanIcon(value) {
+  const s = String(value ?? "").trim().slice(0, 200);
+  if (!s) return "";
+  if (/^\/(?![/\\])[^\s]*$/.test(s)) return s;
+  if (/^https?:\/\//i.test(s)) return safeLink(s);
+  return s.replace(/[^a-z0-9._-]/gi, "").slice(0, 48);
+}
+
+function cleanTint(value) {
+  if (value === true || value === false) return value;
+  const s = String(value ?? "").trim();
+  return /^#[0-9a-f]{6}$/i.test(s) ? s : undefined;
+}
+
+function normalizeLinks(raw) {
+  const socials = [];
+  for (const s of Array.isArray(raw?.socials) ? raw.socials.slice(0, SOCIALS_MAX) : []) {
+    const url = safeLink(s?.url);
+    const label = String(s?.label ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
+    const icon = cleanIcon(s?.icon);
+    if (!url || (!label && !icon)) continue;
+    const item = { icon: icon || "link", url, label: label || icon };
+    const tint = cleanTint(s?.tint);
+    if (tint !== undefined) item.tint = tint;
+    socials.push(item);
+  }
+  const links = [];
+  for (const l of Array.isArray(raw?.links) ? raw.links.slice(0, LINKS_MAX) : []) {
+    const label = String(l?.label ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+    if (!label) continue;
+    if (l?.type === "header") {
+      links.push({ type: "header", label });
+      continue;
+    }
+    const url = safeLink(l?.url);
+    if (!url) continue;
+    const item = { label, url };
+    const description = String(l?.description ?? "").replace(/\s+/g, " ").trim().slice(0, 180);
+    if (description) item.description = description;
+    const icon = cleanIcon(l?.icon);
+    if (icon) item.icon = icon;
+    if (l?.highlight === true) item.highlight = true;
+    const tint = cleanTint(l?.tint);
+    if (tint !== undefined) item.tint = tint;
+    links.push(item);
+  }
+  return { socials, links };
+}
+
+export async function getLinksConfig(env, fallbackConfig) {
+  const fallback = { socials: fallbackConfig?.socials ?? [], links: fallbackConfig?.links ?? [], custom: false };
+  if (linksCache && Date.now() - linksCache.at < SETTINGS_TTL_MS) {
+    return linksCache.value ?? fallback;
+  }
+  if (!env.DB) return fallback;
+  try {
+    const raw = await withTables(env.DB, () => env.DB.prepare("SELECT value FROM site_settings WHERE key = 'links'").first("value"));
+    const value = raw ? { ...normalizeLinks(JSON.parse(raw)), custom: true } : null;
+    linksCache = { value, at: Date.now() };
+    return value ?? fallback;
+  } catch (err) {
+    console.warn(`Live links: ${err.message}`);
+    return linksCache?.value ?? fallback;
+  }
+}
+
+async function saveLinksConfig(env, raw) {
+  const clean = normalizeLinks(raw);
+  await withTables(env.DB, () => env.DB.prepare("INSERT INTO site_settings (key, value) VALUES ('links', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(JSON.stringify(clean)).run());
+  const value = { ...clean, custom: true };
+  linksCache = { value, at: Date.now() };
+  return value;
+}
+
+async function resetLinksConfig(env) {
+  await withTables(env.DB, () => env.DB.prepare("DELETE FROM site_settings WHERE key = 'links'").run());
+  linksCache = { value: null, at: Date.now() };
+}
+
 // ---------- routes ----------
 
 export const isAuthPath = (pathname) =>
@@ -801,13 +886,18 @@ export async function handleAuth(request, env, ctx, ui) {
       if (!session) return redirect(`/login?next=${encodeURIComponent("/admin/recaps")}`);
       return ui.render(recapsPage(ui, { webhook: !!webhookUrl(env) }));
     }
+    if (pathname === "/admin/links") {
+      if (!session) return redirect(`/login?next=${encodeURIComponent("/admin/links")}`);
+      return ui.render(linksPage(ui, await getLinksConfig(env, config)));
+    }
     if (pathname === "/admin") {
       if (!session) return redirect(`/login?next=${encodeURIComponent("/admin")}`);
-      const [settings, passkeys, sessions, fortnite] = await Promise.all([
+      const [settings, passkeys, sessions, fortnite, liveLinks] = await Promise.all([
         getSettings(env),
         credentials(env.DB),
         env.DB.prepare("SELECT hash, device, created, last_seen, expires FROM auth_sessions WHERE expires > ?1 ORDER BY last_seen DESC").bind(Date.now()).all().then((r) => r.results),
         getFortnite(config, env),
+        getLinksConfig(env, config),
       ]);
       return ui.render(adminPage(ui, {
         settings: settings ?? DEFAULT_SETTINGS,
@@ -820,7 +910,7 @@ export async function handleAuth(request, env, ctx, ui) {
         boxes: BOXES,
         pauseHours: PAUSE_HOURS,
         noticeDays: NOTICE_DAYS,
-        repos: siteRepos(config),
+        repos: siteRepos(liveLinks.custom ? { ...config, links: liveLinks.links } : config),
         fortnite: config.fortnite?.name
           ? { updated: fortnite?.updated ?? null, error: fortnite?.error ?? null, runsOn: fortnite?.runsOn ?? true, infinite: fortnite?.infinite ?? null }
           : null,
@@ -887,6 +977,17 @@ export async function handleAuth(request, env, ctx, ui) {
       const body = await readJson(request);
       return json(await fortniteLive(env, { on: typeof body.on === "boolean" ? body.on : undefined, touch: body.touch === true }));
     }
+    // Live links editor: save custom socials/links to D1 or reset to config.json.
+    if (pathname === "/admin/links/save" || pathname === "/admin/links/reset") {
+      if (!(await getSession(request, env, ctx))) return json({ error: "Nicht angemeldet. Bitte die Seite neu laden." }, 401);
+      if (pathname === "/admin/links/reset") {
+        await resetLinksConfig(env);
+        return json({ ok: true, socials: config.socials ?? [], links: config.links ?? [], custom: false });
+      }
+      const body = await readJson(request);
+      const saved = await saveLinksConfig(env, body);
+      return json({ ok: true, ...saved });
+    }
     if (pathname.startsWith("/admin/refresh/") || pathname.startsWith("/admin/recap/")) {
       if (!(await getSession(request, env, ctx))) return json({ error: "Nicht angemeldet. Bitte die Seite neu laden." }, 401);
       // Weekly / monthly recap: preview (the Discord message) or send it now.
@@ -906,7 +1007,8 @@ export async function handleAuth(request, env, ctx, ui) {
       // "Refresh now": one repo per request (each release list costs CPU time), or Fortnite.
       if (pathname === "/admin/refresh/github") {
         const { repo } = await readJson(request);
-        if (!siteRepos(config).includes(repo)) fail("Unbekanntes Repo.");
+        const liveLinks = await getLinksConfig(env, config);
+        if (!siteRepos(liveLinks.custom ? { ...config, links: liveLinks.links } : config).includes(repo)) fail("Unbekanntes Repo.");
         const stats = await refreshRepoNow(repo, env).catch((err) => fail(`GitHub: ${err.message}`));
         return json({ ok: true, versions: (stats?.versions ?? []).map((v) => (v.mc ? `${v.version} (MC ${v.mc})` : v.version)) });
       }

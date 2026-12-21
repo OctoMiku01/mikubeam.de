@@ -296,6 +296,7 @@ export function adminPage(ui, { settings, passkeys, sessions, current, notice, e
       ${flash}
       <p class="row">
         <a class="auth-btn secondary" href="/admin/status">Status &amp; Backup →</a>
+        <a class="auth-btn secondary" href="/admin/links">Links →</a>
         <a class="auth-btn secondary" href="/admin/music">Hörverlauf →</a>
         <a class="auth-btn secondary" href="/admin/covers">Cover →</a>
         <a class="auth-btn secondary" href="/admin/recaps">Rückblicke →</a>

@@ -23,7 +23,7 @@ import { fortniteYears as yearsOf, pastSeasonList, topSeasons, yearHash } from "
 // scripts/fortnite-years.mjs).
 import yearImageList from "./generated/fortnite-years.json";
 const yearImages = yearImageList.years ?? {};
-import { activeNotice, areaOf, getSession, getSettings, handleAuth, isAuthPath, needsLogin, safeNext, visitorFilter } from "./auth.js";
+import { activeNotice, areaOf, getLinksConfig, getSession, getSettings, handleAuth, isAuthPath, needsLogin, safeNext, visitorFilter } from "./auth.js";
 import { checkScrobbles } from "./watchdog.js";
 import { CHECK_MINUTE, SEND_HOUR as WEEKLY_HOUR, sendWeeklyRecap } from "./weekly.js";
 import { SEND_HOUR as MONTHLY_HOUR, sendMonthlyRecap } from "./monthly.js";
@@ -160,10 +160,12 @@ const worker = {
       // Boxes the owner hid from visitors (/admin) are neither looked up nor shown.
       const show = (box) => !access.hidden.includes(box);
       const { filter } = access;
+      const liveLinks = isMusic || isFortnite ? { custom: false } : await getLinksConfig(env, config);
+      const pageConfig = liveLinks.custom ? { ...config, socials: liveLinks.socials, links: liveLinks.links } : config;
       const [stats, visitors, now, topSongs, topGames, music, streak, fortnite] = await Promise.all([
         // Only /mods needs the release notes; leaving them out keeps the other pages light.
         // /music and /fortnite show no links, so they need no GitHub data at all.
-        isMusic || isFortnite ? {} : getAllStats(config.links ?? [], env, ctx, { notes: page === modsPage }),
+        isMusic || isFortnite ? {} : getAllStats(pageConfig.links ?? [], env, ctx, { notes: page === modsPage }),
         // The owner's own visits (logged in) aren't counted.
         isHome && config.counter ? countVisit(request, env, ctx, "home", { count: !access.session }) : null,
         isHome && config.now && show("now") ? getNow(config, env, ctx).then((n) => forVisitors(n, filter)) : null,
@@ -181,14 +183,16 @@ const worker = {
       ]);
       // /fortnite?window=season or =<past season id>; checked against the known seasons on the page.
       const fnRange = (searchParams.get("window") || "lifetime").slice(0, 60);
-      return new Response(renderPage(config, origin, page(config, stats, { visitors, now, topSongs, topGames, music, year: reviewYear, streak, fortnite, fnRange, owner: Boolean(access.session), hidden: access.hidden, notice: access.notice })), {
+      return new Response(renderPage(pageConfig, origin, page(pageConfig, stats, { visitors, now, topSongs, topGames, music, year: reviewYear, streak, fortnite, fnRange, owner: Boolean(access.session), hidden: access.hidden, notice: access.notice })), {
         headers: PAGE_HEADERS,
       });
     }
     // Atom feed of the latest mod releases, built from the same GitHub data as /mods.
     if (pathname === "/feed.xml") {
-      const stats = await getAllStats(config.links ?? [], env, ctx, { notes: true });
-      return new Response(renderFeed(config, origin, stats), {
+      const liveLinks = await getLinksConfig(env, config);
+      const pageConfig = liveLinks.custom ? { ...config, socials: liveLinks.socials, links: liveLinks.links } : config;
+      const stats = await getAllStats(pageConfig.links ?? [], env, ctx, { notes: true });
+      return new Response(renderFeed(pageConfig, origin, stats), {
         headers: {
           "content-type": "application/atom+xml; charset=utf-8",
           "cache-control": "public, max-age=600",
@@ -1913,10 +1917,22 @@ function songPage(c, song, requestedArtist, requestedTrack) {
         song.vocadbId ? `<a class="vocadb-link" href="https://vocadb.net/S/${song.vocadbId}" target="_blank" rel="noopener noreferrer">More on VocaDB ↗</a>` : "",
       ].join("")
     : "";
+  const songDesc = song
+    ? [
+        `${compactNumber(song.totals.plays)} ${song.totals.plays === 1 ? "play" : "plays"}`,
+        `${song.totals.estimated ? "≈ " : ""}${listenTime(song.totals.ms)}`,
+        song.rank ? `Rank #${compactNumber(song.rank)}` : "",
+        song.voices?.length ? song.voices.join(", ") : "",
+        song.year ? String(song.year) : "",
+      ].filter(Boolean).join(" · ")
+    : `How often ${name} has listened to ${title} by ${artist}: plays and listening history.`;
   return {
     path: songPath(artist, title),
     title: `${title} – ${artist} · Music · ${name}`,
-    description: `How often ${name} has listened to ${title} by ${artist}: plays and listening history.`,
+    description: songDesc,
+    ogType: "music.song",
+    image: song?.cover || null,
+    largeImage: false,
     wide: true,
     content: (anim) => `
     <a class="back" href="${esc(artistPath(artist))}"${anim()}>${renderIcon("arrow-left")}${esc(artist)}</a>
@@ -1960,10 +1976,21 @@ function renderVoice(v, anim) {
 function voicePage(c, voice, requested) {
   const name = c.meta?.title || c.name;
   const title = voice?.name ?? requested;
+  const topSong = voice?.songs?.[0];
+  const voiceDesc = voice
+    ? [
+        `${compactNumber(voice.totals.plays)} ${voice.totals.plays === 1 ? "play" : "plays"}`,
+        `${compactNumber(voice.totals.songs)} ${voice.totals.songs === 1 ? "song" : "songs"}`,
+        `${compactNumber(voice.totals.artists)} ${voice.totals.artists === 1 ? "artist" : "artists"}`,
+        topSong ? `Top: ${topSong.name}` : "",
+      ].filter(Boolean).join(" · ")
+    : `Songs sung by ${title} that ${name} has listened to: plays, top songs and artists.`;
   return {
     path: voicePath(title),
     title: `${title} · Voices · Music · ${name}`,
-    description: `Songs sung by ${title} that ${name} has listened to: plays, top songs and artists.`,
+    description: voiceDesc,
+    image: topSong?.cover || null,
+    largeImage: false,
     wide: true,
     content: (anim) => `
     <a class="back" href="/music"${anim()}>${renderIcon("arrow-left")}Music</a>
@@ -2081,10 +2108,10 @@ function renderPage(c, origin, page) {
   const description = page.description || meta.description || c.bio || "";
   const themeColor = meta.themeColor || theme.accent || bg.color || "#000000";
   // A page's own image (already versioned) or a dedicated meta.image is shown as a large banner,
-  // otherwise the avatar as a small thumbnail.
-  const largeImage = Boolean(page.image || meta.image);
+  // unless largeImage: false requests a compact summary card (e.g. song and voice mini-embeds).
+  const largeImage = page.largeImage === false ? false : Boolean(page.image || meta.image);
   const ogImage = page.image
-    || (meta.image ? `${meta.image}${meta.image.includes("?") ? "&" : "?"}v=${CONFIG_VERSION}` : AVATAR);
+    || (page.largeImage === false ? AVATAR : (meta.image ? `${meta.image}${meta.image.includes("?") ? "&" : "?"}v=${CONFIG_VERSION}` : AVATAR));
   const font = theme.font && theme.font !== "system" ? theme.font : null;
   const animation = c.animation ?? {};
   const entrance = animation.entrance !== false;
@@ -2118,7 +2145,7 @@ function renderPage(c, origin, page) {
   ${page.noindex ? '<meta name="robots" content="noindex">' : ""}
   <meta name="description" content="${esc(description)}">
   <meta name="theme-color" content="${esc(css(themeColor))}">
-  <meta property="og:type" content="profile">
+  <meta property="og:type" content="${esc(page.ogType || "profile")}">
   <meta property="og:url" content="${esc(origin + page.path)}">
   ${meta.siteName ? `<meta property="og:site_name" content="${esc(meta.siteName)}">` : ""}
   <meta property="og:title" content="${esc(title)}">

@@ -42,6 +42,8 @@ const SETUP = [
   "CREATE TABLE IF NOT EXISTS song_voices (artist TEXT NOT NULL, track TEXT NOT NULL, voice TEXT NOT NULL, PRIMARY KEY (artist, track, voice))",
   // Genres per song (VocaDB tags of the category "Genres", the most voted ones).
   "CREATE TABLE IF NOT EXISTS song_genres (artist TEXT NOT NULL, track TEXT NOT NULL, genre TEXT NOT NULL, PRIMARY KEY (artist, track, genre))",
+  // Frozen snapshots of completed year reviews (/music/<year>), so past years cost 1 row read instead of scanning listens.
+  "CREATE TABLE IF NOT EXISTS year_reviews (year INTEGER PRIMARY KEY, version INTEGER NOT NULL, data TEXT NOT NULL, saved INTEGER NOT NULL)",
 ];
 // Indexes for the pages of one artist, song or voice. Without them every such query read all of
 // listens; with crawlers walking through the hundreds of song and artist pages that used up D1's
@@ -509,6 +511,10 @@ async function admin(request, env, action, isOwner) {
   const results = await withTables(db, () => db.batch(statements));
   // Covers are a nice-to-have: a missing covers table must not undo the renames.
   if (covers.length) await db.batch(covers).catch(() => {});
+  // History or metadata changed: drop frozen year reviews so past years reflect the correction.
+  if (action === "update" || action === "delete" || action === "meta") {
+    await db.prepare("DELETE FROM year_reviews").run().catch(() => {});
+  }
   const changed = results.reduce((sum, r) => sum + (r.meta?.changes ?? 0), 0);
   return reply(200, { status: "ok", changed });
 }
@@ -777,6 +783,10 @@ export async function getRecentListens(env, limit = 50) {
 
 // Local (Berlin) midnight on 1 January as UTC milliseconds: winter time, UTC+1.
 export const yearStart = (year) => Date.UTC(year, 0, 1) - 3_600_000;
+// Bump when the stored shape of a year review changes, so frozen past years are rebuilt once.
+const YEAR_REVIEW_VERSION = 1;
+const READ_YEAR_REVIEW = "SELECT data FROM year_reviews WHERE year = ?1 AND version = ?2";
+const WRITE_YEAR_REVIEW = "INSERT OR REPLACE INTO year_reviews (year, version, data, saved) VALUES (?1, ?2, ?3, ?4)";
 const IN_YEAR = "played >= ?1 AND played < ?2";
 const DAY = `CAST(${LOCAL} / 86400000 AS INTEGER)`;
 const YEAR_TOTALS = `SELECT COUNT(*) AS plays, COALESCE(SUM(duration), 0) AS ms, COUNT(duration) AS timed, COUNT(DISTINCT lower(artist) || char(31) || lower(track)) AS songs, COUNT(DISTINCT lower(artist)) AS artists FROM listens WHERE ${IN_YEAR}`;
@@ -810,9 +820,19 @@ const YEAR_OLDEST = OLDEST_SONG("l.played >= ?1 AND l.played < ?2");
 // "since" is the very first scrobble; days are counted from local midnight (day number since 1970).
 export async function getYearReview(env, year, limit = 10) {
   if (!env.DB) return null;
+  const db = env.DB;
+  const currentYear = new Date(Date.now() + 3_600_000).getUTCFullYear();
+  const freeze = year < currentYear && limit === 10;
+  if (freeze) {
+    try {
+      const saved = await withTables(db, () => db.prepare(READ_YEAR_REVIEW).bind(year, YEAR_REVIEW_VERSION).first("data"));
+      if (saved) return JSON.parse(saved);
+    } catch (err) {
+      console.warn(`Year review snapshot read (${year}): ${err.message}`);
+    }
+  }
   const from = yearStart(year);
   const to = yearStart(year + 1);
-  const db = env.DB;
   const [totals, songs, artists, days, hours, repeat, monthSongs, first, ever, voices, voiced, genres, genred, releaseYears, oldest] = await withTables(db, () => db.batch([
     db.prepare(YEAR_TOTALS).bind(from, to),
     db.prepare(YEAR_TOP).bind(from, to, limit),
@@ -857,7 +877,7 @@ export async function getYearReview(env, year, limit = 10) {
   const endDay = localDay(Math.min(to - 1, Date.now()));
   const song = (r) => r && { name: r.track, artist: r.artist, url: songUrl(r.artist, r.track, r.url) };
 
-  return {
+  const review = {
     year,
     since,
     totals: {
@@ -885,6 +905,11 @@ export async function getYearReview(env, year, limit = 10) {
     genres: genreStats(genres, genred),
     releases: releaseStats(releaseYears, oldest),
   };
+  if (freeze && review.totals.plays > 0) {
+    await withTables(db, () => db.prepare(WRITE_YEAR_REVIEW).bind(year, YEAR_REVIEW_VERSION, JSON.stringify(review), Date.now()).run())
+      .catch((err) => console.warn(`Year review snapshot write (${year}): ${err.message}`));
+  }
+  return review;
 }
 
 // ---------- For the cover catch-up (cron, see now.js) ----------
