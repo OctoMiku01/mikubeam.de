@@ -238,8 +238,8 @@ const worker = {
     if (pathname === "/api/watching-now") {
       if (!(await fromDesktopProgram(request, env))) return new Response("Not Found", { status: 404 });
       const watching = await getWatching(env).catch(() => null);
-      const item = watching?.item ? { ...watching.item, thumb: watching.item.thumb ? origin + watching.item.thumb : null } : null;
-      return Response.json({ item }, { headers: { "cache-control": "no-store" } });
+      const withUrl = (v) => (v ? { ...v, thumb: v.thumb ? origin + v.thumb : null } : null);
+      return Response.json({ item: withUrl(watching?.item), secondary: withUrl(watching?.secondary) }, { headers: { "cache-control": "no-store" } });
     }
     if (pathname === "/cover") {
       return serveCover(new URL(request.url).searchParams.get("src"));
@@ -664,6 +664,7 @@ function forVisitors(now, filter) {
   if (watching) {
     watching = {
       item: filter.paused ? null : watching.item,
+      secondary: filter.paused ? null : watching.secondary,
       last: watching.last && !filter.paused && !filter.inPause(watching.last.endedAt) ? watching.last : null,
     };
   }
@@ -721,11 +722,20 @@ function renderNow(now) {
     } else {
       label = esc(video.endedAt ? `Last watched · ${timeAgo(video.endedAt)}` : "Last watched");
     }
+    const devIcon = (d) => (d === "phone"
+      ? '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>'
+      : '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>');
+    const devPill = (video.device === "pc" || video.device === "phone")
+      ? `<span class="now-device">${devIcon(video.device)}${watching.item ? `on ${video.device === "phone" ? "Phone" : "PC"}` : video.device === "phone" ? "Phone" : "PC"}</span>`
+      : "";
+    const secondary = watching.item && watching.secondary?.title
+      ? `<span class="now-secondary">${devIcon(watching.secondary.device)}<span>${esc(`${watching.secondary.paused ? "Paused on" : "Also on"} ${watching.secondary.device === "phone" ? "Phone" : "PC"}: ${watching.secondary.title}`)}</span></span>`
+      : "";
     rows.push(`<div class="now-row now-video">
         ${video.thumb
           ? `<img class="cover" src="${esc(video.thumb)}" alt="" width="44" height="44" loading="lazy">`
           : `<span class="cover cover-empty">📺</span>`}
-        <span class="now-text"><span class="now-label">${label}</span><span class="now-title">${esc(video.title)}</span>${video.channel ? `<span class="now-sub">${esc(video.channel)}</span>` : ""}</span>
+        <span class="now-text"><span class="now-label-row"><span class="now-label">${label}</span>${devPill}</span><span class="now-title">${esc(video.title)}</span>${video.channel ? `<span class="now-sub">${esc(video.channel)}</span>` : ""}${secondary}</span>
       </div>`);
   }
   // The current song, or otherwise the last one played – however long ago that was.
@@ -2667,8 +2677,13 @@ function renderPage(c, origin, page) {
     .now-live:hover, .now-live:focus-visible { border-color: #ff4655; box-shadow: 0 14px 36px rgba(0, 0, 0, .38), 0 0 24px rgba(255, 70, 85, .24), inset 0 1px 0 rgba(255, 255, 255, .2); }
     .now-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
     .now-text > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .now-label { font-size: .7rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--accent); }
+    .now-label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .now-label { font-size: .7rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--accent); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     .now-label .vt { font-variant-numeric: tabular-nums; }
+    .now-device { display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 1px 7px; border-radius: 999px; font-size: .66rem; font-weight: 600; letter-spacing: .02em; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent); white-space: nowrap; }
+    .now-secondary { display: inline-flex; align-items: center; gap: 5px; margin-top: 2px; font-size: .72rem; opacity: .62; min-width: 0; }
+    .now-secondary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .now-secondary svg { flex: none; }
     .now-title { font-weight: 600; font-size: .95rem; }
     .now-sub { font-size: .8rem; opacity: .76; }
     .live-badge {

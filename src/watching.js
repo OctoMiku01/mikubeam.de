@@ -111,7 +111,22 @@ export function positionNow(item, now = Date.now()) {
 
 const sameVideo = (a, b) => Boolean(a && b && a.title === b.title && a.channel === b.channel);
 const isStale = (updated, now) => now - updated > STALE_MS;
-const asLast = (item, endedAt) => ({ title: item.title, channel: item.channel, thumb: item.thumb, endedAt });
+const asLast = (item, device, endedAt) => ({ title: item.title, channel: item.channel, thumb: item.thumb, device, endedAt });
+
+// Picks the winning live item between devices: playing beats paused, then newer start wins.
+function pickLive(rows, now) {
+  const active = [];
+  for (const row of rows) {
+    const data = JSON.parse(row.data);
+    const live = data.item && !data.item.music ? { ...data.item, device: row.device } : null;
+    if (live && !isStale(row.updated, now)) active.push(live);
+  }
+  active.sort((a, b) => {
+    if (Boolean(a.paused) !== Boolean(b.paused)) return a.paused ? 1 : -1;
+    return (b.start ?? 0) - (a.start ?? 0);
+  });
+  return { item: active[0] ?? null, secondary: active[1] ?? null };
+}
 
 // POST /api/watching from pc-presence / phone-presence:
 // { device: "pc" | "phone", item: { title, channel, start, thumb | thumbHash, position, duration, paused } | null }.
@@ -150,37 +165,40 @@ export async function saveWatching(request, env, fromDesktopProgram) {
   let last = prev.last ?? null;
   const stopped = prevRow && prev.item && !prev.item.music && !sameVideo(item, prev.item);
   const endedAt = prevRow && (isStale(prevRow.updated, now) ? prevRow.updated : now);
-  if (stopped && endedAt - (prev.item.start ?? endedAt) >= MIN_LAST_MS) last = asLast(prev.item, endedAt);
+  if (stopped && endedAt - (prev.item.start ?? endedAt) >= MIN_LAST_MS) last = asLast(prev.item, device, endedAt);
   await withTables(db, () => db.prepare(WRITE).bind(device, JSON.stringify({ item, last }), now).run());
-  return Response.json({ thumb: item?.thumb ?? null }, { headers: { "cache-control": "no-store" } });
+  const { results } = await withTables(db, () => db.prepare(READ_ALL).all());
+  const { item: active } = pickLive(results, now);
+  return Response.json({
+    thumb: item?.thumb ?? null,
+    activeDevice: active?.device ?? null,
+    activePaused: active ? Boolean(active.paused) : null,
+  }, { headers: { "cache-control": "no-store" } });
 }
 
 const thumbPath = (hash) => (hash ? `/watching/${hash}.jpg` : null);
 
-// { item: { title, channel, thumb, start, duration, position, paused, now } | null (watching right now),
-//   last: { title, channel, thumb, endedAt } | null }
+// { item: { title, channel, thumb, start, duration, position, paused, device, now } | null (watching right now),
+//   secondary: { title, channel, thumb, start, duration, position, paused, device, now } | null,
+//   last: { title, channel, thumb, device, endedAt } | null }
 export async function getWatching(env) {
   if (!env.PRESENCE_TOKEN || !env.DB) return null;
   const { results } = await withTables(env.DB, () => env.DB.prepare(READ_ALL).all());
   const now = Date.now();
-  let item = null;
+  const { item, secondary } = pickLive(results, now);
   let last = null;
   const later = (a, b) => (!b || a.endedAt > b.endedAt ? a : b);
   for (const row of results) {
     const data = JSON.parse(row.data);
     const live = data.item && !data.item.music ? data.item : null;
-    if (live && !isStale(row.updated, now)) {
-      // Something playing beats something paused (phone paused, PC playing), then the newer one.
-      if (!item || (item.paused && !live.paused) || (Boolean(item.paused) === Boolean(live.paused) && live.start > item.start)) item = live;
-    } else if (live && row.updated - (live.start ?? row.updated) >= MIN_LAST_MS) {
-      last = later(asLast(live, row.updated), last);
+    if ((!live || isStale(row.updated, now)) && live && row.updated - (live.start ?? row.updated) >= MIN_LAST_MS) {
+      last = later(asLast(live, row.device, row.updated), last);
     }
-    if (data.last) last = later(data.last, last);
+    if (data.last) last = later({ ...data.last, device: data.last.device ?? row.device }, last);
   }
   const withThumb = (v) => v && { ...v, thumb: thumbPath(v.thumb) };
-  // The live item carries its position as of now (now = the moment it was worked out).
-  const live = item && { ...withThumb(item), position: positionNow(item, now), now };
-  return { item: live, last: withThumb(last) };
+  const enrich = (v) => v && { ...withThumb(v), position: positionNow(v, now), now };
+  return { item: enrich(item), secondary: enrich(secondary), last: withThumb(last) };
 }
 
 // GET /watching/<hash>.jpg: a stored thumbnail. Its address changes with the image, so it is cached for good.

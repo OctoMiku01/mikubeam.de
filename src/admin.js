@@ -279,7 +279,7 @@ export const when = (ms) => (ms
   ? new Date(ms).toLocaleString("de-DE", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Berlin" })
   : "nie");
 
-export function adminPage(ui, { settings, passkeys, sessions, current, notice, error, areas, boxes, pauseHours, repos, fortnite, noticeDays }) {
+export function adminPage(ui, { settings, passkeys, sessions, current, notice, error, areas, boxes, pauseHours, repos, fortnite, noticeDays, hasPresenceToken }) {
   const { esc } = ui;
   const check = (name, value, checked, label, hint) =>
     `<label class="check"><input type="checkbox" name="${name}" value="${esc(value)}"${checked ? " checked" : ""}><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ""}</span></label>`;
@@ -389,6 +389,22 @@ export function adminPage(ui, { settings, passkeys, sessions, current, notice, e
         </p>` : ""}
       </section>
 
+      ${hasPresenceToken ? `<section class="auth-card">
+        <h2>Phone Presence einrichten</h2>
+        <p class="hint">Zeigt einen QR-Code für die Android-App (<code>phonepresence://setup</code>). Der Code wird erst beim Klick geladen und lokal hier auf dem Server als SVG erzeugt – das Token verlässt deine Verbindung nicht.</p>
+        <p class="row">
+          <button class="auth-btn secondary" type="button" id="presence-qr-btn">QR-Code anzeigen</button>
+          <button class="auth-btn secondary small" type="button" id="presence-qr-hide" hidden>Ausblenden</button>
+        </p>
+        <div id="presence-qr-box" hidden style="margin-top:12px">
+          <div style="display:flex;flex-direction:column;gap:10px;align-items:flex-start">
+            <div id="presence-qr-svg" style="background:#fff;padding:8px;border-radius:12px;line-height:0"></div>
+            <p class="hint" style="margin:0">Mit der Handy-Kamera scannen oder auf dem Handy <a id="presence-qr-link" href="#">direkt öffnen</a>. Die App fragt vor dem Speichern noch einmal nach.</p>
+          </div>
+        </div>
+        <p class="out" id="presence-qr-out"></p>
+      </section>` : ""}
+
       <section class="auth-card">
         <h2>Passkeys</h2>
         <ul class="auth-list">
@@ -470,6 +486,34 @@ document.getElementById("fortnite")?.addEventListener("click", async (e) => {
   } finally {
     button.disabled = false;
   }
+});
+document.getElementById("presence-qr-btn")?.addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  const out = document.getElementById("presence-qr-out");
+  const box = document.getElementById("presence-qr-box");
+  const hide = document.getElementById("presence-qr-hide");
+  btn.disabled = true;
+  out.className = "out";
+  out.textContent = "erzeugt QR-Code …";
+  try {
+    const res = await api("/admin/presence-setup");
+    document.getElementById("presence-qr-svg").innerHTML = res.svg;
+    document.getElementById("presence-qr-link").href = res.deepLink;
+    box.hidden = false;
+    hide.hidden = false;
+    out.textContent = "";
+  } catch (err) {
+    out.className = "out bad";
+    out.textContent = why(err);
+  } finally {
+    btn.disabled = false;
+  }
+});
+document.getElementById("presence-qr-hide")?.addEventListener("click", () => {
+  document.getElementById("presence-qr-box").hidden = true;
+  document.getElementById("presence-qr-svg").innerHTML = "";
+  document.getElementById("presence-qr-link").href = "#";
+  document.getElementById("presence-qr-hide").hidden = true;
 });
 document.getElementById("add").addEventListener("click", (e) => busy(e.currentTarget, async () => {
   say("Warte auf den Passkey …");

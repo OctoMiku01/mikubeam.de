@@ -17,6 +17,7 @@
 
 import { postToDiscord, webhookUrl } from "./watchdog.js";
 import { adminPage, loginPage, resetPage, statusPage } from "./admin.js";
+import { qrSvg } from "./qr.js";
 import { getStatus } from "./status.js";
 import { localOffset, USER_NAME } from "./music.js";
 import { linkRepo, refreshRepoNow } from "./github.js";
@@ -1020,6 +1021,7 @@ export async function handleAuth(request, env, ctx, ui) {
         pauseHours: PAUSE_HOURS,
         noticeDays: NOTICE_DAYS,
         repos: siteRepos(liveLinks.custom ? { ...config, links: liveLinks.links } : config),
+        hasPresenceToken: Boolean(env.PRESENCE_TOKEN),
         fortnite: config.fortnite?.name
           ? { updated: fortnite?.updated ?? null, error: fortnite?.error ?? null, runsOn: fortnite?.runsOn ?? true, infinite: fortnite?.infinite ?? null }
           : null,
@@ -1108,6 +1110,13 @@ export async function handleAuth(request, env, ctx, ui) {
       const body = await readJson(request);
       await deleteUploadedIcon(env, body.hash);
       return json({ ok: true });
+    }
+    if (pathname === "/admin/presence-setup") {
+      if (!(await getSession(request, env, ctx))) return json({ error: "Nicht angemeldet. Bitte die Seite neu laden." }, 401);
+      if (!env.PRESENCE_TOKEN) fail("Kein PRESENCE_TOKEN gesetzt.");
+      const siteUrl = url.origin;
+      const deepLink = `phonepresence://setup?url=${encodeURIComponent(siteUrl)}&token=${encodeURIComponent(env.PRESENCE_TOKEN)}`;
+      return json({ ok: true, url: siteUrl, deepLink, svg: qrSvg(deepLink) });
     }
     if (pathname.startsWith("/admin/refresh/") || pathname.startsWith("/admin/recap/")) {
       if (!(await getSession(request, env, ctx))) return json({ error: "Nicht angemeldet. Bitte die Seite neu laden." }, 401);
