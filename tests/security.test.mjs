@@ -90,14 +90,14 @@ test("SEC-01: serveCover blocks SVG, redirects, oversized files, and adds sandbo
   try {
     // SVG response must be rejected
     globalThis.fetch = async (url, init) => {
-      assert.equal(init.redirect, "error");
+      assert.equal(init.redirect, "manual");
       return new Response("<svg onload=alert(1)/>", { headers: { "content-type": "image/svg+xml" } });
     };
     const svgRes = await serveCover("https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg");
     assert.equal(svgRes.status, 404);
 
-    // Redirect error must return 404
-    globalThis.fetch = async () => { throw new TypeError("redirect error"); };
+    // 3xx redirect response (with redirect: "manual") must be rejected with 404
+    globalThis.fetch = async () => new Response(null, { status: 302, headers: { location: "https://evil.example/x.svg" } });
     const redirRes = await serveCover("https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg");
     assert.equal(redirRes.status, 404);
 
@@ -352,7 +352,7 @@ test("SEC-05 & SEC-10: worker.js CSP/safeUrl and lobbybot.js sanitization", () =
   const adminHeaders = pageHeaders("adminnonce456", { admin: true, imgSrc: "'self' data:" });
   assert.equal(adminHeaders["cache-control"], "no-store");
   assert.equal(adminHeaders["x-robots-tag"], "noindex");
-  assert.equal(adminHeaders["referrer-policy"], "no-referrer");
+  assert.equal(adminHeaders["referrer-policy"], "same-origin");
   assert.match(adminHeaders["content-security-policy"], /img-src 'self' data:;/);
 
   // LobbyBot COSMETIC_ID, safeFortniteImage & cleanStatus

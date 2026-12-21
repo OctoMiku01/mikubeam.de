@@ -546,8 +546,10 @@ export async function serveCover(src) {
   if (!src || !isCoverUrl(src)) return new Response("Not Found", { status: 404 });
   let res;
   try {
+    // Cloudflare Workers only supports "follow" and "manual" (not "error"); "manual" stops redirects
+    // and any 3xx response is rejected below by !res.ok.
     res = await fetch(src, {
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(5000),
       cf: { cacheTtl: COVER_TTL_S, cacheEverything: true },
     });

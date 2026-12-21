@@ -1846,7 +1846,7 @@ export function pageHeaders(nonce, { admin = false, imgSrc = "'self' data: https
     ...(admin ? { "x-robots-tag": "noindex" } : { vary: "Cookie" }),
     "x-content-type-options": "nosniff",
     "x-frame-options": "DENY",
-    "referrer-policy": admin ? "no-referrer" : "strict-origin-when-cross-origin",
+    "referrer-policy": admin ? "same-origin" : "strict-origin-when-cross-origin",
     "permissions-policy": "camera=(), microphone=(), geolocation=()",
     "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src ${imgSrc}; connect-src 'self'; form-action 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'`,
   };
