@@ -215,10 +215,12 @@ const LINKS_STYLE = `
   .link-item-head { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
   .link-item-title { font-weight: 600; font-size: .86rem; color: var(--accent); }
   .link-item-actions { display: flex; gap: 6px; align-items: center; }
-  .link-item-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
+  .link-item-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .link-item-grid input[type=text] { width: 100%; }
-  .icon-field { display: flex; gap: 6px; align-items: center; }
+  .link-item-grid .span-all { grid-column: 1 / -1; }
+  .icon-field { display: flex; gap: 6px; align-items: center; min-width: 0; }
   .icon-field input[type=text] { flex: 1 1 auto; min-width: 0; }
+  @media (max-width: 560px) { .link-item-grid { grid-template-columns: 1fr; } }
   .icon-preview {
     width: 34px; height: 34px; flex: 0 0 34px; border-radius: 9px;
     border: 1px solid var(--border); background: rgba(255, 255, 255, .06);
@@ -289,8 +291,8 @@ function renderUploadedIcons() {
   ).join("") + '</div>';
 }
 
-function iconFieldHtml(value) {
-  return '<div class="icon-field">'
+function iconFieldHtml(value, spanAll = false) {
+  return '<div class="icon-field' + (spanAll ? ' span-all' : '') + '">'
     + '<span class="icon-preview" data-preview="1">' + previewInner(value) + '</span>'
     + '<input type="text" data-k="icon" list="icon-hints" placeholder="Icon oder /icon/…" value="' + escAttr(value) + '">'
     + '<button class="auth-btn secondary small" type="button" data-upload="1" title="Eigenes Icon hochladen (SVG, PNG, WebP, JPEG)">Upload</button>'
@@ -324,7 +326,7 @@ function renderSocials() {
     + '<div class="link-item-grid">'
     + '<input type="text" data-k="label" placeholder="Label (z. B. GitHub)" value="' + escAttr(s.label) + '">'
     + '<input type="text" data-k="url" placeholder="https://…" value="' + escAttr(s.url) + '">'
-    + iconFieldHtml(s.icon)
+    + iconFieldHtml(s.icon, true)
     + '</div></li>').join("");
 }
 
@@ -338,7 +340,7 @@ function renderLinks() {
     return '<li class="link-item' + (isHeader ? " is-header" : "") + '" data-i="' + i + '">'
       + '<div class="link-item-head"><span class="link-item-title">' + (isHeader ? "Überschrift" : "Link") + '</span>' + renderRowControls(state.links, i, l.label || "Eintrag") + '</div>'
       + (isHeader
-        ? '<div class="link-item-grid"><input type="text" data-k="label" placeholder="Abschnittstitel (z. B. Projects)" value="' + escAttr(l.label) + '"></div>'
+        ? '<div class="link-item-grid"><input class="span-all" type="text" data-k="label" placeholder="Abschnittstitel (z. B. Projects)" value="' + escAttr(l.label) + '"></div>'
         : '<div class="link-item-grid">'
           + '<input type="text" data-k="label" placeholder="Label" value="' + escAttr(l.label) + '">'
           + '<input type="text" data-k="url" placeholder="https://… oder /mods" value="' + escAttr(l.url) + '">'
