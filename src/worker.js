@@ -23,7 +23,7 @@ import { fortniteYears as yearsOf, pastSeasonList, topSeasons, yearHash } from "
 // scripts/fortnite-years.mjs).
 import yearImageList from "./generated/fortnite-years.json";
 const yearImages = yearImageList.years ?? {};
-import { activeNotice, areaOf, getLinksConfig, getSession, getSettings, handleAuth, isAuthPath, needsLogin, safeNext, visitorFilter } from "./auth.js";
+import { activeNotice, areaOf, getLinksConfig, getSession, getSettings, handleAuth, isAuthPath, needsLogin, safeNext, serveIcon, visitorFilter } from "./auth.js";
 import { checkScrobbles } from "./watchdog.js";
 import { CHECK_MINUTE, SEND_HOUR as WEEKLY_HOUR, sendWeeklyRecap } from "./weekly.js";
 import { SEND_HOUR as MONTHLY_HOUR, sendMonthlyRecap } from "./monthly.js";
@@ -79,6 +79,7 @@ const worker = {
       return saveWatching(request, env, fromDesktopProgram);
     }
     if (pathname.startsWith("/watching/")) return serveThumb(pathname, env, ctx);
+    if (pathname.startsWith("/icon/")) return serveIcon(pathname, env, ctx);
     // EXPERIMENT: the lobby bot program's WebSocket (lobbybot.js).
     if (pathname === "/api/lobbybot") return lobbybotSocket(request, env);
     // Songs from the owner's scrobbler apps (ListenBrainz API). A new song's cover is looked up

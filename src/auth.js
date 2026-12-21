@@ -78,6 +78,7 @@ const SETUP = [
   "CREATE TABLE IF NOT EXISTS auth_sessions (hash TEXT PRIMARY KEY, device TEXT, created INTEGER NOT NULL, last_seen INTEGER NOT NULL, expires INTEGER NOT NULL)",
   "CREATE TABLE IF NOT EXISTS auth_tokens (hash TEXT PRIMARY KEY, purpose TEXT NOT NULL, expires INTEGER NOT NULL)",
   "CREATE TABLE IF NOT EXISTS site_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS uploaded_icons (hash TEXT PRIMARY KEY, ext TEXT NOT NULL, mime TEXT NOT NULL, data TEXT NOT NULL, name TEXT, added INTEGER NOT NULL)",
 ];
 
 // Runs a query; on first use of a fresh database the tables are created and it is tried once more.
@@ -790,15 +791,122 @@ async function resetLinksConfig(env) {
   linksCache = { value: null, at: Date.now() };
 }
 
+// ---------- uploaded link icons (D1 + Cache API, served at /icon/<hash>.<ext>) ----------
+
+const ICON_MAX_BYTES = 64 * 1024;
+const ICON_UPLOAD_BODY = 128 * 1024;
+const ICON_CACHE_HEADERS = {
+  "cache-control": "public, max-age=31536000, immutable",
+  "x-content-type-options": "nosniff",
+  "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'",
+};
+
+function bytesToBase64(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(bin);
+}
+
+function base64ToBytes(data) {
+  return Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+}
+
+function detectIconFormat(bytes) {
+  if (bytes.length >= 8
+    && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+    && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) {
+    return { ext: "png", mime: "image/png" };
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return { ext: "jpg", mime: "image/jpeg" };
+  }
+  if (bytes.length >= 12
+    && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46
+    && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) {
+    return { ext: "webp", mime: "image/webp" };
+  }
+  const text = decoder.decode(bytes).trim();
+  if (/^(<\?xml[\s\S]*?\?>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(text) && /<\/svg>\s*$/i.test(text)) {
+    if (/<script\b|<foreignObject\b|<!ENTITY\b|\bon[a-z]+\s*=|javascript:|vbscript:|data:text\/html/i.test(text)) {
+      fail("Das SVG enthält nicht erlaubte Elemente (z. B. Skripte oder Event-Handler).");
+    }
+    return { ext: "svg", mime: "image/svg+xml" };
+  }
+  return null;
+}
+
+const iconPath = (hash, ext) => `/icon/${hash}.${ext}`;
+
+export async function listUploadedIcons(env) {
+  if (!env.DB) return [];
+  try {
+    const { results } = await withTables(env.DB, () => env.DB.prepare("SELECT hash, ext, mime, name, added FROM uploaded_icons ORDER BY added DESC").all());
+    return results.map((r) => ({ ...r, path: iconPath(r.hash, r.ext) }));
+  } catch (err) {
+    console.warn(`List uploaded icons: ${err.message}`);
+    return [];
+  }
+}
+
+async function saveUploadedIcon(env, body) {
+  const raw = String(body?.dataUrl ?? body?.data ?? "").trim();
+  if (!raw) fail("Keine Bilddatei empfangen.");
+  const comma = raw.startsWith("data:") ? raw.indexOf(",") : -1;
+  const b64 = (comma >= 0 ? raw.slice(comma + 1) : raw).replace(/\s+/g, "");
+  if (!b64 || !/^[A-Za-z0-9+/]+=*$/.test(b64)) fail("Ungültige Bilddaten.");
+  let bytes;
+  try {
+    bytes = base64ToBytes(b64);
+  } catch {
+    fail("Bilddaten konnten nicht dekodiert werden.");
+  }
+  if (!bytes.length) fail("Die Datei ist leer.");
+  if (bytes.length > ICON_MAX_BYTES) fail("Icon zu groß (max. 64 KB).");
+  const format = detectIconFormat(bytes);
+  if (!format) fail("Nur SVG, PNG, WebP oder JPEG sind erlaubt.");
+  const hash = (await hashHex(bytes)).slice(0, 16);
+  const name = String(body?.name ?? "").replace(/[/\\]/g, "").replace(/\s+/g, " ").trim().slice(0, 80) || `${hash}.${format.ext}`;
+  const added = Date.now();
+  await withTables(env.DB, () => env.DB.prepare(
+    "INSERT OR IGNORE INTO uploaded_icons (hash, ext, mime, data, name, added) VALUES (?1, ?2, ?3, ?4, ?5, ?6)"
+  ).bind(hash, format.ext, format.mime, bytesToBase64(bytes), name, added).run());
+  const row = await env.DB.prepare("SELECT hash, ext, mime, name, added FROM uploaded_icons WHERE hash = ?1").bind(hash).first();
+  return row ? { ...row, path: iconPath(row.hash, row.ext) } : { hash, ext: format.ext, mime: format.mime, name, added, path: iconPath(hash, format.ext) };
+}
+
+async function deleteUploadedIcon(env, hash) {
+  const id = String(hash ?? "");
+  if (!/^[0-9a-f]{16}$/.test(id)) fail("Ungültige Icon-ID.");
+  await withTables(env.DB, () => env.DB.prepare("DELETE FROM uploaded_icons WHERE hash = ?1").bind(id).run());
+}
+
+export async function serveIcon(pathname, env, ctx) {
+  const match = /^\/icon\/([0-9a-f]{16})\.(svg|png|webp|jpg)$/.exec(pathname);
+  if (!match || !env.DB) return new Response("Not Found", { status: 404 });
+  const [, hash, ext] = match;
+  const cache = caches.default;
+  const key = new Request(`https://cache.mikubeam.internal/icon/${hash}.${ext}`);
+  const hit = await cache.match(key);
+  if (hit) return hit;
+  const row = await withTables(env.DB, () => env.DB.prepare("SELECT mime, data FROM uploaded_icons WHERE hash = ?1 AND ext = ?2").bind(hash, ext).first());
+  if (!row) return new Response("Not Found", { status: 404 });
+  const bytes = base64ToBytes(row.data);
+  const res = new Response(bytes, { headers: { "content-type": row.mime, ...ICON_CACHE_HEADERS } });
+  ctx?.waitUntil(cache.put(key, res.clone()));
+  return res;
+}
+
 // ---------- routes ----------
 
 export const isAuthPath = (pathname) =>
   pathname === "/login" || pathname.startsWith("/login/") || pathname.startsWith("/auth/") || pathname === "/admin" || pathname.startsWith("/admin/");
 
-async function readJson(request) {
-  if (Number(request.headers.get("content-length") || 0) > MAX_BODY) fail("Anfrage zu groß.");
+async function readJson(request, maxBytes = MAX_BODY) {
+  if (Number(request.headers.get("content-length") || 0) > maxBytes) fail("Anfrage zu groß.");
   const text = await request.text();
-  if (text.length > MAX_BODY) fail("Anfrage zu groß.");
+  if (text.length > maxBytes) fail("Anfrage zu groß.");
   try {
     return text ? JSON.parse(text) : {};
   } catch {
@@ -888,7 +996,8 @@ export async function handleAuth(request, env, ctx, ui) {
     }
     if (pathname === "/admin/links") {
       if (!session) return redirect(`/login?next=${encodeURIComponent("/admin/links")}`);
-      return ui.render(linksPage(ui, await getLinksConfig(env, config)));
+      const [linksData, icons] = await Promise.all([getLinksConfig(env, config), listUploadedIcons(env)]);
+      return ui.render(linksPage(ui, { ...linksData, icons }));
     }
     if (pathname === "/admin") {
       if (!session) return redirect(`/login?next=${encodeURIComponent("/admin")}`);
@@ -977,7 +1086,7 @@ export async function handleAuth(request, env, ctx, ui) {
       const body = await readJson(request);
       return json(await fortniteLive(env, { on: typeof body.on === "boolean" ? body.on : undefined, touch: body.touch === true }));
     }
-    // Live links editor: save custom socials/links to D1 or reset to config.json.
+    // Live links editor: save custom socials/links to D1, reset to config.json, or upload/delete custom icons.
     if (pathname === "/admin/links/save" || pathname === "/admin/links/reset") {
       if (!(await getSession(request, env, ctx))) return json({ error: "Nicht angemeldet. Bitte die Seite neu laden." }, 401);
       if (pathname === "/admin/links/reset") {
@@ -987,6 +1096,18 @@ export async function handleAuth(request, env, ctx, ui) {
       const body = await readJson(request);
       const saved = await saveLinksConfig(env, body);
       return json({ ok: true, ...saved });
+    }
+    if (pathname === "/admin/links/icon/upload") {
+      if (!(await getSession(request, env, ctx))) return json({ error: "Nicht angemeldet. Bitte die Seite neu laden." }, 401);
+      const body = await readJson(request, ICON_UPLOAD_BODY);
+      const icon = await saveUploadedIcon(env, body);
+      return json({ ok: true, icon });
+    }
+    if (pathname === "/admin/links/icon/delete") {
+      if (!(await getSession(request, env, ctx))) return json({ error: "Nicht angemeldet. Bitte die Seite neu laden." }, 401);
+      const body = await readJson(request);
+      await deleteUploadedIcon(env, body.hash);
+      return json({ ok: true });
     }
     if (pathname.startsWith("/admin/refresh/") || pathname.startsWith("/admin/recap/")) {
       if (!(await getSession(request, env, ctx))) return json({ error: "Nicht angemeldet. Bitte die Seite neu laden." }, 401);

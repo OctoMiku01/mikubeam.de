@@ -217,18 +217,84 @@ const LINKS_STYLE = `
   .link-item-actions { display: flex; gap: 6px; align-items: center; }
   .link-item-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
   .link-item-grid input[type=text] { width: 100%; }
+  .icon-field { display: flex; gap: 6px; align-items: center; }
+  .icon-field input[type=text] { flex: 1 1 auto; min-width: 0; }
+  .icon-preview {
+    width: 34px; height: 34px; flex: 0 0 34px; border-radius: 9px;
+    border: 1px solid var(--border); background: rgba(255, 255, 255, .06);
+    display: grid; place-items: center; overflow: hidden; color: var(--text);
+  }
+  .icon-preview .icon { width: 18px; height: 18px; display: block; object-fit: contain; }
+  .icon-preview .icon.brand { background-color: currentColor; -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat; }
+  .icon-preview-empty { font-size: .8rem; opacity: .45; }
+  .uploaded-icons-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin-top: 10px; }
+  .uploaded-icon-card {
+    display: flex; gap: 10px; align-items: center; padding: 10px 12px;
+    border-radius: 12px; background: rgba(6, 10, 18, .38); border: 1px solid var(--border);
+  }
+  .uploaded-icon-meta { flex: 1 1 auto; min-width: 0; }
+  .uploaded-icon-name { display: block; font-weight: 600; font-size: .84rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .uploaded-icon-path { display: block; font-size: .74rem; opacity: .65; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .link-editor-bar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
 `;
 
 const LINKS_SCRIPT = String.raw`
-const state = window.__LINKS_INIT__ || { socials: [], links: [], custom: false };
+const state = window.__LINKS_INIT__ || { socials: [], links: [], custom: false, icons: [] };
 const socialsEl = document.getElementById("socials-list");
 const linksEl = document.getElementById("links-list");
+const iconsEl = document.getElementById("uploaded-icons-list");
+const hintsEl = document.getElementById("icon-hints");
+const fileInput = document.getElementById("icon-file-input");
 const sourceTag = document.getElementById("source-tag");
 const resetBtn = document.getElementById("reset-links");
+const DEFAULT_HINTS = ["github", "x", "reddit", "discord", "fluxer", "steam", "youtube", "youtubemusic", "tiktok", "twitch", "package", "/icons/vrchat.svg", "/icons/nintendo.svg", "/icons/medal.png"];
+let uploadTarget = null;
 
 function escAttr(v) {
   return String(v ?? "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function previewInner(icon) {
+  const s = String(icon ?? "").trim();
+  if (!s) return '<span class="icon-preview-empty" aria-hidden="true">·</span>';
+  if (/^(https?:\/\/|\/)/.test(s)) {
+    const clean = s.replace(/['"()\\\s]/g, "");
+    if (/\.svg($|\?|#)/i.test(clean)) {
+      return '<span class="icon brand" style="--icon:url(\'' + escAttr(clean) + '\')" aria-hidden="true"></span>';
+    }
+    return '<img class="icon" src="' + escAttr(clean) + '" alt="" aria-hidden="true">';
+  }
+  return '<span class="icon-preview-empty" aria-hidden="true">★</span>';
+}
+
+function renderHints() {
+  const all = [...state.icons.map((ic) => ic.path), ...DEFAULT_HINTS];
+  hintsEl.innerHTML = all.map((v) => '<option value="' + escAttr(v) + '">').join("");
+}
+
+function renderUploadedIcons() {
+  if (!state.icons.length) {
+    iconsEl.innerHTML = '<p class="hint">Noch keine eigenen Icons hochgeladen. Erlaubt: SVG, PNG, WebP, JPEG (max. 64 KB).</p>';
+    return;
+  }
+  iconsEl.innerHTML = '<div class="uploaded-icons-grid">' + state.icons.map((ic) =>
+    '<div class="uploaded-icon-card">'
+    + '<span class="icon-preview">' + previewInner(ic.path) + '</span>'
+    + '<span class="uploaded-icon-meta">'
+    + '<span class="uploaded-icon-name" title="' + escAttr(ic.name || ic.path) + '">' + escAttr(ic.name || ic.path) + '</span>'
+    + '<code class="uploaded-icon-path" title="' + escAttr(ic.path) + '">' + escAttr(ic.path) + '</code>'
+    + '</span>'
+    + '<button class="auth-btn danger small" type="button" data-del-icon="' + escAttr(ic.hash) + '">Entfernen</button>'
+    + '</div>'
+  ).join("") + '</div>';
+}
+
+function iconFieldHtml(value) {
+  return '<div class="icon-field">'
+    + '<span class="icon-preview" data-preview="1">' + previewInner(value) + '</span>'
+    + '<input type="text" data-k="icon" list="icon-hints" placeholder="Icon oder /icon/…" value="' + escAttr(value) + '">'
+    + '<button class="auth-btn secondary small" type="button" data-upload="1" title="Eigenes Icon hochladen (SVG, PNG, WebP, JPEG)">Upload</button>'
+    + '</div>';
 }
 
 function moveItem(list, index, delta) {
@@ -258,7 +324,7 @@ function renderSocials() {
     + '<div class="link-item-grid">'
     + '<input type="text" data-k="label" placeholder="Label (z. B. GitHub)" value="' + escAttr(s.label) + '">'
     + '<input type="text" data-k="url" placeholder="https://…" value="' + escAttr(s.url) + '">'
-    + '<input type="text" data-k="icon" list="icon-hints" placeholder="Icon (z. B. github oder /icons/vrchat.svg)" value="' + escAttr(s.icon) + '">'
+    + iconFieldHtml(s.icon)
     + '</div></li>').join("");
 }
 
@@ -276,7 +342,7 @@ function renderLinks() {
         : '<div class="link-item-grid">'
           + '<input type="text" data-k="label" placeholder="Label" value="' + escAttr(l.label) + '">'
           + '<input type="text" data-k="url" placeholder="https://… oder /mods" value="' + escAttr(l.url) + '">'
-          + '<input type="text" data-k="icon" list="icon-hints" placeholder="Icon (optional)" value="' + escAttr(l.icon) + '">'
+          + iconFieldHtml(l.icon)
           + '<input type="text" data-k="description" placeholder="Beschreibung (optional)" value="' + escAttr(l.description) + '">'
           + '</div>')
       + '</li>';
@@ -289,10 +355,54 @@ function updateSource() {
 }
 
 function renderAll() {
+  renderHints();
+  renderUploadedIcons();
   renderSocials();
   renderLinks();
   updateSource();
 }
+
+function pickUpload(target) {
+  uploadTarget = target;
+  fileInput.value = "";
+  fileInput.click();
+}
+
+function readDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("Datei konnte nicht gelesen werden."));
+    reader.readAsDataURL(file);
+  });
+}
+
+fileInput.addEventListener("change", async () => {
+  const file = fileInput.files && fileInput.files[0];
+  const target = uploadTarget;
+  uploadTarget = null;
+  if (!file) return;
+  if (file.size > 64 * 1024) {
+    say("Icon zu groß (max. 64 KB).", true);
+    return;
+  }
+  try {
+    say("Lädt Icon hoch …");
+    const dataUrl = await readDataUrl(file);
+    const res = await api("/admin/links/icon/upload", { name: file.name, dataUrl });
+    const icon = res.icon;
+    if (!state.icons.some((ic) => ic.hash === icon.hash)) state.icons.unshift(icon);
+    if (target && target.list[target.index]) {
+      target.list[target.index].icon = icon.path;
+      say("Icon hochgeladen und eingesetzt – jetzt noch „Speichern“ klicken.");
+    } else {
+      say("Icon hochgeladen: " + icon.path);
+    }
+    renderAll();
+  } catch (err) {
+    say(why(err), true);
+  }
+});
 
 function bindList(el, list) {
   el.addEventListener("input", (e) => {
@@ -300,18 +410,37 @@ function bindList(el, list) {
     const k = e.target.dataset.k;
     if (!li || !k) return;
     list[Number(li.dataset.i)][k] = e.target.value;
+    if (k === "icon") {
+      const p = li.querySelector("[data-preview]");
+      if (p) p.innerHTML = previewInner(e.target.value);
+    }
   });
   el.addEventListener("click", (e) => {
     const li = e.target.closest("li[data-i]");
     if (!li) return;
     const i = Number(li.dataset.i);
     if (e.target.dataset.move) moveItem(list, i, Number(e.target.dataset.move));
+    if (e.target.dataset.upload) pickUpload({ list, index: i });
     if (e.target.dataset.del) {
       list.splice(i, 1);
       renderAll();
     }
   });
 }
+
+iconsEl.addEventListener("click", (e) => {
+  const hash = e.target.dataset.delIcon;
+  if (!hash) return;
+  if (!confirm("Dieses hochgeladene Icon wirklich löschen?")) return;
+  busy(e.target, async () => {
+    await api("/admin/links/icon/delete", { hash });
+    state.icons = state.icons.filter((ic) => ic.hash !== hash);
+    renderAll();
+    say("Icon gelöscht.");
+  });
+});
+
+document.getElementById("upload-icon-btn").addEventListener("click", () => pickUpload(null));
 
 bindList(socialsEl, state.socials);
 bindList(linksEl, state.links);
@@ -354,8 +483,8 @@ resetBtn.addEventListener("click", (e) => {
 renderAll();
 `;
 
-export function linksPage(ui, { socials, links, custom }) {
-  const initJson = JSON.stringify({ socials, links, custom }).replace(/</g, "\\u003c");
+export function linksPage(ui, { socials, links, custom, icons = [] }) {
+  const initJson = JSON.stringify({ socials, links, custom, icons }).replace(/</g, "\\u003c");
   const base = page(ui, {
     path: "/admin/links",
     title: "Links",
@@ -363,22 +492,8 @@ export function linksPage(ui, { socials, links, custom }) {
     ${back(ui, anim, "/admin", "Verwaltung")}
     <h1${anim()}>Links</h1>
     <div class="auth"${anim()}>
-      <datalist id="icon-hints">
-        <option value="github">
-        <option value="x">
-        <option value="reddit">
-        <option value="discord">
-        <option value="fluxer">
-        <option value="steam">
-        <option value="youtube">
-        <option value="youtubemusic">
-        <option value="tiktok">
-        <option value="twitch">
-        <option value="package">
-        <option value="/icons/vrchat.svg">
-        <option value="/icons/nintendo.svg">
-        <option value="/icons/medal.png">
-      </datalist>
+      <input type="file" id="icon-file-input" accept="image/svg+xml,image/png,image/webp,image/jpeg,.svg,.png,.webp,.jpg,.jpeg" hidden>
+      <datalist id="icon-hints"></datalist>
       <section class="auth-card">
         <div class="link-editor-bar">
           <span class="tag" id="source-tag"></span>
@@ -403,6 +518,14 @@ export function linksPage(ui, { socials, links, custom }) {
           <button class="auth-btn secondary small" type="button" id="add-link">+ Link hinzufügen</button>
           <button class="auth-btn secondary small" type="button" id="add-header">+ Überschrift hinzufügen</button>
         </p>
+      </section>
+      <section class="auth-card">
+        <div class="link-editor-bar">
+          <h2 style="margin:0">Hochgeladene Icons</h2>
+          <button class="auth-btn secondary small" type="button" id="upload-icon-btn">+ Icon hochladen</button>
+        </div>
+        <p class="hint">Eigene SVGs werden automatisch wie die anderen Icons eingefärbt; PNG, WebP und JPEG behalten ihre Originalfarben. Du kannst Icons auch direkt per <strong>Upload</strong> in einer Zeile einsetzen.</p>
+        <div id="uploaded-icons-list"></div>
       </section>
     </div>
     ${ui.renderFooter(ui.config, anim)}`,
