@@ -133,9 +133,14 @@ function equalBytes(a, b) {
   return diff === 0;
 }
 
-class AuthError extends Error {}
-const fail = (message) => {
-  throw new AuthError(message);
+class AuthError extends Error {
+  constructor(message, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+const fail = (message, status = 400) => {
+  throw new AuthError(message, status);
 };
 
 function readCookie(request, name) {
@@ -388,7 +393,7 @@ async function createSession(env, request) {
 // ---------- WebAuthn ----------
 
 // Minimal CBOR reader (definite lengths only, which is what authenticators send).
-function readCbor(bytes, start = 0) {
+export function readCbor(bytes, start = 0) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let pos = start;
   const need = (n) => {
@@ -424,8 +429,8 @@ function readCbor(bytes, start = 0) {
       case 1: return -1 - n;
       case 2: { need(n); const v = bytes.subarray(pos, pos + n); pos += n; return v; }
       case 3: { need(n); const v = decoder.decode(bytes.subarray(pos, pos + n)); pos += n; return v; }
-      case 4: { const a = []; for (let i = 0; i < n; i++) a.push(item(depth + 1)); return a; }
-      case 5: { const m = new Map(); for (let i = 0; i < n; i++) { const k = item(depth + 1); m.set(k, item(depth + 1)); } return m; }
+      case 4: { if (n > bytes.length - pos) fail("Ungültige Passkey-Daten (CBOR-Länge)."); const a = []; for (let i = 0; i < n; i++) a.push(item(depth + 1)); return a; }
+      case 5: { if (n * 2 > bytes.length - pos) fail("Ungültige Passkey-Daten (CBOR-Länge)."); const m = new Map(); for (let i = 0; i < n; i++) { const k = item(depth + 1); m.set(k, item(depth + 1)); } return m; }
       default: return item(depth + 1); // tag: just the tagged value
     }
   };
@@ -453,18 +458,27 @@ function parseAuthData(bytes) {
 }
 
 // COSE public key → { alg, jwk } for WebCrypto.
-function coseToJwk(key) {
+export function coseToJwk(key) {
   if (!(key instanceof Map)) fail("Ungültiger Schlüssel.");
   const kty = key.get(1);
   const alg = key.get(3);
+  const isBytes = (v, min, max = min) => v instanceof Uint8Array && v.length >= min && v.length <= max;
   if (kty === 2 && alg === -7 && key.get(-1) === 1) {
-    return { alg, jwk: { kty: "EC", crv: "P-256", x: b64url(key.get(-2)), y: b64url(key.get(-3)) } };
+    const x = key.get(-2);
+    const y = key.get(-3);
+    if (!isBytes(x, 32) || !isBytes(y, 32)) fail("Ungültiger Schlüssel.");
+    return { alg, jwk: { kty: "EC", crv: "P-256", x: b64url(x), y: b64url(y) } };
   }
   if (kty === 1 && (alg === -8 || alg === -19) && key.get(-1) === 6) {
-    return { alg: -8, jwk: { kty: "OKP", crv: "Ed25519", x: b64url(key.get(-2)) } };
+    const x = key.get(-2);
+    if (!isBytes(x, 32)) fail("Ungültiger Schlüssel.");
+    return { alg: -8, jwk: { kty: "OKP", crv: "Ed25519", x: b64url(x) } };
   }
   if (kty === 3 && alg === -257) {
-    return { alg, jwk: { kty: "RSA", n: b64url(key.get(-1)), e: b64url(key.get(-2)), alg: "RS256" } };
+    const n = key.get(-1);
+    const e = key.get(-2);
+    if (!isBytes(n, 256, 1024) || !isBytes(e, 1, 16)) fail("Ungültiger Schlüssel.");
+    return { alg, jwk: { kty: "RSA", n: b64url(n), e: b64url(e), alg: "RS256" } };
   }
   fail("Dieser Passkey-Typ wird nicht unterstützt.");
 }
@@ -475,28 +489,44 @@ const ALGORITHMS = {
   [-257]: { importAs: { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, verifyAs: { name: "RSASSA-PKCS1-v1_5" } },
 };
 
-function importPublicKey(jwk, alg) {
+async function importPublicKey(jwk, alg) {
   const a = ALGORITHMS[alg];
   if (!a) fail("Dieser Passkey-Typ wird nicht unterstützt.");
-  return crypto.subtle.importKey("jwk", jwk, a.importAs, false, ["verify"]);
+  try {
+    return await crypto.subtle.importKey("jwk", jwk, a.importAs, false, ["verify"]);
+  } catch {
+    fail("Ungültiger Schlüssel.");
+  }
 }
 
 // ECDSA signatures come DER-encoded; WebCrypto wants r and s as two 32-byte numbers.
-function derToRaw(sig) {
-  if (sig[0] !== 0x30) fail("Ungültige Signatur.");
-  let pos = sig[1] & 0x80 ? 2 + (sig[1] & 0x7f) : 2;
+export function derToRaw(sig) {
+  if (!(sig instanceof Uint8Array) || sig.length < 8 || sig[0] !== 0x30) fail("Ungültige Signatur.");
+  let pos = 1;
+  let seqLen = sig[pos++];
+  if (seqLen & 0x80) {
+    const n = seqLen & 0x7f;
+    if (!n || n > 2 || pos + n > sig.length) fail("Ungültige Signatur.");
+    seqLen = 0;
+    for (let i = 0; i < n; i++) seqLen = (seqLen << 8) | sig[pos++];
+  }
+  if (pos + seqLen !== sig.length) fail("Ungültige Signatur.");
   const int = () => {
-    if (sig[pos++] !== 0x02) fail("Ungültige Signatur.");
+    if (pos + 2 > sig.length || sig[pos++] !== 0x02) fail("Ungültige Signatur.");
     const len = sig[pos++];
+    if (!len || pos + len > sig.length) fail("Ungültige Signatur.");
     let v = sig.subarray(pos, pos + len);
     pos += len;
-    while (v.length > 32 && v[0] === 0) v = v.subarray(1);
-    if (v.length > 32) fail("Ungültige Signatur.");
+    if (v[0] & 0x80) fail("Ungültige Signatur.");
+    if (v.length > 1 && v[0] === 0) v = v.subarray(1);
+    if (!v.length || v.length > 32) fail("Ungültige Signatur.");
     const out = new Uint8Array(32);
     out.set(v, 32 - v.length);
     return out;
   };
-  return concat(int(), int());
+  const raw = concat(int(), int());
+  if (pos !== sig.length) fail("Ungültige Signatur.");
+  return raw;
 }
 
 // Checks clientDataJSON (type, origin, our signed challenge) and returns the challenge token.
@@ -569,10 +599,16 @@ async function finishLogin(env, request, url, body) {
 }
 
 // A grant from the setup secret or a reset link: { mode, token, e } or null.
-const readGrant = (db, request) => {
+// Also rejects grants already recorded in auth_tokens so a spent grant can't read registerOptions.
+async function readGrant(db, request) {
   const token = readCookie(request, GRANT_COOKIE);
-  return token ? unsign(db, token, "grant").then((p) => (p ? { ...p, token } : null)) : null;
-};
+  if (!token) return null;
+  const payload = await unsign(db, token, "grant");
+  if (!payload) return null;
+  const hash = await hashHex(token);
+  const used = await withTables(db, () => db.prepare("SELECT 1 FROM auth_tokens WHERE hash = ?1").bind(hash).first());
+  return used ? null : { ...payload, token };
+}
 
 async function registerOptions(env, url, config) {
   const db = env.DB;
@@ -628,12 +664,47 @@ async function finishRegistration(env, request, url, body, grant) {
 
 // ---------- setup secret and reset link ----------
 
-async function checkSetupSecret(env, secret) {
+const SETUP_WINDOW_MS = 15 * 60 * 1000;
+const SETUP_MAX_FAILS = 5;
+
+async function checkSetupSecret(env, url, secret, ctx) {
   const expected = String(env.AUTH_SETUP_TOKEN ?? "");
   if (expected.length < 16) fail("Kein Setup-Secret eingerichtet (AUTH_SETUP_TOKEN, mindestens 16 Zeichen).");
+  const db = env.DB;
+  const now = Date.now();
+  let state = { count: 0, since: now, alerted: 0 };
+  try {
+    const raw = await withTables(db, () => db.prepare("SELECT value FROM site_settings WHERE key = 'setup-fail'").first("value"));
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && now - Number(parsed.since || 0) < SETUP_WINDOW_MS) {
+        state = { count: Number(parsed.count) || 0, since: Number(parsed.since) || now, alerted: Number(parsed.alerted) || 0 };
+      }
+    }
+  } catch {}
+  if (state.count >= SETUP_MAX_FAILS) {
+    fail("Zu viele Fehlversuche. Bitte 15 Minuten warten.", 429);
+  }
   // Compare digests so the time taken doesn't depend on how much of the secret was right.
   const [a, b] = await Promise.all([sha256(String(secret ?? "")), sha256(expected)]);
-  if (!crypto.subtle.timingSafeEqual(a, b)) fail("Setup-Secret falsch.");
+  if (!crypto.subtle.timingSafeEqual(a, b)) {
+    state.count += 1;
+    const shouldAlert = state.count >= 3 && (!state.alerted || now - state.alerted >= SETUP_WINDOW_MS);
+    if (shouldAlert) state.alerted = now;
+    await withTables(db, () => db.prepare(
+      "INSERT INTO site_settings (key, value) VALUES ('setup-fail', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+    ).bind(JSON.stringify(state)).run()).catch(() => {});
+    const webhook = shouldAlert ? webhookUrl(env) : null;
+    if (webhook) {
+      const alert = postToDiscord(webhook, `⚠️ **Fehlgeschlagene Setup-Secret-Versuche auf ${url.hostname}** (${state.count} in den letzten 15 Minuten).`, "Setup secret alert").catch(() => {});
+      if (ctx) ctx.waitUntil(alert);
+      else await alert;
+    }
+    fail("Setup-Secret falsch.");
+  }
+  if (state.count > 0) {
+    await db.prepare("DELETE FROM site_settings WHERE key = 'setup-fail'").run().catch(() => {});
+  }
 }
 
 const grantCookie = async (db, mode) =>
@@ -678,7 +749,7 @@ const siteRepos = (config) => [...new Set((config.links ?? []).map(linkRepo).fil
 // /admin/music: the listening history page of scripts/fix-ui.mjs, run in the browser. Its modules
 // are copied to /generated/fix/ at build time (scripts/admin-assets.mjs); they read and change the
 // history through /1/admin/… with the login cookie and ask VocaDB / MusicBrainz directly.
-function musicFixPage() {
+function musicFixPage(origin) {
   const nonce = b64url(random(16));
   const html = fixPage({
     nonce,
@@ -701,8 +772,10 @@ async function call(name, body = {}) {
       "cache-control": "no-store",
       "x-robots-tag": "noindex",
       "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY",
       "referrer-policy": "no-referrer",
-      "content-security-policy": `default-src 'none'; script-src 'self' 'nonce-${nonce}'; connect-src 'self' https://vocadb.net https://musicbrainz.org; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+      "permissions-policy": "camera=(), microphone=(), geolocation=()",
+      "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}' ${origin}/generated/fix/; connect-src 'self' https://vocadb.net https://musicbrainz.org; style-src 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
     },
   });
 }
@@ -799,7 +872,8 @@ const ICON_UPLOAD_BODY = 128 * 1024;
 const ICON_CACHE_HEADERS = {
   "cache-control": "public, max-age=31536000, immutable",
   "x-content-type-options": "nosniff",
-  "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'",
+  "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+  "cross-origin-resource-policy": "same-origin",
 };
 
 function bytesToBase64(bytes) {
@@ -814,7 +888,7 @@ function base64ToBytes(data) {
   return Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
 }
 
-function detectIconFormat(bytes) {
+export function detectIconFormat(bytes) {
   if (bytes.length >= 8
     && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
     && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) {
@@ -830,8 +904,8 @@ function detectIconFormat(bytes) {
   }
   const text = decoder.decode(bytes).trim();
   if (/^(<\?xml[\s\S]*?\?>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(text) && /<\/svg>\s*$/i.test(text)) {
-    if (/<script\b|<foreignObject\b|<!ENTITY\b|\bon[a-z]+\s*=|javascript:|vbscript:|data:text\/html/i.test(text)) {
-      fail("Das SVG enthält nicht erlaubte Elemente (z. B. Skripte oder Event-Handler).");
+    if (/<!DOCTYPE|<!ENTITY|<!\[CDATA\[|<(?:[a-z0-9_-]+:)?(?:script|foreignObject|iframe|object|embed|animate|set|handler)\b|\bon[a-z]+\s*=|\b(?:xlink:)?href\s*=|url\s*\(|javascript:|vbscript:|data:text\/html/i.test(text)) {
+      fail("Das SVG enthält nicht erlaubte Elemente (z. B. Skripte, Referenzen oder Event-Handler).");
     }
     return { ext: "svg", mime: "image/svg+xml" };
   }
@@ -984,7 +1058,7 @@ export async function handleAuth(request, env, ctx, ui) {
     }
     if (pathname === "/admin/music") {
       if (!session) return redirect(`/login?next=${encodeURIComponent("/admin/music")}`);
-      return musicFixPage();
+      return musicFixPage(url.origin);
     }
     if (pathname === "/admin/covers") {
       if (!session) return redirect(`/login?next=${encodeURIComponent("/admin/covers")}`);
@@ -1031,8 +1105,11 @@ export async function handleAuth(request, env, ctx, ui) {
   }
 
   if (request.method !== "POST") return new Response("Method Not Allowed", { status: 405 });
-  // Cookies are SameSite=Lax already; checking Origin as well keeps other sites out of every action.
-  if (request.headers.get("origin") !== url.origin) return new Response("Forbidden", { status: 403 });
+  // Cookies are SameSite=Lax already; checking Origin + Sec-Fetch-Site keeps other sites out of every action.
+  const secFetchSite = request.headers.get("sec-fetch-site");
+  if (request.headers.get("origin") !== url.origin || (secFetchSite && secFetchSite !== "same-origin")) {
+    return new Response("Forbidden", { status: 403 });
+  }
 
   try {
     // ----- JSON actions of the login and reset pages -----
@@ -1044,7 +1121,7 @@ export async function handleAuth(request, env, ctx, ui) {
     }
     if (pathname === "/auth/setup") {
       const body = await readJson(request);
-      await checkSetupSecret(env, body.secret);
+      await checkSetupSecret(env, url, body.secret, ctx);
       return json({ ok: true }, 200, [await grantCookie(env.DB, "setup")]);
     }
     if (pathname === "/auth/reset/request") {
@@ -1255,7 +1332,7 @@ export async function handleAuth(request, env, ctx, ui) {
     }
     return new Response("Not Found", { status: 404 });
   } catch (err) {
-    if (err instanceof AuthError) return json({ error: err.message }, 400);
+    if (err instanceof AuthError) return json({ error: err.message }, err.status || 400);
     console.warn(`Auth ${pathname}: ${err.message}`);
     return json({ error: "Interner Fehler. Bitte später noch einmal versuchen." }, 500);
   }

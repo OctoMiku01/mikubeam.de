@@ -37,7 +37,8 @@ for (let i = 0; i < argv.length; i++) {
   else args.push(argv[i]);
 }
 const site = String(flags.get("--url") ?? "https://mikubeam.de").replace(/\/+$/, "");
-const token = process.env.SCROBBLE_TOKEN;
+const token = process.env.MUSIC_ADMIN_TOKEN || process.env.SCROBBLE_TOKEN;
+const safeTerm = (s) => String(s ?? "").replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
 const [command, ...rest] = args;
 
 const USAGE = `Usage: node scripts/listens.mjs <command>
@@ -84,11 +85,11 @@ async function printLookup(s, query, siteSongs) {
   const own = (o) => o.artist.toLowerCase() === s.artist.toLowerCase() && o.track.toLowerCase() === s.track.toLowerCase();
   const { candidates, errors } = await lookupSong({ ...query, siteSongs: (siteSongs ?? []).filter((o) => !own(o)) });
   for (const c of candidates) {
-    console.log(`      ${c.source} (${c.how}): ${c.artist} – ${c.title}${c.note ? `  [${c.note}]` : ""}  ${c.url}`);
+    console.log(safeTerm(`      ${c.source} (${c.how}): ${c.artist} – ${c.title}${c.note ? `  [${c.note}]` : ""}  ${c.url ?? ""}`));
     const cmd = fixCommand(s.artist, s.track, { title: c.title, artist: c.artist });
-    if (cmd) console.log(`        ${cmd}`);
+    if (cmd) console.log(safeTerm(`        ${cmd}`));
   }
-  if (!candidates.length) console.log(`      VocaDB / MusicBrainz: nothing found${errors.length ? ` (${errors.join("; ")})` : ""}`);
+  if (!candidates.length) console.log(safeTerm(`      VocaDB / MusicBrainz: nothing found${errors.length ? ` (${errors.join("; ")})` : ""}`));
 }
 
 async function suspicious({ all = false, lookup = false } = {}) {
@@ -101,9 +102,9 @@ async function suspicious({ all = false, lookup = false } = {}) {
   for (const s of shown) {
     const l = s.last;
     const sent = l.sentArtist !== l.artist || l.sentTrack !== l.track ? `   (sent as: ${l.sentArtist} – ${l.sentTrack})` : "";
-    console.log(`\n  ${s.listens}×  last ${when(l.played)}  ${s.artist} – ${s.track}${sent}`);
-    console.log(`      ${s.reasons.join("; ")}`);
-    if (s.command) console.log(`      ${s.command}`);
+    console.log(`\n  ${safeTerm(`${s.listens}×  last ${when(l.played)}  ${s.artist} – ${s.track}${sent}`)}`);
+    console.log(`      ${safeTerm(s.reasons.join("; "))}`);
+    if (s.command) console.log(`      ${safeTerm(s.command)}`);
     if (lookup) await printLookup(s, lookupQuery(s), siteSongs);
   }
   if (found.length > shown.length) console.log(`\n  … and ${found.length - shown.length} more (--all shows every one)`);

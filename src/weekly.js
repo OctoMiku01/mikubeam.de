@@ -119,12 +119,23 @@ function finishedYear(monday, sunday) {
   return null;
 }
 
-// Song and artist names come from video titles: keep them short and make Discord show them as
-// typed instead of reading * _ ~ ` | [ ] as formatting.
+// Song and artist names come from video titles: keep them short, defang bare URLs, and make
+// Discord show them as typed instead of reading * _ ~ ` | [ ] or leading > as formatting.
 export const name = (s) => {
-  const text = String(s ?? "").trim();
+  const text = String(s ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").trim();
   const short = text.length > 80 ? `${text.slice(0, 79)}…` : text;
-  return short.replace(/[\\*_~`|[\]]/g, "\\$&");
+  return short
+    .replace(/:\/\//g, ":\u200b//")
+    .replace(/[\\*_~`|[\]]/g, "\\$&")
+    .replace(/^>/, "\\>");
+};
+// Discord rejects embed fields over 1024 characters with HTTP 400; trim cleanly at line/char boundary.
+export const capField = (value, max = 1024) => {
+  const s = String(value ?? "");
+  if (s.length <= max) return s;
+  const cut = s.slice(0, max - 1);
+  const nl = cut.lastIndexOf("\n");
+  return `${nl > max * 0.6 ? cut.slice(0, nl) : cut}…`;
 };
 export const plays = (n) => `${n} play${n === 1 ? "" : "s"}`;
 const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -146,11 +157,11 @@ export function overview(totals, previous, than) {
 // Embed fields shared by the weekly and the monthly recap.
 export const topSongsField = (songs) => ({
   name: "Top songs",
-  value: songs.map((s, i) => `${i + 1}. **${name(s.track)}** – ${name(s.artist)} (${s.plays})`).join("\n"),
+  value: capField(songs.map((s, i) => `${i + 1}. **${name(s.track)}** – ${name(s.artist)} (${s.plays})`).join("\n")),
 });
 export const topArtistsField = (artists) => ({
   name: "Top artists",
-  value: artists.map((a, i) => `${i + 1}. **${name(a.artist)}** (${a.plays})`).join("\n"),
+  value: capField(artists.map((a, i) => `${i + 1}. **${name(a.artist)}** (${a.plays})`).join("\n")),
   inline: true,
 });
 export function newFindsField(newSongs, newArtists) {
@@ -164,9 +175,9 @@ export function newFindsField(newSongs, newArtists) {
 // Miku 30 · GUMI 9"; null while no voice is known.
 export function voicesField(voices) {
   if (!voices?.length) return null;
-  const value = voices.length === 1
+  const value = capField(voices.length === 1
     ? `**${name(voices[0].voice)}** (${plays(voices[0].plays)})`
-    : voices.map((v, i) => (i ? `${name(v.voice)} ${v.plays}` : `**${name(v.voice)}** ${v.plays}`)).join(" · ");
+    : voices.map((v, i) => (i ? `${name(v.voice)} ${v.plays}` : `**${name(v.voice)}** ${v.plays}`)).join(" · "));
   return { name: voices.length === 1 ? "🎤 Top voice" : "🎤 Top voices", value };
 }
 

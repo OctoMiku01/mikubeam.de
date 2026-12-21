@@ -7,7 +7,8 @@
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "banner": "node scripts/banner.mjs",
-    "assets": "node scripts/assets.mjs"
+    "assets": "node scripts/assets.mjs",
+    "test": "node --import ./tests/cf-mock.mjs --test tests/security.test.mjs"
   },
   "devDependencies": {
     "@resvg/resvg-js": "^2.6.2",

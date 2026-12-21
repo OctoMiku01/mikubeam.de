@@ -50,15 +50,25 @@ if (families.length) {
 }
 
 // Brand icons from Simple Icons, for every icon name used in socials and links.
+const UNSAFE_SVG = /<!DOCTYPE|<!ENTITY|<!\[CDATA\[|<(?:[a-z0-9_-]+:)?(?:script|foreignObject|iframe|object|embed|animate|set|handler)\b|\bon[a-z]+\s*=|\b(?:xlink:)?href\s*=|javascript:|vbscript:|data:text\/html/i;
+function assertSafeSvg(svg, slug) {
+  const trimmed = svg.trim();
+  if (!/^<svg[\s>]/i.test(trimmed) || !/<\/svg>$/i.test(trimmed) || UNSAFE_SVG.test(trimmed)) {
+    throw new Error(`Unsafe SVG downloaded for icon "${slug}"`);
+  }
+  return trimmed;
+}
+
 const slugs = new Set(
   [...(config.socials ?? []), ...(config.links ?? [])]
     .map((item) => item.icon)
     .filter((icon) => icon && !BUILTIN_ICONS.has(icon) && !/^(https?:|\/)/.test(icon))
-    .map((icon) => icon.toLowerCase().replace(/[^a-z0-9]/g, "")),
+    .map((icon) => icon.toLowerCase().replace(/[^a-z0-9]/g, ""))
+    .filter(Boolean),
 );
 slugs.add("github"); // used by the /mods page
 await Promise.all([...slugs].map(async (slug) => {
-  const svg = await (await download(`https://cdn.simpleicons.org/${slug}`)).text();
+  const svg = assertSafeSvg(await (await download(`https://cdn.simpleicons.org/${slug}`)).text(), slug);
   await writeFile(new URL(`icons/${slug}.svg`, outDir), svg);
   manifest.icons[slug] = `/generated/icons/${slug}.svg`;
 }));

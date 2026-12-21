@@ -39,7 +39,7 @@ function recapRun(ms) {
 }
 
 // Date shown under the privacy policy; update it whenever src/privacy.js changes.
-const PRIVACY_UPDATED = "19. Dezember 2026";
+const PRIVACY_UPDATED = "21. Dezember 2026";
 
 const worker = {
   // Cron trigger (wrangler.jsonc): looks up covers whose search failed earlier, warns on Discord
@@ -94,7 +94,11 @@ const worker = {
     // A cover the desktop program found itself after the site's search failed: { artist, track, url }.
     if (pathname === "/api/cover" && request.method === "POST") {
       if (!(await fromDesktopProgram(request, env))) return new Response("Not Found", { status: 404 });
-      const body = await request.json().catch(() => null);
+      if (Number(request.headers.get("content-length") || 0) > 4096) return new Response("Payload Too Large", { status: 413 });
+      const raw = await request.text();
+      if (raw.length > 4096) return new Response("Payload Too Large", { status: 413 });
+      let body = null;
+      try { body = JSON.parse(raw); } catch {}
       const artist = String(body?.artist ?? "").slice(0, 200);
       const track = String(body?.track ?? "").slice(0, 200);
       const url = String(body?.url ?? "").slice(0, 1000);
@@ -122,11 +126,11 @@ const worker = {
     }
     // The Fortnite link preview image (season stats), see fortniteCardResponse.
     if (pathname === "/fortnite/card.png") {
-      return fortniteCardResponse(request, env, ctx, origin, (searchParams.get("window") || "").slice(0, 60));
+      return fortniteCardResponse(env, ctx, origin, (searchParams.get("window") || "").slice(0, 60), access);
     }
     // The Music link preview image (listening stats / year in review), see musicCardResponse.
     if (pathname === "/music/card.png") {
-      return musicCardResponse(request, env, ctx, origin, searchParams);
+      return musicCardResponse(env, ctx, origin, searchParams, access);
     }
     // /music/artist/<name>: one artist's plays, songs and history (a 404 page if never scrobbled).
     const artistName = /^\/music\/artist\/([^/]+)\/?$/.exec(pathname)?.[1];
@@ -184,9 +188,7 @@ const worker = {
       ]);
       // /fortnite?window=season or =<past season id>; checked against the known seasons on the page.
       const fnRange = (searchParams.get("window") || "lifetime").slice(0, 60);
-      return new Response(renderPage(pageConfig, origin, page(pageConfig, stats, { visitors, now, topSongs, topGames, music, year: reviewYear, streak, fortnite, fnRange, owner: Boolean(access.session), hidden: access.hidden, notice: access.notice })), {
-        headers: PAGE_HEADERS,
-      });
+      return htmlResponse(pageConfig, origin, page(pageConfig, stats, { visitors, now, topSongs, topGames, music, year: reviewYear, streak, fortnite, fnRange, owner: Boolean(access.session), hidden: access.hidden, notice: access.notice }));
     }
     // Atom feed of the latest mod releases, built from the same GitHub data as /mods.
     if (pathname === "/feed.xml") {
@@ -264,9 +266,14 @@ async function serve(request, env, ctx) {
       esc,
       renderIcon,
       renderFooter,
-      render: (page, { status = 200 } = {}) => new Response(renderPage(config, url.origin, page), {
+      render: (page, { status = 200 } = {}) => htmlResponse(config, url.origin, page, {
         status,
-        headers: { ...PAGE_HEADERS, "cache-control": "no-store", "x-robots-tag": "noindex" },
+        admin: true,
+        imgSrc: page.path === "/admin/lobbybot"
+          ? "'self' data: https://fortnite-api.com"
+          : page.path === "/admin/links"
+            ? "'self' data: https:"
+            : "'self' data:",
       }),
     });
   }
@@ -291,6 +298,7 @@ async function serve(request, env, ctx) {
   // Visitors: hidden boxes and the owner's privacy choices for the "right now" box (auth.js).
   const res = await worker.route(request, env, ctx, {
     session,
+    locked,
     hidden: session ? [] : settings?.hidden ?? [],
     filter: session ? null : visitorFilter(settings),
     notice: activeNotice(settings),
@@ -341,10 +349,10 @@ function esc(value) {
     .replace(/'/g, "&#39;");
 }
 
-// Only allow harmless URL schemes (no javascript: etc.).
-function safeUrl(url) {
+// Only allow harmless URL schemes (no javascript:, data:, or protocol-relative //evil.example).
+export function safeUrl(url) {
   const value = String(url ?? "").trim();
-  if (/^(https?:|mailto:|tel:|\/|#)/i.test(value)) return value;
+  if (/^(?:https?:\/\/|mailto:|tel:|\/(?![/\\])|#)/i.test(value)) return value;
   return "#";
 }
 
@@ -1231,27 +1239,36 @@ function musicCardVersion(card) {
   return (h >>> 0).toString(36);
 }
 
-async function musicCardResponse(request, env, ctx, origin, searchParams) {
+async function musicCardResponse(env, ctx, origin, searchParams, access = {}) {
   const cache = caches.default;
-  const key = new Request(request.url);
-  const hit = await cache.match(key);
-  if (hit) return hit;
+  const cacheable = !access.locked && !access.session;
   const rawYear = searchParams.get("year");
-  let card = null;
+  const currentYear = new Date(Date.now() + 3_600_000).getUTCFullYear();
+  let yr = null;
+  let range = "week";
   if (rawYear) {
-    const yr = Number(rawYear);
-    if (yr >= 2002 && yr <= new Date(Date.now() + 3_600_000).getUTCFullYear()) {
-      card = musicYearCard(await getYearPage(config, env, ctx, yr), yr);
-    }
+    yr = Number(rawYear);
+    if (!Number.isInteger(yr) || yr < 2002 || yr > currentYear) return new Response("Not Found", { status: 404 });
   } else {
-    card = musicCard(await getMusicPage(config, env, ctx, searchParams.get("range")));
+    const reqRange = searchParams.get("range");
+    if (reqRange && Object.hasOwn(RANGES, reqRange)) range = reqRange;
   }
+  // Canonical cache key: ignores arbitrary/random query params so attackers can't bust the cache.
+  const ttl = yr && yr < currentYear ? 86400 : 300;
+  const key = new Request(`https://cache.mikubeam.internal/card/music/${yr ? `y-${yr}` : `r-${range}`}`);
+  if (cacheable) {
+    const hit = await cache.match(key);
+    if (hit) return hit;
+  }
+  const card = yr
+    ? musicYearCard(await getYearPage(config, env, ctx, yr), yr)
+    : musicCard(await getMusicPage(config, env, ctx, range));
   if (!card) return new Response("Not Found", { status: 404 });
   const png = await renderCard(env, origin, card.name, card.values, "/generated/music-card.bin");
   const res = new Response(png, {
-    headers: { "content-type": "image/png", "cache-control": "public, max-age=86400", "x-content-type-options": "nosniff" },
+    headers: { "content-type": "image/png", "cache-control": `public, max-age=${ttl}`, "x-content-type-options": "nosniff" },
   });
-  ctx.waitUntil(cache.put(key, res.clone()));
+  if (cacheable) ctx.waitUntil(cache.put(key, res.clone()));
   return res;
 }
 
@@ -1613,20 +1630,25 @@ async function rebuildYearImages(env, now) {
   console.log(`Fortnite year images out of date (${stale.map((y) => y.id).join(", ")}): deploy hook answered ${res.status}`);
 }
 
-// /fortnite/card.png: rendered in a few ms (fortnite-card.js) and kept in the edge cache, so each
-// version of the card is drawn only once per data center.
-async function fortniteCardResponse(request, env, ctx, origin, range) {
+// /fortnite/card.png: rendered in a few ms (fortnite-card.js) and kept in the edge cache under a
+// canonical window key, so random query strings can't bypass the cache and burn CPU/D1.
+async function fortniteCardResponse(env, ctx, origin, range, access = {}) {
   const cache = caches.default;
-  const key = new Request(request.url);
-  const hit = await cache.match(key);
-  if (hit) return hit;
+  const cacheable = !access.locked && !access.session;
+  const win = /^[a-z0-9._-]{1,40}$/i.test(range) ? range : "season";
+  const key = new Request(`https://cache.mikubeam.internal/card/fortnite/${encodeURIComponent(win)}`);
+  if (cacheable) {
+    const hit = await cache.match(key);
+    if (hit) return hit;
+  }
   const card = fortniteCard(await getFortnite(config, env), range);
   if (!card) return new Response("Not Found", { status: 404 });
   const png = await renderCard(env, origin, card.name, card.values);
+  const ttl = card.id && card.id !== "season" ? 86400 : 300;
   const res = new Response(png, {
-    headers: { "content-type": "image/png", "cache-control": "public, max-age=86400", "x-content-type-options": "nosniff" },
+    headers: { "content-type": "image/png", "cache-control": `public, max-age=${ttl}`, "x-content-type-options": "nosniff" },
   });
-  ctx.waitUntil(cache.put(key, res.clone()));
+  if (cacheable) ctx.waitUntil(cache.put(key, res.clone()));
   return res;
 }
 
@@ -1807,21 +1829,42 @@ function fromPath(encoded) {
   }
 }
 
+// Per-response 128-bit CSP nonce (base64url) so every inline <script> runs without 'unsafe-inline'.
+function makeNonce() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
 // serve() switches cache-control to "private, no-store" for the owner and for protected pages.
 // Vary: Cookie keeps a browser from showing its cached visitor copy after logging in or out.
-const PAGE_HEADERS = {
-  "content-type": "text/html; charset=utf-8",
-  "cache-control": "public, max-age=300",
-  vary: "Cookie",
-  "x-content-type-options": "nosniff",
-  "referrer-policy": "strict-origin-when-cross-origin",
-};
+export function pageHeaders(nonce, { admin = false, imgSrc = "'self' data: https:" } = {}) {
+  return {
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": admin ? "no-store" : "public, max-age=300",
+    ...(admin ? { "x-robots-tag": "noindex" } : { vary: "Cookie" }),
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY",
+    "referrer-policy": admin ? "no-referrer" : "strict-origin-when-cross-origin",
+    "permissions-policy": "camera=(), microphone=(), geolocation=()",
+    "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src ${imgSrc}; connect-src 'self'; form-action 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'`,
+  };
+}
+
+function htmlResponse(c, origin, page, { status = 200, admin = false, imgSrc } = {}) {
+  const nonce = makeNonce();
+  return new Response(renderPage(c, origin, page, nonce), {
+    status,
+    headers: pageHeaders(nonce, { admin, imgSrc }),
+  });
+}
 
 // A detail page, or the 404 page when the names were never scrobbled (or aren't valid URL
 // encoding). data = the loader's result: { found: false }, null (statistics unavailable) or the page data.
 function detailResponse(c, origin, data, page, what) {
   const missing = data?.found === false;
-  return new Response(renderPage(c, origin, missing ? notFoundPage(c, what) : page(data)), { status: missing ? 404 : 200, headers: PAGE_HEADERS });
+  return htmlResponse(c, origin, missing ? notFoundPage(c, what) : page(data), { status: missing ? 404 : 200 });
 }
 
 async function artistResponse(c, origin, env, ctx, encoded) {
@@ -2101,8 +2144,8 @@ function renderFeed(c, origin, stats) {
   <author><name>${xml(name)}</name></author>
 ${entries.map((e) => `  <entry>
     <title>${xml(`${e.mod} ${e.version}${e.mc ? ` for Minecraft ${e.mc}` : ""}`)}</title>
-    <id>${xml(e.url)}</id>
-    <link rel="alternate" type="text/html" href="${xml(e.url)}"/>
+    <id>${xml(safeUrl(e.url))}</id>
+    <link rel="alternate" type="text/html" href="${xml(safeUrl(e.url))}"/>
     <published>${xml(e.date)}</published>
     <updated>${xml(e.date)}</updated>
     <content type="html">${xml(renderMarkdown(e.notes) || `<p>${esc(e.title)}</p>`)}</content>
@@ -2111,7 +2154,8 @@ ${entries.map((e) => `  <entry>
 }
 
 // Shared page frame (head, theme, background, animations) around the content of one page.
-function renderPage(c, origin, page) {
+function renderPage(c, origin, page, nonce = "") {
+  const scriptTag = nonce ? `<script nonce="${nonce}">` : "<script>";
   const theme = c.theme ?? {};
   const bg = c.background ?? {};
   const meta = c.meta ?? {};
@@ -2170,7 +2214,7 @@ function renderPage(c, origin, page) {
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="alternate" type="application/atom+xml" title="Mod releases" href="/feed.xml">
   ${assets.fonts ? `<link rel="stylesheet" href="${esc(assets.fonts)}">` : ""}
-  ${themes.length ? `<script>
+  ${themes.length ? `${scriptTag}
     // Apply the saved color theme before the page is drawn, so it doesn't flash in the default color.
     try {
       const saved = ${jsonForScript(themeMap)}[localStorage.getItem("theme")];
@@ -3332,14 +3376,14 @@ function renderPage(c, origin, page) {
 </head>
 <body class="${esc(bodyClasses)}">
   ${loader ? `<div class="loader" aria-hidden="true">
-    <div class="loader-ring">${AVATAR ? `<img src="${esc(safeUrl(AVATAR))}" alt="" onload="this.classList.add('loaded')">` : ""}</div>
+    <div class="loader-ring">${AVATAR ? `<img src="${esc(safeUrl(AVATAR))}" alt="">` : ""}</div>
   </div>` : ""}
   ${themes.length > 1 ? `<div class="themes" role="group" aria-label="Color theme" hidden>
     ${themes.map((t) => `<button class="swatch" type="button" data-theme="${esc(t.name)}" style="--c:${css(t.accent)}" aria-label="${esc(t.name)}" title="${esc(t.name)}" aria-pressed="false"></button>`).join("\n    ")}
   </div>` : ""}
   <main${page.wide ? ' class="wide"' : ""}>${page.content(anim)}
   </main>
-  ${themes.length > 1 ? `<script>
+  ${themes.length > 1 ? `${scriptTag}
     (() => {
       // Color theme picker; the default theme is the first one, the choice is kept in localStorage.
       const themes = ${jsonForScript(themeMap)};
@@ -3362,7 +3406,7 @@ function renderPage(c, origin, page) {
       picker.hidden = false;
     })();
   </script>` : ""}
-  ${c.now && page.path === "/" ? `<script>
+  ${c.now && page.path === "/" ? `${scriptTag}
     (() => {
       // Keep the "right now" box fresh without reloading; pause while the tab is in the background.
       const box = document.querySelector(".now");
@@ -3398,7 +3442,7 @@ function renderPage(c, origin, page) {
       if (!document.hidden) start();
     })();
   </script>` : ""}
-  ${page.path === "/fortnite" ? `<script>
+  ${page.path === "/fortnite" ? `${scriptTag}
     (() => {
       // Auto-refresh of "Recent matches": while switched on (remembered in the browser), the list is
       // reloaded every minute from /fortnite/recent, paused while the tab is in the background.
@@ -3501,7 +3545,7 @@ function renderPage(c, origin, page) {
       if (on) { refresh(); start(); }
     })();
   </script>` : ""}
-  ${c.easterEgg ? `<script>
+  ${c.easterEgg ? `${scriptTag}
     (() => {
       // Easter egg: Konami code (↑ ↑ ↓ ↓ ← → ← → B A) or three quick clicks on the avatar → leek rain + jingle.
       // Pixel art sprites (leek and Miku-style negi), each falling one picks one at random.
@@ -3569,9 +3613,14 @@ function renderPage(c, origin, page) {
       });
     })();
   </script>` : ""}
-  ${entrance ? `<script>
+  ${entrance ? `${scriptTag}
     (() => {
       const body = document.body;
+      const loaderImg = document.querySelector(".loader-ring img");
+      if (loaderImg) {
+        if (loaderImg.complete) loaderImg.classList.add("loaded");
+        else loaderImg.addEventListener("load", () => loaderImg.classList.add("loaded"), { once: true });
+      }
       // Fade the background in only once the image is fully decoded, even if that is after the loader.
       const bgImage = ${bg.image ? JSON.stringify(safeUrl(bg.image)).replace(/</g, "\\u003c") : "null"};
       const bgReady = () => body.classList.add("bg-ready");
@@ -3589,7 +3638,7 @@ function renderPage(c, origin, page) {
       setTimeout(ready, ${Number(animation.maxDuration ?? 4000)});` : ""}
     })();
   </script>` : ""}
-  ${page.script ? `<script>${page.script}</script>` : ""}
+  ${page.script ? `${scriptTag}${page.script}</script>` : ""}
 </body>
 </html>`;
 }

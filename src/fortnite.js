@@ -252,7 +252,7 @@ async function seasonKeyNow(env) {
 async function seasonNameOf(env, key) {
   const body = await apiGet(env, "/v2/cosmetics/new").catch(() => null);
   const items = Object.values(body?.data?.items ?? {}).flat().filter(Boolean);
-  const intro = items.map((i) => i.introduction).find((i) => Number(i?.backendValue) === key && i.chapter && i.season);
+  const intro = items.map((i) => i.introduction).find((i) => Number(i?.backendValue) === key && /^[\w.-]{1,16}$/.test(String(i.chapter ?? "")) && /^[\w.-]{1,16}$/.test(String(i.season ?? "")));
   return intro ? `Ch.${intro.chapter} Season ${intro.season}` : null;
 }
 
@@ -407,7 +407,7 @@ export async function refreshFortnite(config, env, now = Date.now(), { force = f
   const fresh = newMatches(old?.lifetime, life, now);
   const runsBefore = old?.infinite ?? trackRuns(null, old?.recent ?? []);
   const data = {
-    name: lifetime?.account?.name || account.name,
+    name: String(lifetime?.account?.name || account.name || "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 64),
     // The API answers level 1 for every account (December 2026), so only a higher level is shown.
     level: num(lifetime?.battlePass?.level) > 1 ? num(lifetime.battlePass.level) : null,
     lifetime: life,

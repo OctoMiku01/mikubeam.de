@@ -11,6 +11,7 @@
 //     "additional_info"?: { "duration_ms"?, "origin_url"? } } }
 
 import { writeFileSync } from "node:fs";
+import { assertSafeSiteUrl } from "./lib/listens-core.mjs";
 
 const USER = "mikubeam";
 const PAGE = 1000;
@@ -20,11 +21,11 @@ const option = (name, fallback) => {
   const i = args.indexOf(name);
   return i >= 0 ? args[i + 1] : fallback;
 };
-const site = option("--url", "https://mikubeam.de").replace(/\/+$/, "");
+const site = assertSafeSiteUrl(option("--url", "https://mikubeam.de"));
 const out = option("--out", `listens-${new Date().toISOString().slice(0, 10)}.json`);
-const token = process.env.SCROBBLE_TOKEN;
+const token = process.env.MUSIC_ADMIN_TOKEN || process.env.SCROBBLE_TOKEN;
 if (!token) {
-  console.error("Set SCROBBLE_TOKEN first (the token from the scrobbler apps).");
+  console.error("Set MUSIC_ADMIN_TOKEN (or SCROBBLE_TOKEN during migration) first.");
   process.exit(1);
 }
 

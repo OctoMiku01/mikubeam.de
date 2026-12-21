@@ -15,7 +15,8 @@ const MIN_LAST_MS = 60 * 1000;
 // Base64 of a small JPEG thumbnail (the program shrinks it to 320 px) plus the rest of the update.
 const MAX_BODY = 200 * 1024;
 const MAX_THUMB = 150 * 1024;
-const THUMB_KEEP_MS = 60 * 86_400_000;
+const MAX_THUMBS = 200;
+const THUMB_KEEP_MS = 14 * 86_400_000;
 const DEVICES = new Set(["pc", "phone"]);
 const THUMB_TYPES = { "/9j/": "image/jpeg", iVBORw0KGgo: "image/png" };
 
@@ -41,7 +42,7 @@ async function withTables(db, query) {
 }
 
 const text = (value, max = 160) => {
-  const s = String(value ?? "").replace(/\s+/g, " ").trim();
+  const s = String(value ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
   return s ? s.slice(0, max) : null;
 };
 
@@ -64,15 +65,42 @@ export function isSong(item, music) {
 const sha = async (s) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))]
   .slice(0, 8).map((b) => b.toString(16).padStart(2, "0")).join("");
 
-// The thumbnail sent along (base64 JPEG/PNG) → its hash, stored once; or the hash of one sent before.
-async function thumbOf(db, item, now) {
-  const data = typeof item?.thumb === "string" ? item.thumb.replace(/\s+/g, "") : "";
-  if (data && data.length <= MAX_THUMB && Object.keys(THUMB_TYPES).some((p) => data.startsWith(p)) && /^[A-Za-z0-9+/]+=*$/.test(data)) {
-    const hash = await sha(data);
-    await withTables(db, () => db.prepare(ADD_THUMB).bind(hash, data, now).run());
-    return hash;
+// Decodes base64 thumbnail and verifies true JPEG/PNG magic bytes so invalid base64 can never
+// crash serveThumb() with HTTP 500. Returns { data, type } or null.
+export function decodeThumb(raw) {
+  const data = typeof raw === "string" ? raw.replace(/\s+/g, "") : "";
+  if (!data || data.length > MAX_THUMB || !/^[A-Za-z0-9+/]+=*$/.test(data)) return null;
+  let bin;
+  try {
+    bin = atob(data);
+  } catch {
+    return null;
   }
-  return /^[0-9a-f]{16}$/.test(item?.thumbHash ?? "") ? item.thumbHash : null;
+  if (bin.length < 8) return null;
+  const b = (i) => bin.charCodeAt(i);
+  const isJpeg = b(0) === 0xff && b(1) === 0xd8 && b(2) === 0xff;
+  const isPng = b(0) === 0x89 && b(1) === 0x50 && b(2) === 0x4e && b(3) === 0x47
+    && b(4) === 0x0d && b(5) === 0x0a && b(6) === 0x1a && b(7) === 0x0a;
+  if (!isJpeg && !isPng) return null;
+  return { data, type: isJpeg ? "image/jpeg" : "image/png" };
+}
+
+// The thumbnail sent along (base64 JPEG/PNG) → its hash, stored once; or the hash of one sent before.
+// Caps total stored rows to MAX_THUMBS so a leaked token cannot exhaust D1 storage.
+async function thumbOf(db, item, now) {
+  if (typeof item?.thumb === "string" && item.thumb.trim()) {
+    const decoded = decodeThumb(item.thumb);
+    if (!decoded) return { invalid: true };
+    const hash = await sha(decoded.data);
+    await withTables(db, () => db.batch([
+      db.prepare(ADD_THUMB).bind(hash, decoded.data, now),
+      db.prepare(`DELETE FROM watching_thumbs WHERE hash IN (
+        SELECT hash FROM watching_thumbs ORDER BY added DESC LIMIT -1 OFFSET ?1
+      )`).bind(MAX_THUMBS),
+    ]));
+    return { hash };
+  }
+  return { hash: /^[0-9a-f]{16}$/.test(item?.thumbHash ?? "") ? item.thumbHash : null };
 }
 
 const MAX_LENGTH_MS = 24 * 3_600_000;
@@ -134,6 +162,7 @@ function pickLive(rows, now) {
 export async function saveWatching(request, env, fromDesktopProgram) {
   if (!env.PRESENCE_TOKEN || !env.DB) return new Response("Not Found", { status: 404 });
   if (!(await fromDesktopProgram(request, env))) return new Response("Unauthorized", { status: 401 });
+  if (Number(request.headers.get("content-length") || 0) > MAX_BODY) return new Response("Payload Too Large", { status: 413 });
   const raw = await request.text();
   if (raw.length > MAX_BODY) return new Response("Payload Too Large", { status: 413 });
   let body;
@@ -145,13 +174,16 @@ export async function saveWatching(request, env, fromDesktopProgram) {
   const device = DEVICES.has(body?.device) ? body.device : "pc";
   const db = env.DB;
   const now = Date.now();
-  const [prevRow, thumb] = await Promise.all([
+  // Validate the item before writing any thumbnail blob to D1.
+  const item = body?.item ? clean(body.item, null, now) : null;
+  const [prevRow, thumbRes] = await Promise.all([
     withTables(db, () => db.prepare(READ).bind(device).first()),
-    body?.item ? thumbOf(db, body.item, now) : null,
+    item ? thumbOf(db, body.item, now) : { hash: null },
   ]);
+  if (thumbRes?.invalid) return new Response("Invalid thumbnail", { status: 400 });
+  if (item) item.thumb = thumbRes?.hash ?? null;
   const prev = prevRow ? JSON.parse(prevRow.data) : {};
   const prevItem = prevRow && !isStale(prevRow.updated, now) ? prev.item : null;
-  const item = body?.item ? clean(body.item, thumb, now) : null;
   if (item) {
     // The same video as before keeps its start (the program's clock may differ) and its music mark.
     if (sameVideo(item, prevItem)) {
@@ -212,9 +244,20 @@ export async function serveThumb(pathname, env, ctx) {
   const row = await withTables(env.DB, () => env.DB.prepare(READ_THUMB).bind(hash).first());
   if (!row) return new Response("Not Found", { status: 404 });
   const type = Object.entries(THUMB_TYPES).find(([p]) => row.data.startsWith(p))?.[1] ?? "image/jpeg";
-  const bytes = Uint8Array.from(atob(row.data), (c) => c.charCodeAt(0));
+  let bytes;
+  try {
+    bytes = Uint8Array.from(atob(row.data), (c) => c.charCodeAt(0));
+  } catch {
+    return new Response("Not Found", { status: 404 });
+  }
   const res = new Response(bytes, {
-    headers: { "content-type": type, "cache-control": "public, max-age=31536000, immutable", "x-content-type-options": "nosniff" },
+    headers: {
+      "content-type": type,
+      "cache-control": "public, max-age=31536000, immutable",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "cross-origin-resource-policy": "same-origin",
+    },
   });
   ctx.waitUntil(cache.put(key, res.clone()));
   return res;

@@ -29,10 +29,10 @@ for (let i = 0; i < argv.length; i++) {
 }
 const site = String(flags.get("--url") ?? "https://mikubeam.de").replace(/\/+$/, "");
 const port = Number(flags.get("--port") ?? 5178);
-const token = process.env.SCROBBLE_TOKEN;
+const token = process.env.MUSIC_ADMIN_TOKEN || process.env.SCROBBLE_TOKEN;
 if (!token) {
-  console.error("Set SCROBBLE_TOKEN first (the token from the scrobbler apps), e.g. in PowerShell:");
-  console.error('  $env:SCROBBLE_TOKEN = "…"; node scripts/fix-ui.mjs');
+  console.error("Set MUSIC_ADMIN_TOKEN (or SCROBBLE_TOKEN during migration) first, e.g. in PowerShell:");
+  console.error('  $env:MUSIC_ADMIN_TOKEN = "…"; node scripts/fix-ui.mjs');
   process.exit(1);
 }
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -42,7 +42,6 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 
 const client = createClient({ site, token });
 const SECRET = randomBytes(32).toString("hex");
-const NONCE = randomBytes(16).toString("base64");
 const ALLOWED_HOSTS = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
 const ALLOWED_ORIGINS = new Set([...ALLOWED_HOSTS].map((h) => `http://${h}`));
 const MAX_BODY = 1_000_000;
@@ -90,12 +89,18 @@ async function readBody(req) {
 const server = createServer(async (req, res) => {
   // Every request, also the page (it holds the secret), must be addressed to this server by name.
   if (!ALLOWED_HOSTS.has(String(req.headers.host ?? "").toLowerCase())) return send(res, 403, "Forbidden host", { "content-type": "text/plain" });
-  const { pathname } = new URL(req.url, "http://127.0.0.1");
+  let pathname;
+  try {
+    ({ pathname } = new URL(req.url, "http://127.0.0.1"));
+  } catch {
+    return send(res, 400, "Bad request", { "content-type": "text/plain" });
+  }
 
   if (pathname === "/" && (req.method === "GET" || req.method === "HEAD")) {
-    return send(res, 200, req.method === "HEAD" ? undefined : PAGE, {
+    const nonce = randomBytes(16).toString("base64");
+    return send(res, 200, req.method === "HEAD" ? undefined : renderPage(nonce), {
       "content-type": "text/html; charset=utf-8",
-      "content-security-policy": `default-src 'none'; script-src 'nonce-${NONCE}'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+      "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
     });
   }
 
@@ -142,11 +147,11 @@ function openBrowser(url) {
   }
 }
 
-const PAGE = fixPage({
-  nonce: NONCE,
+const renderPage = (nonce) => fixPage({
+  nonce,
   prelude: `"use strict";
 const SECRET = ${JSON.stringify(SECRET)};
-const SITE = ${JSON.stringify(site)};
+const SITE = ${JSON.stringify(site).replace(/</g, "\\u003c")};
 const SHOWN = ${SHOWN};
 
 async function call(name, body = {}) {

@@ -32,11 +32,12 @@ const site = String(flags.get("--url") ?? "https://mikubeam.de").replace(/\/+$/,
 const max = Math.max(1, Math.floor(Number(flags.get("--max") ?? 200)) || 200);
 const refresh = flags.has("--refresh");
 const dryRun = flags.has("--dry-run");
-const token = process.env.SCROBBLE_TOKEN;
+const token = process.env.MUSIC_ADMIN_TOKEN || process.env.SCROBBLE_TOKEN;
 if (!token) {
-  console.error("Set SCROBBLE_TOKEN first (the token from the scrobbler apps).");
+  console.error("Set MUSIC_ADMIN_TOKEN (or SCROBBLE_TOKEN during migration) first.");
   process.exit(1);
 }
+const safeTerm = (s) => String(s ?? "").replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
 const client = createClient({ site, token });
 
 // SQLite's lower() only knows A–Z; the keys in song_meta are made that way, so compare the same.
@@ -77,7 +78,7 @@ for (const [i, s] of todo.entries()) {
     facts = await vocadbFacts({ artist: s.artist, track: s.track, videos: s.videos });
   } catch (err) {
     // VocaDB busy or unreachable: stop here, what is done so far is saved, the rest comes next run.
-    console.log(`  stopped at ${s.artist} – ${s.track}: ${err.message}`);
+    console.log(safeTerm(`  stopped at ${s.artist} – ${s.track}: ${err.message}`));
     break;
   }
   if (facts) {
@@ -88,7 +89,7 @@ for (const [i, s] of todo.entries()) {
   const label = facts
     ? `${facts.how === "video" ? "video" : "title"}: ${facts.voices.join(", ") || "no voice synthesizer"}${facts.year ? ` · ${facts.year}` : ""}${facts.genres.length ? ` · ${facts.genres.join(", ")}` : ""}`
     : "not found";
-  console.log(`  ${String(i + 1).padStart(String(todo.length).length)}/${todo.length}  ${s.artist} – ${s.track}  →  ${label}`);
+  console.log(safeTerm(`  ${String(i + 1).padStart(String(todo.length).length)}/${todo.length}  ${s.artist} – ${s.track}  →  ${label}`));
   pending.push({
     artist: s.artist, track: s.track, vocadbId: facts?.vocadbId ?? null, artistId: facts?.artistId ?? null,
     voices: facts?.voices ?? [], year: facts?.year ?? null, genres: facts?.genres ?? [],
@@ -100,6 +101,6 @@ await flush();
 console.log(`\nFound on VocaDB: ${found} of ${todo.length}, ${voiced} with a voice synthesizer.${dryRun ? " (dry run: nothing saved)" : ""}`);
 if (voiceCount.size) {
   console.log("Voices in this run (plays):");
-  for (const [v, n] of [...voiceCount].sort((a, b) => b[1] - a[1]).slice(0, 10)) console.log(`  ${v}: ${n}`);
+  for (const [v, n] of [...voiceCount].sort((a, b) => b[1] - a[1]).slice(0, 10)) console.log(safeTerm(`  ${v}: ${n}`));
 }
 if (due.length > todo.length) console.log(`Run it again for the next ${Math.min(max, due.length - todo.length)} songs.`);

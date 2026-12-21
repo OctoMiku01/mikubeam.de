@@ -1,0 +1,376 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+import { coverFromInput, isCoverUrl, serveCover } from "../src/now.js";
+import { renderMarkdown } from "../src/markdown.js";
+import { coseToJwk, derToRaw, detectIconFormat, handleAuth, readCbor, safeNext } from "../src/auth.js";
+import { listenBrainz } from "../src/music.js";
+import { iconUrl, sameSecret } from "../src/presence.js";
+import { decodeThumb, saveWatching } from "../src/watching.js";
+import { capField, name as recapName, topSongsField } from "../src/weekly.js";
+import { linkRepo, validRepo } from "../src/github.js";
+import { qrSvg } from "../src/qr.js";
+import { fixCommand } from "../src/suspicious.js";
+import { COSMETIC_ID, cleanStatus, safeFortniteImage } from "../src/lobbybot.js";
+import { pageHeaders, safeUrl } from "../src/worker.js";
+import { assertSafeSiteUrl } from "../scripts/lib/listens-core.mjs";
+import { fixPage } from "../scripts/lib/fix-page.mjs";
+
+// Minimal in-memory mock of Cloudflare D1 for auth & music unit tests.
+function mockDb() {
+  const settings = new Map();
+  const aliases = [];
+  return {
+    settings,
+    async batch(stmts) {
+      const out = [];
+      for (const s of stmts) out.push(await s.run());
+      return out;
+    },
+    prepare(sql) {
+      let args = [];
+      const stmt = {
+        bind(...a) { args = a; return stmt; },
+        async first(col) {
+          if (/SELECT value FROM site_settings WHERE key = 'setup-fail'/.test(sql)) {
+            const v = settings.get("setup-fail") ?? null;
+            return col ? v : (v ? { value: v } : null);
+          }
+          if (/SELECT value FROM site_settings WHERE key = 'hmac-key'/.test(sql)) {
+            const v = settings.get("hmac-key") ?? null;
+            return col ? v : (v ? { value: v } : null);
+          }
+          return null;
+        },
+        async all() {
+          if (/FROM aliases/.test(sql)) return { results: aliases };
+          return { results: [] };
+        },
+        async run() {
+          if (/INSERT INTO site_settings \(key, value\) VALUES \('setup-fail'/.test(sql)) {
+            settings.set("setup-fail", args[0]);
+          } else if (/DELETE FROM site_settings WHERE key = 'setup-fail'/.test(sql)) {
+            settings.delete("setup-fail");
+          } else if (/INSERT OR IGNORE INTO site_settings \(key, value\) VALUES \('hmac-key'/.test(sql)) {
+            if (!settings.has("hmac-key")) settings.set("hmac-key", args[0]);
+          }
+          return { meta: { changes: 1 } };
+        },
+      };
+      return stmt;
+    },
+  };
+}
+
+test("SEC-01: /cover URL allowlist blocks Discord attachments, ports, userinfo and non-HTTPS", () => {
+  assert.equal(isCoverUrl("https://is1-ssl.mzstatic.com/image/thumb/a.jpg"), true);
+  assert.equal(isCoverUrl("https://cdn-images.dzcdn.net/images/cover/abc/250x250.jpg"), true);
+  assert.equal(isCoverUrl("https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg"), true);
+  assert.equal(isCoverUrl("https://cdn.discordapp.com/app-icons/123/abc.png"), true);
+  assert.equal(isCoverUrl("https://media.discordapp.net/app-assets/123/abc.png"), true);
+
+  assert.equal(isCoverUrl("https://cdn.discordapp.com/attachments/1/2/evil.svg"), false);
+  assert.equal(isCoverUrl("https://media.discordapp.net/external/abc/https/evil.example/a.svg"), false);
+  assert.equal(isCoverUrl("http://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg"), false);
+  assert.equal(isCoverUrl("https://i.ytimg.com:8443/vi/dQw4w9WgXcQ/mqdefault.jpg"), false);
+  assert.equal(isCoverUrl("https://user@i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg"), false);
+  assert.equal(isCoverUrl("https://evil.example/image/a.png"), false);
+
+  // coverFromInput only allows album art servers (iTunes, Deezer, YouTube), not Discord.
+  assert.equal(coverFromInput("https://cdn.discordapp.com/app-icons/123/abc.png"), null);
+  assert.deepEqual(coverFromInput("https://youtu.be/dQw4w9WgXcQ"), {
+    url: "https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg",
+    wide: true,
+  });
+});
+
+test("SEC-01: serveCover blocks SVG, redirects, oversized files, and adds sandbox CSP", async () => {
+  const origFetch = globalThis.fetch;
+  try {
+    // SVG response must be rejected
+    globalThis.fetch = async (url, init) => {
+      assert.equal(init.redirect, "error");
+      return new Response("<svg onload=alert(1)/>", { headers: { "content-type": "image/svg+xml" } });
+    };
+    const svgRes = await serveCover("https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg");
+    assert.equal(svgRes.status, 404);
+
+    // Redirect error must return 404
+    globalThis.fetch = async () => { throw new TypeError("redirect error"); };
+    const redirRes = await serveCover("https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg");
+    assert.equal(redirRes.status, 404);
+
+    // Oversized image must be rejected
+    globalThis.fetch = async () => new Response("x", { headers: { "content-type": "image/png", "content-length": String(5 * 1024 * 1024) } });
+    const bigRes = await serveCover("https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg");
+    assert.equal(bigRes.status, 404);
+
+    // Valid raster image returns sandbox CSP + CORP + nosniff
+    globalThis.fetch = async () => new Response("pngdata", { headers: { "content-type": "image/png; charset=binary", "content-length": "7" } });
+    const okRes = await serveCover("https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg");
+    assert.equal(okRes.status, 200);
+    assert.equal(okRes.headers.get("content-type"), "image/png");
+    assert.equal(okRes.headers.get("content-security-policy"), "default-src 'none'; sandbox");
+    assert.equal(okRes.headers.get("cross-origin-resource-policy"), "same-origin");
+    assert.equal(okRes.headers.get("x-content-type-options"), "nosniff");
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("SEC-02: renderMarkdown prevents two-pass link/bare-URL XSS, NUL injection, and emphasis-in-href", () => {
+  const twoPass = renderMarkdown("[click](https://a.example/(https://b.example/x/onmouseover=alert(1))");
+  assert.equal((twoPass.match(/<a /g) || []).length, 1);
+  assert.ok(!/onmouseover=/i.test(twoPass.replace(/href="[^"]*"/g, "")));
+
+  const jsScheme = renderMarkdown("[click](javascript:alert(1))");
+  assert.ok(!/<a /i.test(jsScheme));
+
+  const nulInject = renderMarkdown("`safe` and \u00000\u0000");
+  assert.equal((nulInject.match(/<code>/g) || []).length, 1);
+
+  const starsInUrl = renderMarkdown("https://example.com/**bold**/path");
+  assert.ok(!/<a href="[^"]*<strong>/.test(starsInUrl));
+});
+
+test("SEC-03: public/_headers enforces sandbox CSP on SVGs and noindex on /generated/fix/*", () => {
+  const headersFile = readFileSync(new URL("../public/_headers", import.meta.url), "utf8");
+  assert.match(headersFile, /X-Content-Type-Options:\s*nosniff/);
+  assert.match(headersFile, /\/generated\/icons\/\*[\s\S]*sandbox/);
+  assert.match(headersFile, /\/icons\/\*[\s\S]*sandbox/);
+  assert.match(headersFile, /\/generated\/fix\/\*[\s\S]*X-Robots-Tag:\s*noindex/);
+});
+
+test("SEC-04 & SEC-08: music.js enforces token split, rejects query token on admin, strips CORS on admin", async () => {
+  const db = mockDb();
+  const envSplit = { DB: db, SCROBBLE_TOKEN: "scrobble-secret-1234", MUSIC_ADMIN_TOKEN: "admin-secret-5678" };
+
+  // SCROBBLE_TOKEN works on validate-token and returns CORS
+  const valRes = await listenBrainz(new Request("https://mikubeam.de/1/validate-token", {
+    headers: { authorization: "Token scrobble-secret-1234" },
+  }), envSplit);
+  assert.equal(valRes.status, 200);
+  assert.equal(valRes.headers.get("access-control-allow-origin"), "*");
+
+  // SCROBBLE_TOKEN is rejected on /1/admin/aliases when MUSIC_ADMIN_TOKEN is set, with NO CORS
+  const deniedAdmin = await listenBrainz(new Request("https://mikubeam.de/1/admin/aliases", {
+    headers: { authorization: "Token scrobble-secret-1234" },
+  }), envSplit);
+  assert.equal(deniedAdmin.status, 401);
+  assert.equal(deniedAdmin.headers.get("access-control-allow-origin"), null);
+
+  // MUSIC_ADMIN_TOKEN in query string is rejected on /1/admin/aliases
+  const queryAdmin = await listenBrainz(new Request("https://mikubeam.de/1/admin/aliases?token=admin-secret-5678"), envSplit);
+  assert.equal(queryAdmin.status, 401);
+
+  // MUSIC_ADMIN_TOKEN in Authorization header succeeds on /1/admin/aliases with NO wildcard CORS
+  const okAdmin = await listenBrainz(new Request("https://mikubeam.de/1/admin/aliases", {
+    headers: { authorization: "Token admin-secret-5678" },
+  }), envSplit);
+  assert.equal(okAdmin.status, 200);
+  assert.equal(okAdmin.headers.get("access-control-allow-origin"), null);
+
+  // Backwards-compatible fallback when MUSIC_ADMIN_TOKEN is not yet configured
+  const envFallback = { DB: db, SCROBBLE_TOKEN: "scrobble-secret-1234" };
+  const fallbackOk = await listenBrainz(new Request("https://mikubeam.de/1/admin/aliases", {
+    headers: { authorization: "Token scrobble-secret-1234" },
+  }), envFallback);
+  assert.equal(fallbackOk.status, 200);
+  assert.equal(fallbackOk.headers.get("access-control-allow-origin"), null);
+
+  // Cookie POST on /1/admin/aliases requires Origin === url.origin
+  const noOriginPost = await listenBrainz(new Request("https://mikubeam.de/1/admin/aliases", {
+    method: "POST",
+    headers: { "sec-fetch-site": "same-origin", "content-type": "application/json" },
+    body: JSON.stringify({ set: [] }),
+  }), envSplit, { isOwner: async () => true });
+  assert.equal(noOriginPost.status, 401);
+
+  const okOriginPost = await listenBrainz(new Request("https://mikubeam.de/1/admin/aliases", {
+    method: "POST",
+    headers: { "sec-fetch-site": "same-origin", origin: "https://mikubeam.de", "content-type": "application/json" },
+    body: JSON.stringify({ set: [] }),
+  }), envSplit, { isOwner: async () => true });
+  assert.equal(okOriginPost.status, 200);
+});
+
+test("SEC-07, SEC-12 & SEC-15: Auth CSRF, /auth/setup rate limit, SVG upload validation, WebAuthn parsers", async () => {
+  const db = mockDb();
+  const env = { DB: db, AUTH_SETUP_TOKEN: "0123456789abcdef0123456789abcdef" };
+  const ui = { config: {}, esc: (s) => s, renderIcon: () => "", renderFooter: () => "", render: () => new Response("ok") };
+
+  // Missing or foreign Origin or cross-site Sec-Fetch-Site must be 403
+  const noOrigin = await handleAuth(new Request("https://mikubeam.de/auth/setup", { method: "POST", body: "{}" }), env, null, ui);
+  assert.equal(noOrigin.status, 403);
+  const crossSite = await handleAuth(new Request("https://mikubeam.de/auth/setup", {
+    method: "POST",
+    headers: { origin: "https://mikubeam.de", "sec-fetch-site": "cross-site" },
+    body: "{}",
+  }), env, null, ui);
+  assert.equal(crossSite.status, 403);
+
+  // 5 failed setup attempts -> 6th returns 429
+  for (let i = 0; i < 5; i++) {
+    const r = await handleAuth(new Request("https://mikubeam.de/auth/setup", {
+      method: "POST",
+      headers: { origin: "https://mikubeam.de", "sec-fetch-site": "same-origin", "content-type": "application/json" },
+      body: JSON.stringify({ secret: "wrong-secret" }),
+    }), env, null, ui);
+    assert.equal(r.status, 400);
+  }
+  const locked = await handleAuth(new Request("https://mikubeam.de/auth/setup", {
+    method: "POST",
+    headers: { origin: "https://mikubeam.de", "sec-fetch-site": "same-origin", "content-type": "application/json" },
+    body: JSON.stringify({ secret: env.AUTH_SETUP_TOKEN }),
+  }), env, null, ui);
+  assert.equal(locked.status, 429);
+
+  // safeNext blocks open redirects
+  assert.equal(safeNext("//evil.example"), "/admin");
+  assert.equal(safeNext("/\\evil.example"), "/admin");
+  assert.equal(safeNext("/admin/links"), "/admin/links");
+
+  // SVG icon upload sanitizer rejects namespaced scripts, DOCTYPE, href, url()
+  const enc = new TextEncoder();
+  assert.equal(detectIconFormat(enc.encode('<svg viewBox="0 0 24 24"><path d="M0 0h1"/></svg>')).ext, "svg");
+  for (const bad of [
+    '<svg><svg:script>alert(1)</svg:script></svg>',
+    '<svg><use href="https://evil.example/x.svg#a"/></svg>',
+    '<!DOCTYPE svg><svg><path/></svg>',
+    '<svg><![CDATA[<script>]]></svg>',
+    '<svg style="fill:url(https://evil.example/x)"></svg>',
+  ]) {
+    let accepted = false;
+    try {
+      accepted = Boolean(detectIconFormat(enc.encode(bad)));
+    } catch {
+      accepted = false;
+    }
+    assert.equal(accepted, false, `Expected rejected SVG: ${bad}`);
+  }
+
+  // WebAuthn CBOR oversized array fails immediately instead of looping 2^32 times
+  assert.throws(() => readCbor(new Uint8Array([0x9a, 0xff, 0xff, 0xff, 0xff])));
+  // DER signature parser rejects trailing bytes and truncated input
+  assert.throws(() => derToRaw(new Uint8Array([0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01, 0x99])));
+  assert.throws(() => derToRaw(new Uint8Array([0x30, 0x04])));
+  // COSE key missing y coordinate throws AuthError
+  assert.throws(() => coseToJwk(new Map([[1, 2], [3, -7], [-1, 1], [-2, new Uint8Array(32)]])));
+});
+
+test("SEC-09 & SEC-13: presence.js & watching.js fail closed on secrets, icons, and malformed thumbnails", async () => {
+  assert.equal(await sameSecret(undefined, undefined), false);
+  assert.equal(await sameSecret("", ""), false);
+  assert.equal(await sameSecret("abc", "abc"), true);
+
+  assert.equal(iconUrl("https://cdn.discordapp.com/app-icons/1/a.png"), "https://cdn.discordapp.com/app-icons/1/a.png");
+  assert.equal(iconUrl("https://cdn.discordapp.com/attachments/1/2/x.png"), null);
+  assert.equal(iconUrl("https://cdn.discordapp.com:8443/app-icons/1/a.png"), null);
+
+  // Valid minimal JPEG / PNG bytes pass; broken base64 padding fails without throwing
+  const validJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]).toString("base64");
+  const validPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]).toString("base64");
+  assert.equal(decodeThumb(validJpeg)?.type, "image/jpeg");
+  assert.equal(decodeThumb(validPng)?.type, "image/png");
+  assert.equal(decodeThumb("/9j/===="), null);
+  assert.equal(decodeThumb(Buffer.from("<svg/>").toString("base64")), null);
+
+  // saveWatching returns 400 on malformed thumbnail (instead of storing and crashing serveThumb)
+  const res = await saveWatching(
+    new Request("https://mikubeam.de/api/watching", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ device: "pc", item: { title: "Test Video", thumb: "/9j/====" } }),
+    }),
+    { PRESENCE_TOKEN: "secret-1234567890", DB: mockDb() },
+    async () => true,
+  );
+  assert.equal(res.status, 400);
+});
+
+test("SEC-14, SEC-16 & SEC-17: github, qr, weekly recaps, scripts & suspicious hardening", () => {
+  assert.equal(validRepo("OctoMiku01/mikubeam.de"), "OctoMiku01/mikubeam.de");
+  assert.equal(validRepo("OctoMiku01/.."), null);
+  assert.equal(validRepo("OctoMiku01/."), null);
+  assert.equal(linkRepo({ repo: "../admin" }), null);
+
+  // QR SVG ignores injection in color/margin options
+  const svg = qrSvg("phonepresence://setup?url=https://mikubeam.de&token=test", {
+    dark: '"><script>alert(1)</script>',
+    light: "red",
+    margin: -5,
+  });
+  assert.ok(!svg.includes("<script>"));
+  assert.ok(svg.includes('fill="#0c1416"'));
+  assert.ok(svg.includes('fill="#ffffff"'));
+
+  // Weekly recap defangs bare URLs and caps fields at <= 1024 chars
+  assert.ok(!recapName("Check https://evil.example").includes("https://"));
+  assert.ok(recapName("> quoted").startsWith("\\>"));
+  const longSongs = Array.from({ length: 15 }, (_, i) => ({
+    track: "*".repeat(80),
+    artist: "_".repeat(80),
+    plays: i + 1,
+  }));
+  assert.ok(topSongsField(longSongs).value.length <= 1024);
+  assert.ok(capField("a\n".repeat(600), 1024).length <= 1024);
+
+  // CLI site URL guard refuses plaintext http:// on remote hosts, allows https:// and loopback
+  assert.throws(() => assertSafeSiteUrl("http://mikubeam.de"));
+  assert.equal(assertSafeSiteUrl("https://mikubeam.de/"), "https://mikubeam.de");
+  assert.equal(assertSafeSiteUrl("http://127.0.0.1:8787/"), "http://127.0.0.1:8787");
+
+  // fixPage escapes back/backLabel and strips protocol-relative back URLs
+  const html = fixPage({ prelude: "", nonce: "abc123", back: "//evil.example", backLabel: '<img src=x>' });
+  assert.ok(!html.includes("//evil.example"));
+  const html2 = fixPage({ prelude: "", nonce: "abc123", back: "/admin", backLabel: '<b>Admin</b>' });
+  assert.ok(html2.includes("&lt;b&gt;Admin&lt;/b&gt;"));
+
+  // fixCommand strips ANSI escape sequences
+  const cmd = fixCommand("Art\x1b[31mist", "Track\nLine", { artist: "A", title: "B" });
+  assert.ok(!cmd.includes("\x1b") && !cmd.includes("\n"));
+});
+
+test("SEC-05 & SEC-10: worker.js CSP/safeUrl and lobbybot.js sanitization", () => {
+  // safeUrl rejects protocol-relative and dangerous schemes
+  assert.equal(safeUrl("//evil.example"), "#");
+  assert.equal(safeUrl("/\\evil.example"), "#");
+  assert.equal(safeUrl("javascript:alert(1)"), "#");
+  assert.equal(safeUrl("data:text/html,hi"), "#");
+  assert.equal(safeUrl("https://mikubeam.de/mods"), "https://mikubeam.de/mods");
+  assert.equal(safeUrl("/mods"), "/mods");
+
+  // pageHeaders sets strict nonce CSP + clickjacking protection
+  const pubHeaders = pageHeaders("testnonce123");
+  assert.equal(pubHeaders["x-frame-options"], "DENY");
+  assert.match(pubHeaders["content-security-policy"], /script-src 'nonce-testnonce123'/);
+  assert.match(pubHeaders["content-security-policy"], /frame-ancestors 'none'/);
+  assert.match(pubHeaders["content-security-policy"], /object-src 'none'/);
+  assert.ok(!/script-src[^;]*unsafe-inline/.test(pubHeaders["content-security-policy"]));
+
+  const adminHeaders = pageHeaders("adminnonce456", { admin: true, imgSrc: "'self' data:" });
+  assert.equal(adminHeaders["cache-control"], "no-store");
+  assert.equal(adminHeaders["x-robots-tag"], "noindex");
+  assert.equal(adminHeaders["referrer-policy"], "no-referrer");
+  assert.match(adminHeaders["content-security-policy"], /img-src 'self' data:;/);
+
+  // LobbyBot COSMETIC_ID, safeFortniteImage & cleanStatus
+  assert.equal(COSMETIC_ID.test(".."), false);
+  assert.equal(COSMETIC_ID.test("CID_001_Athena_Commando_F"), true);
+  assert.equal(safeFortniteImage("https://fortnite-api.com/images/cosmetics/br/cid_001/icon.png"), "https://fortnite-api.com/images/cosmetics/br/cid_001/icon.png");
+  assert.equal(safeFortniteImage("https://evil.example/a.png"), null);
+  assert.equal(safeFortniteImage("javascript:alert(1)"), null);
+
+  const cleaned = cleanStatus({
+    name: "Bot\x00Name",
+    me: { outfit: { bad: true }, backpack: "../etc", pickaxe: "Pickaxe_ID_001" },
+    party: { botIsLeader: "yes", members: [{ id: "abc", outfit: 12345, name: "P1" }] },
+  });
+  assert.equal(cleaned.name, "Bot Name");
+  assert.equal(cleaned.me.outfit, null);
+  assert.equal(cleaned.me.backpack, null);
+  assert.equal(cleaned.me.pickaxe, "Pickaxe_ID_001");
+  assert.equal(cleaned.party.botIsLeader, false);
+  assert.equal(cleaned.party.members[0].outfit, null);
+});

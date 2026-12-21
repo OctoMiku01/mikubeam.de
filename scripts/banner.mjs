@@ -13,20 +13,23 @@ const WIDTH = 1200;
 const HEIGHT = 630;
 
 // Images can be URLs or paths to files in public/ (like "/bg.jpg").
+const publicDir = fileURLToPath(new URL("public/", root));
 async function loadImage(src) {
   if (/^https?:/i.test(src)) {
     const res = await fetch(src);
     if (!res.ok) throw new Error(`Could not load ${src}: HTTP ${res.status}`);
     return Buffer.from(await res.arrayBuffer());
   }
-  return readFile(new URL(`public/${src.replace(/^\//, "")}`, root));
+  const target = new URL(`public/${src.replace(/^\/+/, "")}`, root);
+  if (!fileURLToPath(target).startsWith(publicDir)) throw new Error(`Path escapes public/: ${src}`);
+  return readFile(target);
 }
 
 // Google Fonts hands out TTF files (which satori needs) to clients without a browser user agent.
 async function loadFont(family, weight) {
   const cssUrl = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(family)}:wght@${weight}`;
   const css = await (await fetch(cssUrl)).text();
-  const url = css.match(/src:\s*url\(([^)]+)\)/)?.[1];
+  const url = css.match(/src:\s*url\((https:\/\/fonts\.gstatic\.com\/[^)]+)\)/)?.[1];
   if (!url) throw new Error(`Font "${family}" (${weight}) not found on Google Fonts`);
   return (await fetch(url)).arrayBuffer();
 }

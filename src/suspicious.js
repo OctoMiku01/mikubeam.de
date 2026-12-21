@@ -159,8 +159,8 @@ const SUSPICIOUS = [
   },
 ];
 
-// A double-quoted argument for PowerShell: `, " (also “ ” „) and $ get a backtick before them.
-const quote = (s) => '"' + s.replace(/[`"$“”„]/g, "`$&") + '"';
+// A double-quoted argument for PowerShell: strip control chars, escape `, " (also “ ” „) and $.
+const quote = (s) => '"' + String(s ?? "").replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/[`"$“”„]/g, "`$&") + '"';
 
 // The listens.mjs command that applies a fix; null if the fix changes nothing.
 export function fixCommand(a, t, fix) {

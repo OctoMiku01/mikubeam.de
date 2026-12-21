@@ -1,0 +1,15 @@
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+
+/*.svg
+  Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox
+
+/icons/*
+  Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox
+
+/generated/icons/*
+  Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox
+
+/generated/fix/*
+  X-Robots-Tag: noindex

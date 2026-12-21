@@ -61,20 +61,23 @@ function rgb(hex) {
   return [n >> 16, (n >> 8) & 255, n & 255];
 }
 
+const publicDir = new URL("public/", root).href;
 async function loadImage(src) {
   if (/^https?:/i.test(src)) {
     const res = await fetch(src);
     if (!res.ok) throw new Error(`Could not load ${src}: HTTP ${res.status}`);
     return Buffer.from(await res.arrayBuffer());
   }
-  return readFile(new URL(`public/${src.replace(/^\//, "")}`, root));
+  const target = new URL(`public/${src.replace(/^\/+/, "")}`, root);
+  if (!target.href.startsWith(publicDir)) throw new Error(`Path escapes public/: ${src}`);
+  return readFile(target);
 }
 
 // Google Fonts hands out TTF files (which satori and opentype need) to clients without a browser user agent.
 async function loadFont(weight, italic = false) {
   const cssUrl = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(family)}:${italic ? `ital,wght@1,${weight}` : `wght@${weight}`}`;
   const css = await (await fetch(cssUrl)).text();
-  const url = css.match(/src:\s*url\(([^)]+)\)/)?.[1];
+  const url = css.match(/src:\s*url\((https:\/\/fonts\.gstatic\.com\/[^)]+)\)/)?.[1];
   if (!url) throw new Error(`Font "${family}" (${weight}${italic ? " italic" : ""}) not found on Google Fonts`);
   return (await fetch(url)).arrayBuffer();
 }

@@ -32,7 +32,12 @@ async function twitchToken(env) {
       client_secret: env.TWITCH_CLIENT_SECRET,
       grant_type: "client_credentials",
     });
-    const res = await fetch(`https://id.twitch.tv/oauth2/token?${params}`, { method: "POST" });
+    const res = await fetch("https://id.twitch.tv/oauth2/token", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: params,
+      signal: AbortSignal.timeout(5000),
+    });
     if (!res.ok) throw new Error(`Twitch token: HTTP ${res.status}`);
     return (await res.json()).access_token;
   });
@@ -43,6 +48,7 @@ async function twitchStatus(login, env) {
   return cached(`twitch-${login.toLowerCase()}`, TWITCH_TTL_S, async () => {
     const res = await fetch(`https://api.twitch.tv/helix/streams?user_login=${encodeURIComponent(login)}`, {
       headers: { "client-id": env.TWITCH_CLIENT_ID, authorization: `Bearer ${await twitchToken(env)}` },
+      signal: AbortSignal.timeout(5000),
     });
     if (res.status === 401) {
       // Token revoked or expired early: forget it, the next request fetches a new one.
@@ -56,21 +62,28 @@ async function twitchStatus(login, env) {
   });
 }
 
-// Album art and game icons may only come from these image servers.
-const COVER_HOSTS = [
-  /^is\d+-ssl\.mzstatic\.com$/, // iTunes
-  /^cdn-images\.dzcdn\.net$/, /^e-cdns-images\.dzcdn\.net$/, // Deezer
-  /^i\.ytimg\.com$/, // YouTube thumbnails
-  /^cdn\.discordapp\.com$/, /^media\.discordapp\.net$/, // Discord game icons
+// Album art and game icons may only come from these image servers and path prefixes.
+const ALBUM_COVER_RULES = [
+  { host: /^is\d+-ssl\.mzstatic\.com$/, path: /^\/image\// }, // iTunes
+  { host: /^(?:cdn-images|e-cdns-images)\.dzcdn\.net$/, path: /^\/images\// }, // Deezer
+  { host: /^i\.ytimg\.com$/, path: /^\/vi\// }, // YouTube thumbnails
 ];
-const isCoverUrl = (url) => {
+const COVER_RULES = [
+  ...ALBUM_COVER_RULES,
+  { host: /^(?:cdn\.discordapp\.com|media\.discordapp\.net)$/, path: /^\/(?:app-icons|app-assets)\// }, // Discord game icons only
+];
+const matchesCoverRules = (url, rules) => {
   try {
     const u = new URL(url);
-    return u.protocol === "https:" && COVER_HOSTS.some((host) => host.test(u.hostname));
+    if (u.protocol !== "https:" || u.port !== "" || u.username || u.password) return false;
+    return rules.some((r) => r.host.test(u.hostname) && r.path.test(u.pathname));
   } catch {
     return false;
   }
 };
+export const isCoverUrl = (url) => matchesCoverRules(url, COVER_RULES);
+const SAFE_COVER_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"]);
+const MAX_COVER_BYTES = 2 * 1024 * 1024;
 const COVER_TTL_S = 7 * 24 * 60 * 60;
 const COVER_TIMEOUT_MS = 1000;
 
@@ -93,7 +106,7 @@ export function setCoverEpoch(value) {
 
 const coverCacheRequest = (artist, name) =>
   // cover5: since results must be by the song's artist (pickResult); older keys may hold wrong ones.
-  new Request(`${CACHE}cover5-${coverEpoch ? `${coverEpoch}-` : ""}${encodeURIComponent(`${artist}|${name}`.toLowerCase()).slice(0, 400)}`);
+  new Request(`${CACHE}cover5-${coverEpoch ? `${coverEpoch}-` : ""}${encodeURIComponent(`${artist}|${name}`.toLowerCase().slice(0, 150))}`);
 
 async function findCover(artist, name, env, video = null) {
   const request = coverCacheRequest(artist, name);
@@ -162,7 +175,7 @@ async function youtubeCover(artist, name, env) {
       part: "snippet", type: "video", videoCategoryId: "10", maxResults: "5",
       q: `${artist} ${name}`, key: env.YOUTUBE_API_KEY,
     });
-    const res = await fetch(`https://www.googleapis.com/youtube/v3/search?${params}`);
+    const res = await fetch(`https://www.googleapis.com/youtube/v3/search?${params}`, { signal: AbortSignal.timeout(5000) });
     if (!res.ok) {
       // Quota used up: leave YouTube alone until it resets instead of asking on every visit.
       const reason = (await res.json().catch(() => null))?.error?.errors?.[0]?.reason ?? "";
@@ -186,7 +199,7 @@ async function youtubeCover(artist, name, env) {
 async function itunesCover(artist, name) {
   try {
     const params = new URLSearchParams({ term: `${artist} ${name}`, entity: "song", limit: "10", country: "JP" });
-    const res = await fetch(`https://itunes.apple.com/search?${params}`);
+    const res = await fetch(`https://itunes.apple.com/search?${params}`, { signal: AbortSignal.timeout(5000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     // Only a result by the song's artist (see pickResult in covers.js).
     const art = pickResult((await res.json()).results, artist, name, (r) => r.artistName, (r) => r.trackName)?.artworkUrl100;
@@ -200,7 +213,7 @@ async function itunesCover(artist, name) {
 
 async function deezerCover(artist, name) {
   try {
-    const res = await fetch(`https://api.deezer.com/search?limit=10&q=${encodeURIComponent(`${artist} ${name}`)}`);
+    const res = await fetch(`https://api.deezer.com/search?limit=10&q=${encodeURIComponent(`${artist} ${name}`)}`, { signal: AbortSignal.timeout(5000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const body = await res.json();
     // Deezer reports errors (e.g. "Quota limit exceeded") with status 200: a failure, not "no cover".
@@ -283,7 +296,7 @@ export function coverFromInput(input) {
   const s = String(input ?? "").trim();
   const yt = /^https:\/\/(?:(?:www\.|m\.|music\.)?youtube\.com\/(?:watch\?(?:[^#]*&)?v=|shorts\/|embed\/|live\/)|youtu\.be\/)([\w-]{11})/.exec(s);
   if (yt) return { url: `https://i.ytimg.com/vi/${yt[1]}/mqdefault.jpg`, wide: true };
-  if (!isCoverUrl(s)) return null;
+  if (!matchesCoverRules(s, ALBUM_COVER_RULES)) return null;
   return { url: s, wide: new URL(s).hostname === "i.ytimg.com" };
 }
 
@@ -436,8 +449,8 @@ export async function getYearPage(config, env, ctx, year) {
 export async function getArtistPage(config, env, ctx, name) {
   if (!config.now?.music || !env.DB) return null;
   try {
-    const key = name.replace(/[A-Z]+/g, (s) => s.toLowerCase());
-    const artist = await cached(`music-artist2-${encodeURIComponent(key).slice(0, 400)}`, 3600, async () => (await getArtist(env, name)) ?? { found: false });
+    const key = name.replace(/[A-Z]+/g, (s) => s.toLowerCase()).slice(0, 150);
+    const artist = await cached(`music-artist2-${encodeURIComponent(key)}`, 3600, async () => (await getArtist(env, name)) ?? { found: false });
     if (artist.found === false) return artist;
     const { withCover } = await pageCovers(env, ctx, [...artist.songs, ...artist.recent]);
     const [songs, recent] = await Promise.all([withCover(artist.songs, true), withCover(artist.recent, false)]);
@@ -456,7 +469,7 @@ const asciiLower = (s) => s.replace(/[A-Z]+/g, (x) => x.toLowerCase());
 export async function getSongPage(config, env, ctx, artist, track) {
   if (!config.now?.music || !env.DB) return null;
   try {
-    const key = encodeURIComponent(`${asciiLower(artist)}|${asciiLower(track)}`).slice(0, 400);
+    const key = encodeURIComponent(`${asciiLower(artist).slice(0, 80)}\u001f${asciiLower(track).slice(0, 80)}`);
     const song = await cached(`music-song-${key}`, 3600, async () => {
       const found = await getSong(env, artist, track);
       if (!found) return { found: false };
@@ -478,7 +491,7 @@ export async function getSongPage(config, env, ctx, artist, track) {
 export async function getVoicePage(config, env, ctx, name) {
   if (!config.now?.music || !env.DB) return null;
   try {
-    const voice = await cached(`music-voice-${encodeURIComponent(asciiLower(name)).slice(0, 400)}`, 3600, async () => (await getVoice(env, name)) ?? { found: false });
+    const voice = await cached(`music-voice-${encodeURIComponent(asciiLower(name).slice(0, 150))}`, 3600, async () => (await getVoice(env, name)) ?? { found: false });
     if (voice.found === false) return voice;
     const { withCover } = await pageCovers(env, ctx, [...voice.songs, ...voice.artists.map((a) => a.coverSong)]);
     const [songs, artists] = await Promise.all([withCover(voice.songs, true), withCover(voice.artists, true, (a) => a.coverSong)]);
@@ -528,18 +541,32 @@ export async function getNow(config, env, ctx) {
 }
 
 // /cover?src=<url>: album art served through the worker so visitors' browsers don't contact
-// Apple, Deezer or YouTube themselves. Only the allowed image servers and image responses pass.
+// Apple, Deezer or YouTube themselves. Only the allowed image servers and raster image responses pass.
 export async function serveCover(src) {
   if (!src || !isCoverUrl(src)) return new Response("Not Found", { status: 404 });
-  const res = await fetch(src, { cf: { cacheTtl: COVER_TTL_S, cacheEverything: true } });
-  if (!res.ok || !/^image\//.test(res.headers.get("content-type") || "")) {
+  let res;
+  try {
+    res = await fetch(src, {
+      redirect: "error",
+      signal: AbortSignal.timeout(5000),
+      cf: { cacheTtl: COVER_TTL_S, cacheEverything: true },
+    });
+  } catch {
+    return new Response("Not Found", { status: 404 });
+  }
+  const mime = (res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+  const len = Number(res.headers.get("content-length") || 0);
+  if (!res.ok || !SAFE_COVER_TYPES.has(mime) || len > MAX_COVER_BYTES) {
+    res.body?.cancel?.().catch(() => {});
     return new Response("Not Found", { status: 404 });
   }
   return new Response(res.body, {
     headers: {
-      "content-type": res.headers.get("content-type") || "image/jpeg",
+      "content-type": mime,
       "cache-control": "public, max-age=604800",
       "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "cross-origin-resource-policy": "same-origin",
     },
   });
 }

@@ -8,6 +8,7 @@
 //   node scripts/import-lastfm.mjs <export.xml | backup.json> [--url https://mikubeam.de] [--dry-run]
 
 import { readFileSync } from "node:fs";
+import { assertSafeSiteUrl } from "./lib/listens-core.mjs";
 
 const args = process.argv.slice(2);
 const option = (name, fallback) => {
@@ -15,8 +16,9 @@ const option = (name, fallback) => {
   return i >= 0 ? args[i + 1] : fallback;
 };
 const file = args.find((a, i) => !a.startsWith("--") && args[i - 1] !== "--url");
-const site = option("--url", "https://mikubeam.de").replace(/\/+$/, "");
 const dryRun = args.includes("--dry-run");
+const rawSite = option("--url", "https://mikubeam.de");
+const site = dryRun ? rawSite.replace(/\/+$/, "") : assertSafeSiteUrl(rawSite);
 const token = process.env.SCROBBLE_TOKEN;
 
 if (!file) {

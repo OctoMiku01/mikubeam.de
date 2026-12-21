@@ -15,10 +15,21 @@ const videoIdOf = (url) => /^https:\/\/(?:music|www)\.youtube\.com\/watch\?v=([\
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// Validates that remote API URLs use HTTPS so tokens are never sent in plaintext (HTTP allowed only for loopback).
+export function assertSafeSiteUrl(site) {
+  let u;
+  try { u = new URL(String(site)); } catch { throw new Error(`Invalid site URL: ${site}`); }
+  const loopback = u.hostname === "127.0.0.1" || u.hostname === "localhost" || u.hostname === "::1" || u.hostname === "[::1]";
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && loopback)) {
+    throw new Error(`Refusing to send token over insecure URL (${site}); use https:// or localhost.`);
+  }
+  return u.origin + u.pathname.replace(/\/+$/, "");
+}
+
 // A connection to the worker's admin API. The token stays in here; nothing returned contains it.
 // Without a token (the owner's page /admin/music in the browser) the login cookie is sent instead.
 export function createClient({ site, token = null }) {
-  const base = String(site).replace(/\/+$/, "");
+  const base = token ? assertSafeSiteUrl(site) : String(site).replace(/\/+$/, "");
 
   // Retries server errors and rate limits a few times; anything else fails at once.
   async function api(path, body) {

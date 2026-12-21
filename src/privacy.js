@@ -28,7 +28,7 @@ export function privacyContent({ controller, esc, updated }) {
     <p>Auf der Startseite wird gezählt, wie oft sie aufgerufen wurde. Gespeichert wird dabei <strong>ausschließlich die Gesamtzahl</strong> – keine IP-Adresse, kein Cookie und nichts, was Sie wiedererkennbar macht. Um automatische Abrufe (z.&nbsp;B. Link-Vorschauen von Discord oder Suchmaschinen) nicht mitzuzählen, wird der vom Browser gesendete User-Agent beim Aufruf geprüft, aber nicht gespeichert.</p>
 
     <h2>5. Speicherung in Ihrem Browser</h2>
-    <p>Wenn Sie oben rechts ein Farbschema auswählen, wird diese Auswahl im lokalen Speicher Ihres Browsers (localStorage) abgelegt, damit sie beim nächsten Besuch erhalten bleibt. Diese Information verlässt Ihren Browser nicht und wird nicht an den Server übertragen. Die Speicherung ist für die von Ihnen ausdrücklich gewünschte Funktion erforderlich (§&nbsp;25 Abs.&nbsp;2 Nr.&nbsp;2 TDDDG). Sie können sie jederzeit über die Einstellungen Ihres Browsers löschen.</p>
+    <p>Wenn Sie oben rechts ein Farbschema auswählen oder auf der Fortnite-Seite die automatische Aktualisierung einschalten, wird diese Auswahl im lokalen Speicher Ihres Browsers (localStorage) abgelegt, damit sie beim nächsten Besuch erhalten bleibt. Diese Informationen verlassen Ihren Browser nicht und werden nicht an den Server übertragen. Die Speicherung ist für die von Ihnen ausdrücklich gewünschte Funktion erforderlich (§&nbsp;25 Abs.&nbsp;2 Nr.&nbsp;2 TDDDG). Sie können sie jederzeit über die Einstellungen Ihres Browsers löschen.</p>
 
     <h2>6. Angezeigte Inhalte anderer Dienste</h2>
     <p>Einige Inhalte stammen von anderen Diensten und werden vom Server abgerufen, zwischengespeichert und von mikubeam.de ausgeliefert:</p>
@@ -36,8 +36,8 @@ export function privacyContent({ controller, esc, updated }) {
       <li><strong>GitHub</strong> (GitHub, Inc., USA): Versionen, Downloads und Release-Notes der Projekte.</li>
       <li><strong>Twitch</strong> (Twitch Interactive, Inc., USA): ob der Betreiber gerade streamt.</li>
       <li><strong>Discord</strong> (Discord Inc., USA): welche Spiele der Betreiber gerade spielt und wie lange welches Spiel in der letzten Woche lief, samt Spiele-Icons. Diese Angaben übermittelt ein Programm auf dem PC des Betreibers an den Server.</li>
-      <li><strong>Videos</strong>: welches Video der Betreiber gerade schaut oder zuletzt geschaut hat (Titel, Kanal, Vorschaubild). Diese Angaben übermittelt ein Programm auf dem PC des Betreibers an den Server; die Vorschaubilder werden von mikubeam.de ausgeliefert.</li>
-      <li><strong>Fortnite-API</strong> (fortnite-api.com): die öffentlichen Fortnite-Statistiken des Betreibers (Siege, Kills, Matches). Sie werden höchstens stündlich abgerufen und gespeichert.</li>
+      <li><strong>Videos</strong>: welches Video der Betreiber gerade schaut oder zuletzt geschaut hat (Titel, Kanal, Vorschaubild). Diese Angaben übermitteln Programme auf dem PC bzw. Smartphone des Betreibers an den Server; die Vorschaubilder werden von mikubeam.de ausgeliefert.</li>
+      <li><strong>Fortnite-API</strong> (fortnite-api.com): die öffentlichen Fortnite-Statistiken des Betreibers (Siege, Kills, Matches). Sie werden in der Regel stündlich (während laufender Runden alle 5 Minuten) abgerufen und gespeichert.</li>
       <li><strong>Apple iTunes, Deezer und YouTube</strong>: Album-Cover zu den angezeigten Songs.</li>
     </ul>
     <p>Welche Musik der Betreiber hört, übermitteln dessen eigene Scrobbler-Apps direkt an den Server. Angezeigte Songs verlinken auf YouTube; YouTube wird erst beim Anklicken aufgerufen.</p>

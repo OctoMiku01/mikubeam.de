@@ -8,17 +8,25 @@ const FIRST_LOAD_TIMEOUT_MS = 2500; // Without cached data, wait at most this lo
 // Bump the version whenever the shape of the stored stats changes, so old entries are ignored.
 const CACHE_PREFIX = "https://cache.mikubeam.internal/github/v4/";
 
+const VALID_REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9_.-]{1,100}$/;
+export function validRepo(repo) {
+  const s = String(repo ?? "").trim();
+  if (!VALID_REPO.test(s)) return null;
+  const name = s.split("/")[1];
+  return name === "." || name === ".." ? null : s;
+}
+
 // "https://github.com/Owner/Repo" (optionally with a trailing slash or .git) -> "Owner/Repo".
 export function repoFromUrl(url) {
   const match = String(url ?? "").match(/^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i);
-  return match ? `${match[1]}/${match[2]}` : null;
+  return match ? validRepo(`${match[1]}/${match[2]}`) : null;
 }
 
 // Which repo a link shows stats for: "repo" in the config, otherwise taken from a GitHub URL.
 // "stats": false switches it off.
 export function linkRepo(link) {
   if (link.type === "header" || link.stats === false) return null;
-  return link.repo || repoFromUrl(link.url);
+  return validRepo(link.repo) || repoFromUrl(link.url);
 }
 
 const MC_VERSION = /^\d+\.\d+(?:\.\d+)?$/;
@@ -123,22 +131,28 @@ const FULL_RELEASES = 100;
 const DOWNLOADS_FRESH_MS = 24 * 60 * 60 * 1000;
 
 async function fetchStats(repo, env, previous) {
+  const safeRepo = validRepo(repo);
+  if (!safeRepo) throw new Error(`Invalid GitHub repo: ${repo}`);
   const headers = {
     accept: "application/vnd.github+json",
     "user-agent": "mikubeam.de link page",
     "x-github-api-version": "2022-11-28",
   };
   if (env.GITHUB_TOKEN) headers.authorization = `Bearer ${env.GITHUB_TOKEN}`;
-  const api = `https://api.github.com/repos/${repo}`;
+  const api = `https://api.github.com/repos/${safeRepo}`;
   const full = !previous?.downloadsAt || Date.now() - previous.downloadsAt > DOWNLOADS_FRESH_MS;
   const [repoRes, releasesRes] = await Promise.all([
-    fetch(api, { headers }),
-    fetch(`${api}/releases?per_page=${full ? FULL_RELEASES : LIGHT_RELEASES}`, { headers }),
+    fetch(api, { headers, signal: AbortSignal.timeout(8000) }),
+    fetch(`${api}/releases?per_page=${full ? FULL_RELEASES : LIGHT_RELEASES}`, { headers, signal: AbortSignal.timeout(8000) }),
   ]);
   if (!repoRes.ok || !releasesRes.ok) {
-    throw new Error(`GitHub API for ${repo}: HTTP ${repoRes.status}/${releasesRes.status}`);
+    throw new Error(`GitHub API for ${safeRepo}: HTTP ${repoRes.status}/${releasesRes.status}`);
   }
-  const result = summarize(await repoRes.json(), await releasesRes.json());
+  const repoJson = await repoRes.json();
+  if (repoJson?.private === true) {
+    throw new Error(`GitHub API for ${safeRepo}: private repository refused`);
+  }
+  const result = summarize(repoJson, await releasesRes.json());
   if (full) {
     result.stats.downloadsAt = Date.now();
   } else {

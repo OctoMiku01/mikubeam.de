@@ -217,19 +217,36 @@ const CORS = {
   "access-control-allow-methods": "GET, POST, OPTIONS",
   "access-control-allow-headers": "authorization, content-type",
 };
-const reply = (status, body) => Response.json(body, { status, headers: { ...CORS, "cache-control": "no-store" } });
-const error = (status, message) => reply(status, { code: status, error: message });
+const reply = (status, body, { cors = true } = {}) => Response.json(body, {
+  status,
+  headers: { ...(cors ? CORS : {}), "cache-control": "no-store", "x-content-type-options": "nosniff" },
+});
+const error = (status, message, opts) => reply(status, { code: status, error: message }, opts);
 
-// Web Scrobbler sends "Authorization: Token …", Pano Scrobbler "token …"; old clients use ?token=.
-async function validToken(request, env) {
+function extractToken(request, { allowQuery = false } = {}) {
   const auth = request.headers.get("authorization") || "";
   const match = auth.match(/^(?:token|bearer)\s+(.+)$/i);
-  const token = match?.[1].trim() || new URL(request.url).searchParams.get("token") || "";
+  if (match?.[1]) return match[1].trim();
+  return allowQuery ? (new URL(request.url).searchParams.get("token") || "").trim() : "";
+}
+
+// Web Scrobbler sends "Authorization: Token …", Pano Scrobbler "token …"; old clients use ?token= on validate-token.
+async function validScrobbleToken(request, env, { allowQuery = false } = {}) {
+  const token = extractToken(request, { allowQuery });
   return Boolean(token) && sameSecret(token, env.SCROBBLE_TOKEN);
 }
 
+// Backwards-compatible token split: once MUSIC_ADMIN_TOKEN is configured in Cloudflare, SCROBBLE_TOKEN
+// is locked out of /1/admin/* and /1/user/*/listens. Never accepts ?token= in the query string.
+async function validAdminToken(request, env) {
+  const token = extractToken(request, { allowQuery: false });
+  if (!token) return false;
+  const expected = env.MUSIC_ADMIN_TOKEN || env.SCROBBLE_TOKEN;
+  return Boolean(expected) && sameSecret(token, expected);
+}
+
 const text = (value, max = 256) => {
-  const s = String(value ?? "").replace(/\s+/g, " ").trim();
+  const s = String(value ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
   return s ? s.slice(0, max) : null;
 };
 
@@ -275,11 +292,16 @@ const asNow = (row, now) => row && {
 // so its cover can be looked up before the first visitor asks.
 export async function listenBrainz(request, env, { onNowPlaying, isOwner } = {}) {
   const { pathname } = new URL(request.url);
-  if (!env.SCROBBLE_TOKEN || !env.DB) return new Response("Not Found", { status: 404 });
-  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+  if (!env.SCROBBLE_TOKEN && !env.MUSIC_ADMIN_TOKEN || !env.DB) return new Response("Not Found", { status: 404 });
+  if (request.method === "OPTIONS") {
+    if (pathname === "/1/validate-token" || pathname === "/1/submit-listens") {
+      return new Response(null, { status: 204, headers: CORS });
+    }
+    return new Response(null, { status: 204 });
+  }
 
   if (pathname === "/1/validate-token" && request.method === "GET") {
-    return (await validToken(request, env))
+    return (await validScrobbleToken(request, env, { allowQuery: true }))
       ? reply(200, { code: 200, message: "Token valid.", valid: true, user_name: USER_NAME })
       : reply(401, { code: 401, message: "Token invalid.", valid: false });
   }
@@ -287,8 +309,9 @@ export async function listenBrainz(request, env, { onNowPlaying, isOwner } = {})
   if (pathname.startsWith("/1/admin/")) return admin(request, env, pathname.slice("/1/admin/".length), isOwner);
   if (pathname !== "/1/submit-listens") return error(404, "Not found");
   if (request.method !== "POST") return error(405, "Method not allowed");
-  if (!(await validToken(request, env))) return error(401, "Invalid authorization token.");
+  if (!(await validScrobbleToken(request, env))) return error(401, "Invalid authorization token.");
 
+  if (Number(request.headers.get("content-length") || 0) > MAX_BODY) return error(413, "Payload too large");
   const raw = await request.text();
   if (raw.length > MAX_BODY) return error(413, "Payload too large");
   let body;
@@ -337,7 +360,7 @@ const LIST_LISTENS = "SELECT played, COALESCE(raw_artist, artist) AS artist, COA
 
 // Also the owner's backup export on /admin/status (login cookie instead of the token).
 async function readListens(request, env, isOwner) {
-  if (!(await validToken(request, env)) && !(await ownerSession(request, isOwner))) return error(401, "Invalid authorization token.");
+  if (!(await validAdminToken(request, env)) && !(await ownerSession(request, isOwner))) return error(401, "Invalid authorization token.", { cors: false });
   const params = new URL(request.url).searchParams;
   const count = Math.min(1000, Math.max(1, Math.floor(Number(params.get("count")) || 100)));
   const maxTs = Number(params.get("max_ts")) || 0;
@@ -365,7 +388,7 @@ async function readListens(request, env, isOwner) {
     await db.prepare("INSERT INTO flags (name, until) VALUES ('backup-read', ?1) ON CONFLICT(name) DO UPDATE SET until = excluded.until")
       .bind(Date.now()).run().catch(() => {});
   }
-  return reply(200, { payload: { count: listens.length, user_id: USER_NAME, listens } });
+  return reply(200, { payload: { count: listens.length, user_id: USER_NAME, listens } }, { cors: false });
 }
 
 // /1/admin/… for scripts/listens.mjs, with the same token. The worker only reads and writes rows;
@@ -412,11 +435,14 @@ const optionalId = (v) => (Number.isSafeInteger(v) && v > 0 ? v : null);
 // browser) sends the login cookie instead – accepted only from a page of this site itself.
 // isOwner() checks the login (auth.js, passed in by worker.js).
 async function ownerSession(request, isOwner) {
-  return request.headers.get("sec-fetch-site") === "same-origin" && Boolean(await isOwner?.());
+  if (request.headers.get("sec-fetch-site") !== "same-origin") return false;
+  if (request.method === "POST" && request.headers.get("origin") !== new URL(request.url).origin) return false;
+  return Boolean(await isOwner?.());
 }
 
 async function admin(request, env, action, isOwner) {
-  if (!(await validToken(request, env)) && !(await ownerSession(request, isOwner))) return error(401, "Invalid authorization token.");
+  const noCors = { cors: false };
+  if (!(await validAdminToken(request, env)) && !(await ownerSession(request, isOwner))) return error(401, "Invalid authorization token.", noCors);
   const db = env.DB;
   if (request.method === "GET" && action === "listens") {
     const params = new URL(request.url).searchParams;
@@ -424,34 +450,35 @@ async function admin(request, env, action, isOwner) {
     try {
       after = JSON.parse(params.get("after") || "[-1, \"\", \"\"]");
     } catch {
-      return error(400, "Invalid after");
+      return error(400, "Invalid after", noCors);
     }
     const count = Math.min(1000, Math.max(1, Math.floor(Number(params.get("count")) || 1000)));
     const { results } = await withTables(db, () => db.prepare(ADMIN_LIST)
       .bind(Number(after[0]) || -1, String(after[1] ?? ""), String(after[2] ?? ""), count).all());
-    return reply(200, { listens: results.map((r) => [r.played, r.artist, r.track, r.raw_artist, r.raw_track, r.url]) });
+    return reply(200, { listens: results.map((r) => [r.played, r.artist, r.track, r.raw_artist, r.raw_track, r.url]) }, noCors);
   }
   if (request.method === "GET" && action === "aliases") {
     const { results } = await withTables(db, () => db.prepare(READ_ALIASES).all());
-    return reply(200, { aliases: results });
+    return reply(200, { aliases: results }, noCors);
   }
   if (request.method === "GET" && action === "reviewed") {
     const { results } = await withTables(db, () => db.prepare(READ_REVIEWED).all());
-    return reply(200, { reviewed: results });
+    return reply(200, { reviewed: results }, noCors);
   }
   if (request.method === "GET" && action === "meta") {
     const { results } = await withTables(db, () => db.prepare(READ_META).all());
-    return reply(200, { meta: results });
+    return reply(200, { meta: results }, noCors);
   }
-  if (request.method !== "POST" || !["update", "delete", "aliases", "reviewed", "meta"].includes(action)) return error(404, "Not found");
+  if (request.method !== "POST" || !["update", "delete", "aliases", "reviewed", "meta"].includes(action)) return error(404, "Not found", noCors);
 
+  if (Number(request.headers.get("content-length") || 0) > MAX_BODY) return error(413, "Payload too large", noCors);
   const raw = await request.text();
-  if (raw.length > MAX_BODY) return error(413, "Payload too large");
+  if (raw.length > MAX_BODY) return error(413, "Payload too large", noCors);
   let body;
   try {
     body = JSON.parse(raw);
   } catch {
-    return error(400, "Invalid JSON");
+    return error(400, "Invalid JSON", noCors);
   }
   const list = (value) => (Array.isArray(value) ? value.slice(0, ADMIN_MAX) : []);
   const statements = [];
@@ -507,7 +534,7 @@ async function admin(request, env, action, isOwner) {
       statements.push(db.prepare(ALIAS_REMOVE).bind(key, track));
     }
   }
-  if (!statements.length) return reply(200, { status: "ok", changed: 0 });
+  if (!statements.length) return reply(200, { status: "ok", changed: 0 }, noCors);
   const results = await withTables(db, () => db.batch(statements));
   // Covers are a nice-to-have: a missing covers table must not undo the renames.
   if (covers.length) await db.batch(covers).catch(() => {});
@@ -516,7 +543,7 @@ async function admin(request, env, action, isOwner) {
     await db.prepare("DELETE FROM year_reviews").run().catch(() => {});
   }
   const changed = results.reduce((sum, r) => sum + (r.meta?.changes ?? 0), 0);
-  return reply(200, { status: "ok", changed });
+  return reply(200, { status: "ok", changed }, noCors);
 }
 
 // ---------- Reading for the page and the desktop program ----------

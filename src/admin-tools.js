@@ -95,21 +95,38 @@ export function coversPage(ui, { q, results, missing, missingTotal, notice, erro
 // Discord would, roughly; Discord's markdown is reduced to bold, code and links.
 const RECAP_SCRIPT = String.raw`
 function escapeHtml(s) {
-  return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+function safeHttpUrl(s) {
+  try {
+    const u = new URL(String(s ?? ""));
+    return u.protocol === "https:" || u.protocol === "http:" ? u.href : null;
+  } catch {
+    return null;
+  }
 }
 function md(text) {
   const kept = [];
-  let t = String(text ?? "").replace(/\\([\\*_~|\[\]()>#\-.\x60])/g, (_, c) => { kept.push(c); return "\u0000" + (kept.length - 1) + "\u0000"; });
+  const stash = (fragment) => { kept.push(fragment); return "\u0000" + (kept.length - 1) + "\u0000"; };
+  let t = String(text ?? "").replace(/\u0000/g, "").replace(/\\([\\*_~|\[\]()>#\-.\x60])/g, (_, c) => stash(escapeHtml(c)));
   t = escapeHtml(t);
-  t = t.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
-  t = t.replace(/(^|[\s(])(https?:\/\/[^\s<]+)/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
-  t = t.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/\x60([^\x60]+)\x60/g, "<code>$1</code>");
-  t = t.replace(/\u0000(\d+)\u0000/g, (_, i) => escapeHtml(kept[Number(i)]));
+  t = t.replace(/\x60([^\x60]+)\x60/g, (_, code) => stash("<code>" + code + "</code>"));
+  t = t.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => {
+    const href = safeHttpUrl(url.replace(/&amp;/g, "&"));
+    return href ? stash('<a href="' + escapeHtml(href) + '" target="_blank" rel="noopener noreferrer">' + label + "</a>") : label;
+  });
+  t = t.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, (_, before, url) => {
+    const href = safeHttpUrl(url.replace(/&amp;/g, "&"));
+    return href ? before + stash('<a href="' + escapeHtml(href) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(href) + "</a>") : before + url;
+  });
+  t = t.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  t = t.replace(/\u0000(\d+)\u0000/g, (_, i) => kept[Number(i)] ?? "");
   return t.replace(/\n/g, "<br>");
 }
 function drawEmbed(box, message) {
   const e = (message.embeds || [])[0] || {};
-  let html = '<div class="e-title">' + (e.url ? '<a href="' + escapeHtml(e.url) + '" target="_blank" rel="noopener noreferrer">' + md(e.title) + "</a>" : md(e.title)) + "</div>";
+  const titleUrl = safeHttpUrl(e.url);
+  let html = '<div class="e-title">' + (titleUrl ? '<a href="' + escapeHtml(titleUrl) + '" target="_blank" rel="noopener noreferrer">' + md(e.title) + "</a>" : md(e.title)) + "</div>";
   if (e.description) html += "<div>" + md(e.description) + "</div>";
   for (const f of e.fields || []) html += '<div class="e-field"><div class="e-name">' + md(f.name) + "</div><div>" + md(f.value) + "</div></div>";
   if (e.footer) html += '<div class="e-footer">' + escapeHtml(e.footer.text) + (e.timestamp ? " · " + new Date(e.timestamp).toLocaleString("de-DE") : "") + "</div>";

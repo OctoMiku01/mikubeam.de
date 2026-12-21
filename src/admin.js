@@ -414,7 +414,7 @@ export function adminPage(ui, { settings, passkeys, sessions, current, notice, e
               <input type="text" name="name" value="${esc(p.name)}" maxlength="60" aria-label="Name des Passkeys" required>
               <button class="auth-btn secondary small" type="submit">Umbenennen</button>
             </form>
-            <form method="post" action="/admin/passkey/delete" onsubmit="return confirm('Passkey „' + ${esc(JSON.stringify(p.name))} + '“ wirklich löschen?')">
+            <form method="post" action="/admin/passkey/delete" data-confirm="${esc(`Passkey „${p.name}“ wirklich löschen?`)}">
               <input type="hidden" name="id" value="${esc(p.id)}">
               <button class="auth-btn danger small" type="submit"${onlyOne ? ' disabled title="Der letzte Passkey bleibt"' : ""}>Löschen</button>
             </form>
@@ -514,6 +514,10 @@ document.getElementById("presence-qr-hide")?.addEventListener("click", () => {
   document.getElementById("presence-qr-svg").innerHTML = "";
   document.getElementById("presence-qr-link").href = "#";
   document.getElementById("presence-qr-hide").hidden = true;
+});
+document.addEventListener("submit", (e) => {
+  const msg = e.target?.dataset?.confirm;
+  if (msg && !confirm(msg)) e.preventDefault();
 });
 document.getElementById("add").addEventListener("click", (e) => busy(e.currentTarget, async () => {
   say("Warte auf den Passkey …");

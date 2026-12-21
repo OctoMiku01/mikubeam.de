@@ -55,20 +55,23 @@ async function addPlaytime(db, prev, now) {
 
 // Constant-time comparison of the bearer token (hashing first hides the length as well).
 export async function sameSecret(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || !a || !b) return false;
   const enc = new TextEncoder();
   const [x, y] = await Promise.all([a, b].map((s) => crypto.subtle.digest("SHA-256", enc.encode(s))));
   return crypto.subtle.timingSafeEqual(x, y);
 }
 
 const text = (value, max = 128) => {
-  const s = String(value ?? "").replace(/\s+/g, " ").trim();
+  const s = String(value ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
   return s ? s.slice(0, max) : null;
 };
 
-function iconUrl(value) {
+export function iconUrl(value) {
   try {
     const u = new URL(String(value));
-    return u.protocol === "https:" && ICON_HOSTS.has(u.hostname) ? u.href : null;
+    if (u.protocol !== "https:" || u.port !== "" || u.username || u.password) return null;
+    if (!ICON_HOSTS.has(u.hostname) || !/^\/(?:app-icons|app-assets)\//.test(u.pathname)) return null;
+    return u.href;
   } catch {
     return null;
   }
@@ -106,6 +109,7 @@ export async function fromDesktopProgram(request, env) {
 export async function savePresence(request, env) {
   if (!env.PRESENCE_TOKEN || !env.DB) return new Response("Not Found", { status: 404 });
   if (!(await fromDesktopProgram(request, env))) return new Response("Unauthorized", { status: 401 });
+  if (Number(request.headers.get("content-length") || 0) > MAX_BODY) return new Response("Payload Too Large", { status: 413 });
   const raw = await request.text();
   if (raw.length > MAX_BODY) return new Response("Payload Too Large", { status: 413 });
   let body;

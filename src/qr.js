@@ -315,14 +315,19 @@ export function qrMatrix(text) {
   return { size, modules: best };
 }
 
+const HEX_COLOR = /^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/i;
+
 export function qrSvg(text, { margin = 4, dark = "#0c1416", light = "#ffffff" } = {}) {
   const { size, modules } = qrMatrix(text);
-  const view = size + margin * 2;
+  const m = Number.isInteger(margin) ? Math.min(32, Math.max(0, margin)) : 4;
+  const fg = HEX_COLOR.test(String(dark)) ? String(dark) : "#0c1416";
+  const bg = HEX_COLOR.test(String(light)) ? String(light) : "#ffffff";
+  const view = size + m * 2;
   const parts = [];
   for (let r = 0; r < size; r++) {
     for (let c = 0; c < size; c++) {
-      if (modules[r][c]) parts.push(`M${c + margin},${r + margin}h1v1h-1z`);
+      if (modules[r][c]) parts.push(`M${c + m},${r + m}h1v1h-1z`);
     }
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${view} ${view}" width="220" height="220" shape-rendering="crispEdges" role="img" aria-label="Setup QR-Code"><rect width="${view}" height="${view}" fill="${light}"/><path d="${parts.join("")}" fill="${dark}"/></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${view} ${view}" width="220" height="220" shape-rendering="crispEdges" role="img" aria-label="Setup QR-Code"><rect width="${view}" height="${view}" fill="${bg}"/><path d="${parts.join("")}" fill="${fg}"/></svg>`;
 }

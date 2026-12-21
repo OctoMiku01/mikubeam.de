@@ -6,6 +6,9 @@
 //   back / backLabel – a link in the header (the site's admin page).
 
 export function fixPage({ prelude, nonce = null, module = false, back = null, backLabel = "Back" }) {
+  const escHtml = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  const safeBack = typeof back === "string" && /^\/(?![/\\])[^\s]*$/.test(back) ? back : null;
+  const safeNonce = /^[A-Za-z0-9+/=_-]+$/.test(String(nonce ?? "")) ? String(nonce) : "";
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -122,7 +125,7 @@ h2.sub { font-size: 16px; margin: 28px 0 4px; }
 </head>
 <body>
 <header>
-  <div class="bar"><h1>Listening history <span>fixes</span></h1><span class="site" id="site"></span>${back ? `<a class="site back" href="${back}">← ${backLabel}</a>` : ""}</div>
+  <div class="bar"><h1>Listening history <span>fixes</span></h1><span class="site" id="site"></span>${safeBack ? `<a class="site back" href="${escHtml(safeBack)}">← ${escHtml(backLabel)}</a>` : ""}</div>
   <nav role="tablist">
     <button role="tab" data-tab="suspicious" aria-selected="true">Suspicious songs</button>
     <button role="tab" data-tab="notfound" aria-selected="false">Not on VocaDB <span class="count" id="notfound-count"></span></button>
@@ -188,10 +191,19 @@ h2.sub { font-size: 16px; margin: 28px 0 4px; }
 </main>
 <div class="toast" id="toast" role="status" hidden></div>
 
-<script${nonce ? ` nonce="${nonce}"` : ""}${module ? ' type="module"' : ""}>
+<script${safeNonce ? ` nonce="${safeNonce}"` : ""}${module ? ' type="module"' : ""}>
 ${prelude}
 
 // ---- helpers ----
+
+function safeExternalUrl(raw) {
+  try {
+    const u = new URL(String(raw ?? ""));
+    return u.protocol === "https:" && (u.hostname === "vocadb.net" || u.hostname === "musicbrainz.org") ? u.href : null;
+  } catch {
+    return null;
+  }
+}
 
 // Builds an element; text always goes in as text, never as HTML.
 function el(tag, props = {}, ...children) {
@@ -275,11 +287,12 @@ function renameForm(song, start, onSaved) {
         };
         const use = el("button", { class: "primary", onclick: fill(c.title) }, "Use");
         const useOriginal = c.original ? el("button", { title: c.original, onclick: fill(c.original) }, "Use original title") : null;
+        const href = safeExternalUrl(c.url);
         return el("span", { class: "hint" },
           el("span", { class: "src" }, c.source + " · " + c.how),
           el("b", {}, c.artist + " – " + c.title),
           c.note ? el("span", { class: "src" }, c.note) : null,
-          el("a", { href: c.url, target: "_blank", rel: "noopener noreferrer" }, "open"),
+          href ? el("a", { href, target: "_blank", rel: "noopener noreferrer" }, "open") : null,
           use, useOriginal);
       }));
       if (!result.candidates.length) hints.append(el("span", { class: "none" }, "VocaDB / MusicBrainz: nothing found" + (result.errors.length ? " (" + result.errors.join("; ") + ")" : "") + "."));
@@ -449,7 +462,8 @@ function notFoundCard(s) {
         if (r.found) {
           setStatus(status, "ok", "Found on VocaDB (by " + r.how + "): " + (r.voices.join(", ") || "no voice synthesizer")
             + (r.year ? " · " + r.year : "") + (r.genres.length ? " · " + r.genres.join(", ") : "") + " – saved. ");
-          status.append(el("a", { href: r.url, target: "_blank", rel: "noopener noreferrer" }, "open"));
+          const href = safeExternalUrl(r.url);
+          if (href) status.append(el("a", { href, target: "_blank", rel: "noopener noreferrer" }, "open"));
         } else {
           setStatus(status, "ok", "Still not on VocaDB as " + r.artist + " – " + r.track + " (saved; vocadb-sync tries again in 30 days).");
         }

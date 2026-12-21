@@ -50,16 +50,31 @@ function cached(url) {
   const days = entry.data == null ? MISS_DAYS : HIT_DAYS;
   return Date.now() - entry.at < days * 86_400_000 ? entry.data : undefined;
 }
+const safeIntId = (v) => (Number.isSafeInteger(Number(v)) && Number(v) > 0 && String(Number(v)) === String(v) ? Number(v) : null);
+const MB_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function pruneExpired(map) {
+  const now = Date.now();
+  for (const [k, v] of map) {
+    const days = v?.data == null ? MISS_DAYS : HIT_DAYS;
+    if (!v || now - v.at >= days * 86_400_000) map.delete(k);
+  }
+}
+
 function remember(url, data) {
-  loadCache().set(url, { at: Date.now(), data });
+  const map = loadCache();
+  map.set(url, { at: Date.now(), data });
+  pruneExpired(map);
   try {
     if (fs) {
       fs.mkdirSync(CACHE_DIR, { recursive: true });
-      fs.writeFileSync(CACHE_FILE, JSON.stringify(Object.fromEntries(cache)));
+      const tmp = `${CACHE_FILE}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(map)));
+      fs.renameSync(tmp, CACHE_FILE);
     } else if (globalThis.localStorage) {
       // Oldest entries go first (a Map keeps the order they were added in).
-      while (cache.size > BROWSER_CACHE_MAX) cache.delete(cache.keys().next().value);
-      globalThis.localStorage.setItem(BROWSER_CACHE_KEY, JSON.stringify(Object.fromEntries(cache)));
+      while (map.size > BROWSER_CACHE_MAX) map.delete(map.keys().next().value);
+      globalThis.localStorage.setItem(BROWSER_CACHE_KEY, JSON.stringify(Object.fromEntries(map)));
     }
   } catch {
     // Without a cache file every lookup just asks again.
@@ -119,8 +134,9 @@ function producerOf(song) {
 const allNames = (song) => [song.defaultName, song.name, ...(song.names ?? []).map((n) => n.value)].filter(Boolean);
 
 async function vocadbOriginal(song) {
-  for (let depth = 0; song && FOLLOW_ORIGINAL.has(song.songType) && song.originalVersionId && depth < 2; depth++) {
-    const original = await getJson(`${VOCADB}/${song.originalVersionId}?${VOCADB_FIELDS}`);
+  for (let depth = 0; song && FOLLOW_ORIGINAL.has(song.songType) && safeIntId(song.originalVersionId) && depth < 2; depth++) {
+    const origId = safeIntId(song.originalVersionId);
+    const original = await getJson(`${VOCADB}/${origId}?${VOCADB_FIELDS}`);
     if (!original) break;
     song = { ...original, followedFrom: song.songType };
   }
@@ -147,8 +163,9 @@ function vocadbCandidate(song, how, knownArtist = null) {
   if (original) notes.push(`original title: ${original}`);
   // Every name of the artist and the song, to find the spelling the site already uses (siteNames).
   const chosen = credited || producerCredit(song);
+  const songId = safeIntId(song.id);
   return {
-    source: "VocaDB", how, artist, title, original, url: `https://vocadb.net/S/${song.id}`, note: notes.join(" · "),
+    source: "VocaDB", how, artist, title, original, url: songId ? `https://vocadb.net/S/${songId}` : null, note: notes.join(" · "),
     artistAliases: [artist, ...(chosen ? artistNames(chosen) : [])], titleAliases: [title, ...allNames(song)],
   };
 }
@@ -159,7 +176,7 @@ async function musicbrainz(title, artist) {
   const query = `recording:${phrase(title)}${artist ? ` AND artist:${phrase(artist)}` : ""}`;
   const data = await getJson(`https://musicbrainz.org/ws/2/recording?query=${encodeURIComponent(query)}&fmt=json&limit=5`);
   return (data?.recordings ?? [])
-    .filter((r) => r.score >= 80 && r["artist-credit"]?.length)
+    .filter((r) => r.score >= 80 && r["artist-credit"]?.length && MB_UUID.test(String(r.id ?? "")))
     .map((r) => ({
       source: "MusicBrainz",
       how: artist ? "title + artist" : "title",
@@ -396,7 +413,9 @@ const releaseYear = (song) => {
 // "J-rock" for Rollin' Girl). One more request per song found, as search results carry no tags.
 const GENRES = 2;
 async function genresOf(id) {
-  const song = await getJson(`${VOCADB}/${id}?fields=Tags&lang=English`);
+  const safeId = safeIntId(id);
+  if (!safeId) return [];
+  const song = await getJson(`${VOCADB}/${safeId}?fields=Tags&lang=English`);
   return (song?.tags ?? [])
     .filter((t) => t.tag?.categoryName === "Genres" && t.tag.name && t.count > 0)
     .sort((a, b) => b.count - a.count)

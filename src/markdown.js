@@ -5,28 +5,43 @@ const escapeHtml = (text) =>
   text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
 // Only http(s) links; everything else is shown as plain text.
-const safeHref = (url) => (/^https?:\/\//i.test(url) ? url : null);
+function safeHref(raw) {
+  const unescaped = raw.replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/&quot;/g, '"');
+  try {
+    const u = new URL(unescaped);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.href : null;
+  } catch {
+    return null;
+  }
+}
 
 function inline(text) {
+  // Strip NUL bytes so user input can never collide with our placeholder sentinel.
+  const tokens = [];
+  const stash = (fragment) => {
+    tokens.push(fragment);
+    return `\u0000${tokens.length - 1}\u0000`;
+  };
   // Pull out inline code first so nothing inside it is formatted.
-  const codes = [];
-  let html = escapeHtml(text).replace(/`([^`]+)`/g, (_, code) => {
-    codes.push(`<code>${code}</code>`);
-    return `\u0000${codes.length - 1}\u0000`;
-  });
+  let html = escapeHtml(String(text ?? "").replace(/\u0000/g, "")).replace(/`([^`]+)`/g, (_, code) =>
+    stash(`<code>${code}</code>`));
   html = html
-    // [text](url)
-    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (match, label, url) => {
-      const href = safeHref(url.replace(/&amp;/g, "&"));
-      return href ? `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${label}</a>` : label;
+    // [text](url) – stash the finished <a> tag so later passes can't rewrite its href attribute.
+    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, url) => {
+      const href = safeHref(url);
+      return href ? stash(`<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${label}</a>`) : label;
     })
-    // Bare URLs (not already inside a link)
-    .replace(/(^|[\s(])(https?:\/\/[^\s<)]+?)([.,;:!?]*)(?=$|[\s<)])/g, (match, before, url, trailing) =>
-      `${before}<a href="${url}" target="_blank" rel="noopener noreferrer">${url.replace(/^https?:\/\/(www\.)?/, "")}</a>${trailing}`)
+    // Bare URLs – also stashed before emphasis passes run.
+    .replace(/(^|[\s(])(https?:\/\/[^\s<)]+?)([.,;:!?]*)(?=$|[\s<)])/g, (_, before, url, trailing) => {
+      const href = safeHref(url);
+      return href
+        ? `${before}${stash(`<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(href.replace(/^https?:\/\/(www\.)?/, ""))}</a>`)}${trailing}`
+        : `${before}${url}${trailing}`;
+    })
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/(^|[^*\w])\*([^*\s][^*]*?)\*(?!\w)/g, "$1<em>$2</em>")
     .replace(/(^|[^\w])_([^_\s][^_]*?)_(?!\w)/g, "$1<em>$2</em>");
-  return html.replace(/\u0000(\d+)\u0000/g, (_, i) => codes[Number(i)]);
+  return html.replace(/\u0000(\d+)\u0000/g, (_, i) => tokens[Number(i)] ?? "");
 }
 
 export function renderMarkdown(markdown, { maxLength = 6000 } = {}) {

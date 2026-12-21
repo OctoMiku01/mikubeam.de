@@ -133,11 +133,12 @@ export function createEndpoints({ client, shown: SHOWN = 40 }) {
           voices: facts?.voices ?? [], year: facts?.year ?? null, genres: facts?.genres ?? [],
         }],
       });
+      const vocadbId = Number.isSafeInteger(facts?.vocadbId) && facts.vocadbId > 0 ? facts.vocadbId : null;
       return {
         artist: song.artist,
         track: song.track,
         found: Boolean(facts),
-        ...(facts && { how: facts.how, voices: facts.voices, year: facts.year, genres: facts.genres, url: `https://vocadb.net/S/${facts.vocadbId}` }),
+        ...(facts && { how: facts.how, voices: facts.voices, year: facts.year, genres: facts.genres, url: vocadbId ? `https://vocadb.net/S/${vocadbId}` : null }),
       };
     },
 

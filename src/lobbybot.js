@@ -39,9 +39,84 @@ const SETTINGS = {
   // Whose party invites and join requests are accepted.
   invites: { values: ["owner", "admins", "friends"], fallback: "owner" },
 };
-const COSMETIC_ID = /^[\w.-]{2,100}$/;
+export const COSMETIC_ID = /^[A-Za-z0-9_][A-Za-z0-9_.-]{1,99}$/;
+const validCosmeticId = (v) => typeof v === "string" && COSMETIC_ID.test(v) && !v.includes("..");
 const validName = (n) => n.length >= 2 && n.length <= 40 && !/[\u0000-\u001f\u007f]/.test(n);
+const cleanStr = (v, max = 80) => String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max);
 const MAX_ADMINS = 25;
+const MAX_ADMIN_BODY = 16 * 1024;
+const SONG_MIN_GAP_MS = 10_000;
+const DEBUG_MIN_GAP_MS = 5_000;
+const LOOKUP_WINDOW_MS = 60_000;
+const LOOKUP_MAX_PER_MIN = 12;
+
+export function safeFortniteImage(url) {
+  try {
+    const u = new URL(String(url ?? ""));
+    if (u.protocol !== "https:" || u.port !== "" || u.username || u.password) return null;
+    return u.hostname === "fortnite-api.com" || u.hostname.endsWith(".fortnite-api.com") ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
+export function cleanStatus(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const cleanId = (v) => (validCosmeticId(v) ? v : null);
+  const cleanAccount = (v) => (/^[0-9a-f]{32}$/i.test(String(v ?? "")) ? String(v) : cleanStr(v, 40));
+  const meRaw = raw.me && typeof raw.me === "object" ? raw.me : null;
+  const me = meRaw ? {
+    ...Object.fromEntries([...DEFAULT_KINDS].map((k) => [k, cleanId(meRaw[k])])),
+    styles: Object.fromEntries([...STYLE_KINDS].map((k) => [k, cleanStyles(meRaw.styles?.[k])])),
+  } : null;
+  const members = Array.isArray(raw.party?.members) ? raw.party.members.slice(0, 16).filter((m) => m && typeof m === "object").map((m) => ({
+    id: cleanAccount(m.id),
+    name: cleanStr(m.name, 40),
+    outfit: cleanId(m.outfit),
+    leader: m.leader === true,
+    bot: m.bot === true,
+    owner: m.owner === true,
+    admin: m.admin === true,
+    ready: m.ready === true,
+    sittingOut: m.sittingOut === true,
+  })) : [];
+  const party = raw.party && typeof raw.party === "object" ? { botIsLeader: raw.party.botIsLeader === true, members } : null;
+  const pending = Array.isArray(raw.pending) ? raw.pending.slice(0, 100).filter((p) => p && typeof p === "object").map((p) => ({
+    id: cleanAccount(p.id),
+    name: cleanStr(p.name, 40),
+    incoming: p.incoming === true,
+  })) : [];
+  const friendList = Array.isArray(raw.friendList) ? raw.friendList.slice(0, 200).filter((f) => f && typeof f === "object").map((f) => ({
+    id: cleanAccount(f.id),
+    name: cleanStr(f.name, 40),
+    online: f.online === true,
+    owner: f.owner === true,
+    admin: f.admin === true,
+  })) : [];
+  const admins = Array.isArray(raw.admins) ? raw.admins.slice(0, MAX_ADMINS).filter((a) => a && typeof a === "object").map((a) => ({
+    name: cleanStr(a.name, 40),
+    missing: a.missing === true,
+  })) : [];
+  const mirror = raw.mirror && typeof raw.mirror === "object" && raw.mirror.id
+    ? { id: cleanAccount(raw.mirror.id), name: cleanStr(raw.mirror.name, 40) }
+    : null;
+  const showcase = raw.showcase && typeof raw.showcase === "object"
+    ? { index: Math.max(0, Math.floor(Number(raw.showcase.index) || 0)), total: Math.max(0, Math.floor(Number(raw.showcase.total) || 0)), name: cleanStr(raw.showcase.name, 80) }
+    : null;
+  return {
+    name: cleanStr(raw.name, 40) || null,
+    owner: cleanStr(raw.owner, 40) || null,
+    friends: Number.isFinite(Number(raw.friends)) ? Math.max(0, Math.min(10000, Math.floor(Number(raw.friends)))) : null,
+    error: cleanStr(raw.error, 160) || null,
+    me,
+    party,
+    pending,
+    friendList,
+    admins,
+    mirror,
+    showcase,
+  };
+}
 // Plus defaults ({ outfit, backpack, pickaxe, shoes, emote }: worn on start and in an empty party) and
 // admins (Epic names; the bot resolves them).
 function cleanSettings(raw) {
@@ -49,7 +124,7 @@ function cleanSettings(raw) {
     [key, values.includes(raw?.[key]) ? raw[key] : fallback]));
   out.defaults = Object.fromEntries([...DEFAULT_KINDS].map((k) => {
     const id = raw?.defaults?.[k];
-    return [k, typeof id === "string" && COSMETIC_ID.test(id) ? id : null];
+    return [k, validCosmeticId(id) ? id : null];
   }));
   // The chosen style per default slot (only while that slot is set).
   out.defaultStyles = Object.fromEntries([...STYLE_KINDS].map((k) =>
@@ -63,7 +138,7 @@ function cleanSettings(raw) {
   // Greeting for whoever joins: a chat message ({name} = their name) and/or an emote, both optional.
   const greet = String(raw?.greetText ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").trim();
   out.greetText = greet.slice(0, MAX_GREET);
-  out.greetEmote = typeof raw?.greetEmote === "string" && COSMETIC_ID.test(raw.greetEmote) ? raw.greetEmote : null;
+  out.greetEmote = validCosmeticId(raw?.greetEmote) ? raw.greetEmote : null;
   return out;
 }
 const MAX_GREET = 150;
@@ -108,6 +183,9 @@ export class LobbyBot extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+    this._lastSongAt = 0;
+    this._lastDebugAt = 0;
+    this._lookups = [];
   }
 
   // The bot's WebSocket (checked by lobbybotSocket below). A new connection replaces an old one.
@@ -127,21 +205,30 @@ export class LobbyBot extends DurableObject {
     if (typeof raw !== "string" || raw.length > MAX_DEBUG) return;
     let msg;
     try { msg = JSON.parse(raw); } catch { return; }
+    const now = Date.now();
     if (msg?.type === "debug" && msg.snapshot && typeof msg.snapshot === "object") {
-      await this.ctx.storage.put({ debug: JSON.stringify(msg.snapshot), debugAt: { at: Date.now(), reason: String(msg.snapshot.reason ?? "").slice(0, 100) } });
+      if (now - this._lastDebugAt < DEBUG_MIN_GAP_MS) return;
+      const serialized = JSON.stringify(msg.snapshot);
+      if (serialized.length > MAX_DEBUG) return;
+      this._lastDebugAt = now;
+      await this.ctx.storage.put({ debug: serialized, debugAt: { at: now, reason: cleanStr(msg.snapshot.reason, 100) } });
       return;
     }
     if (raw.length > MAX_MESSAGE) return;
     if (msg?.type === "status" && msg.status && typeof msg.status === "object") {
+      const sanitized = cleanStatus(msg.status);
+      if (!sanitized) return;
       const before = await this.ctx.storage.get("status");
-      await this.ctx.storage.put("status", { ...msg.status, at: Date.now() });
-      if (!msg.status.showcase) await this.remember(before?.me, msg.status.me);
+      await this.ctx.storage.put("status", { ...sanitized, at: now });
+      if (!sanitized.showcase) await this.remember(before?.me, sanitized.me);
     } else if (msg?.type === "song") {
+      if (now - this._lastSongAt < SONG_MIN_GAP_MS) return;
+      this._lastSongAt = now;
       // The bot asks for the song to show as its status.
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "song", song: await this.currentSong() }));
     } else if (msg?.type === "log" && msg.text) {
       const log = (await this.ctx.storage.get("log")) ?? [];
-      log.unshift({ at: Date.now(), text: String(msg.text).slice(0, 300), bad: msg.bad === true });
+      log.unshift({ at: now, text: cleanStr(msg.text, 300), bad: msg.bad === true });
       await this.ctx.storage.put("log", log.slice(0, LOG_KEEP));
     }
   }
@@ -180,7 +267,7 @@ export class LobbyBot extends DurableObject {
     const added = [];
     for (const kind of HISTORY_KINDS) {
       const id = now[kind];
-      if (typeof id !== "string" || !COSMETIC_ID.test(id)) continue;
+      if (!validCosmeticId(id)) continue;
       const styles = STYLE_KINDS.has(kind) ? cleanStyles(now.styles?.[kind]) : [];
       if (before?.[kind] === id && JSON.stringify(cleanStyles(before.styles?.[kind])) === JSON.stringify(styles)) continue;
       added.push({ kind, id, styles });
@@ -189,8 +276,18 @@ export class LobbyBot extends DurableObject {
     const got = await this.ctx.storage.get(["history", "favorites"]);
     const history = got.get("history") ?? [];
     const known = [...history, ...(got.get("favorites") ?? [])];
+    const t = Date.now();
+    this._lookups = this._lookups.filter((at) => t - at < LOOKUP_WINDOW_MS);
     for (const item of added) {
-      item.name = known.find((k) => sameItem(k, item) && k.name)?.name ?? await cosmeticName(item.id);
+      const cached = known.find((k) => sameItem(k, item) && k.name)?.name;
+      if (cached) {
+        item.name = cached;
+      } else if (this._lookups.length < LOOKUP_MAX_PER_MIN) {
+        this._lookups.push(t);
+        item.name = await cosmeticName(item.id);
+      } else {
+        item.name = null;
+      }
     }
     const rest = history.filter((h) => !added.some((a) => sameItem(a, h)));
     await this.ctx.storage.put("history", [...added.reverse(), ...rest].slice(0, HISTORY_KEEP));
@@ -248,10 +345,11 @@ const stub = (env) => env.LOBBYBOT.get(env.LOBBYBOT.idFromName("bot"));
 
 // GET /api/lobbybot from the bot program (WebSocket upgrade with its token). 404 while not set up.
 export async function lobbybotSocket(request, env) {
-  if (!env.LOBBYBOT || !env.LOBBYBOT_TOKEN) return new Response("Not Found", { status: 404 });
+  const expected = String(env.LOBBYBOT_TOKEN ?? "");
+  if (!env.LOBBYBOT || expected.length < 16) return new Response("Not Found", { status: 404 });
   const auth = request.headers.get("authorization") || "";
   const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
-  if (!token || !(await sameSecret(token, env.LOBBYBOT_TOKEN))) return new Response("Unauthorized", { status: 401 });
+  if (!token || !(await sameSecret(token, expected))) return new Response("Unauthorized", { status: 401 });
   return stub(env).fetch(request);
 }
 
@@ -268,11 +366,11 @@ async function searchCosmetics(q, kind, ctx) {
     // 404 = nothing found
     const body = upstream.ok ? await upstream.json() : { data: [] };
     const items = (body.data ?? []).slice(0, 48).map((c) => ({
-      id: c.id, name: c.name, icon: c.images?.smallIcon ?? c.images?.icon ?? null,
+      id: c.id, name: c.name, icon: safeFortniteImage(c.images?.smallIcon ?? c.images?.icon),
       // Style channels: name and options (name, picture); the index is what the bot sends.
       styles: (c.variants ?? []).slice(0, MAX_CHANNELS).map((v) => ({
         name: v.type || v.channel || "Stil",
-        options: (v.options ?? []).slice(0, 64).map((o) => ({ name: o.name || o.tag || "?", image: o.image ?? null })),
+        options: (v.options ?? []).slice(0, 64).map((o) => ({ name: o.name || o.tag || "?", image: safeFortniteImage(o.image) })),
       })),
     }));
     res = Response.json(items, { headers: { "cache-control": "public, max-age=86400" } });
@@ -302,13 +400,17 @@ export async function lobbybotAdmin(request, env, ctx, ui, url) {
     }
     return new Response("Not Found", { status: 404 });
   }
-  const body = await request.json().catch(() => null);
+  if (Number(request.headers.get("content-length") || 0) > MAX_ADMIN_BODY) return json({ error: "Anfrage zu groß." }, 413);
+  const rawBody = await request.text();
+  if (rawBody.length > MAX_ADMIN_BODY) return json({ error: "Anfrage zu groß." }, 413);
+  let body = null;
+  try { body = rawBody ? JSON.parse(rawBody) : null; } catch {}
   if (!body || typeof body !== "object") return json({ error: "Ungültige Anfrage." }, 400);
   if (pathname === "/admin/lobbybot/command") {
     if (!ACTIONS.has(body.action)) return json({ error: "Unbekannte Aktion." }, 400);
     const cmd = { action: body.action };
     if (body.action === "cosmetic") {
-      if (!KINDS.has(body.kind) || !COSMETIC_ID.test(String(body.id ?? ""))) return json({ error: "Ungültiges Cosmetic." }, 400);
+      if (!KINDS.has(body.kind) || !validCosmeticId(String(body.id ?? ""))) return json({ error: "Ungültiges Cosmetic." }, 400);
       Object.assign(cmd, { kind: body.kind, id: String(body.id) });
       if (STYLE_KINDS.has(body.kind)) cmd.styles = cleanStyles(body.styles);
     }
@@ -620,7 +722,7 @@ function botPage(ui, hasToken) {
 const PAGE_SCRIPT = String.raw`
 (() => {
 const $ = (id) => document.getElementById(id);
-const icon = (id) => id ? "https://fortnite-api.com/images/cosmetics/br/" + encodeURIComponent(id.toLowerCase()) + "/smallicon.png" : "";
+const icon = (id) => typeof id === "string" && id && !id.includes("..") ? "https://fortnite-api.com/images/cosmetics/br/" + encodeURIComponent(id.toLowerCase()) + "/smallicon.png" : "";
 const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const SLOTS = [["outfit", "Outfit"], ["backpack", "Rücken"], ["pickaxe", "Spitzhacke"], ["shoes", "Schuhe"], ["sidekick", "Begleiter"], ["emote", "Emote"]];
 const ONCE = { emote: true, emoji: true }; // played once, no styles
@@ -651,7 +753,7 @@ function star(it, ref) {
 function itemTile(it, ref) {
   const name = it.name || it.id;
   return '<div class="lb-tile">' + star(it, ref) + '<button class="lb-wear" type="button" data-wear="' + ref + '" title="' + esc(name) + '">' +
-    '<img src="' + esc(icon(it.id)) + '" alt="" loading="lazy"><span>' + esc(name) + "</span><small>" + (KIND_NAME[it.kind] || "") + (it.styles && it.styles.length ? " · eigener Stil" : "") + "</small></button></div>";
+    '<img src="' + esc(icon(it.id)) + '" alt="" loading="lazy"><span>' + esc(name) + "</span><small>" + (Object.hasOwn(KIND_NAME, it.kind) ? KIND_NAME[it.kind] : "") + (it.styles && it.styles.length ? " · eigener Stil" : "") + "</small></button></div>";
 }
 const time = (ms) => new Date(ms).toLocaleString("de-DE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 let state = null;
@@ -678,7 +780,7 @@ function draw() {
   $("mirror-stop").hidden = !mirror;
   const members = (s.online && st.party && st.party.members) || [];
   $("members").innerHTML = members.length ? members.map((m) =>
-    "<li>" + (m.outfit ? '<img class="lb-avatar" src="' + icon(m.outfit) + '" alt="" loading="lazy">' : '<span class="lb-avatar"></span>') +
+    "<li>" + (m.outfit ? '<img class="lb-avatar" src="' + esc(icon(m.outfit)) + '" alt="" loading="lazy">' : '<span class="lb-avatar"></span>') +
     '<span class="who">' + (m.leader ? "👑 " : "") + esc(m.name || m.id) + (m.bot ? tag("Bot") : m.owner ? tag("Du") : m.admin ? tag("Admin") : "") +
     "<small>" + (m.sittingOut ? "sitzt aus" : m.ready ? "bereit" : "nicht bereit") + (mirror && mirror.id === m.id ? " · wird gespiegelt" : "") + "</small></span>" +
     (m.bot ? "" : '<span class="btns">' +

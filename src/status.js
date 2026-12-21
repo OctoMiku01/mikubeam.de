@@ -13,8 +13,10 @@ const PRESENCE_STALE_MS = 3 * 60 * 1000;
 
 // Secrets the site uses, with what they are for (only whether they are set is shown).
 const SECRETS = [
-  ["SCROBBLE_TOKEN", "Scrobbler-Apps, Skripte"],
-  ["PRESENCE_TOKEN", "discord-presence"],
+  ["SCROBBLE_TOKEN", "Scrobbler-Apps (nur Scrobbling)"],
+  ["MUSIC_ADMIN_TOKEN", "Hörverlauf-Skripte & Backup (trennt /1/admin/* vom Scrobble-Token)"],
+  ["PRESENCE_TOKEN", "discord-presence, pc-presence, phone-presence"],
+  ["LOBBYBOT_TOKEN", "Fortnite-Lobby-Bot WebSocket"],
   ["DISCORD_WEBHOOK_URL", "Wächter, Rückblicke, Passkey-Reset"],
   ["AUTH_SETUP_TOKEN", "Login-Notfallzugang"],
   ["YOUTUBE_API_KEY", "Cover-Suche über YouTube"],

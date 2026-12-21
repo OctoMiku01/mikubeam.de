@@ -38,7 +38,7 @@ const owner = config.fortnite?.name;
 async function loadFont(weight, italic = false) {
   const axis = italic ? `ital,wght@1,${weight}` : `wght@${weight}`;
   const css = await (await fetch(`https://fonts.googleapis.com/css2?family=${encodeURIComponent(family)}:${axis}`)).text();
-  const url = css.match(/src:\s*url\(([^)]+)\)/)?.[1];
+  const url = css.match(/src:\s*url\((https:\/\/fonts\.gstatic\.com\/[^)]+)\)/)?.[1];
   if (!url) throw new Error(`Font "${family}" (${weight}${italic ? " italic" : ""}) not found on Google Fonts`);
   return (await fetch(url)).arrayBuffer();
 }
@@ -55,12 +55,18 @@ async function archive() {
 
 // The site's background picture (config.background.image, a path in public/ or a URL), blurred and
 // dimmed like behind the glass panels; without one the background color.
+const publicDir = new URL("public/", root).href;
 async function background() {
   const src = config.background?.image;
   if (!src) return null;
-  const data = /^https?:/i.test(src)
-    ? Buffer.from(await (await fetch(src)).arrayBuffer())
-    : await readFile(new URL(`public/${src.replace(/^\//, "")}`, root));
+  let data;
+  if (/^https?:/i.test(src)) {
+    data = Buffer.from(await (await fetch(src)).arrayBuffer());
+  } else {
+    const target = new URL(`public/${src.replace(/^\/+/, "")}`, root);
+    if (!target.href.startsWith(publicDir)) throw new Error(`Path escapes public/: ${src}`);
+    data = await readFile(target);
+  }
   const jpeg = await sharp(data).resize(S, S, { fit: "cover" }).modulate({ saturation: 1.12 }).blur(16).jpeg({ quality: 90 }).toBuffer();
   return `data:image/jpeg;base64,${jpeg.toString("base64")}`;
 }
