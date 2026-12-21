@@ -1,19 +1,28 @@
 # Befehle auf einen Blick
 
-Alle Befehle für PowerShell. Die meisten Skripte brauchen das Token aus den Scrobbler-Apps. Ist es einmal per `setx SCROBBLE_TOKEN "…"` gespeichert, ist es in jedem neuen Terminal da. Sonst gilt es nur für das aktuelle Fenster:
+Alle Befehle für PowerShell. Die Admin-/Backup-Skripte nutzen das eigene `MUSIC_ADMIN_TOKEN` (getrennt vom `SCROBBLE_TOKEN` der Scrobbler-Apps). Einmalig per Windows-DPAPI speichern (ohne globales `setx`):
 
 ```powershell
-$env:SCROBBLE_TOKEN = "…"
+powershell -ExecutionPolicy Bypass -File tools\set-admin-token.ps1
 ```
+
+Für ein einzelnes Terminal-Fenster geht auch direkt:
+
+```powershell
+$env:MUSIC_ADMIN_TOKEN = "…"
+```
+
+*(Nur `scripts/import-lastfm.mjs` nutzt noch `SCROBBLE_TOKEN`, da es wie die Scrobbler über `/1/submit-listens` importiert.)*
 
 Jedes Skript nimmt `--url <Server>`, um statt mikubeam.de einen anderen Server zu verwenden, z. B. `--url http://127.0.0.1:8787` für den lokalen Worker.
 
 ## Zum Doppelklicken (`tools\`)
 
-Die häufigsten Werkzeuge als `.bat`-Dateien: im Explorer doppelklicken, das Fenster bleibt am Ende offen. Sie brauchen das per `setx` gespeicherte Token (sonst sagen sie Bescheid). Aus dem Terminal gehen zusätzliche Optionen mit, z. B. `tools\vocadb-sync.bat --max 50`.
+Die häufigsten Werkzeuge als `.bat`-Dateien: im Explorer doppelklicken, das Fenster bleibt am Ende offen. Sie laden `MUSIC_ADMIN_TOKEN` automatisch aus der DPAPI-Datei (`tools\set-admin-token.ps1`, sonst sagen sie Bescheid). Aus dem Terminal gehen zusätzliche Optionen mit, z. B. `tools\vocadb-sync.bat --max 50`.
 
 | Datei | Was sie tut |
 |---|---|
+| `tools\set-admin-token.ps1` | Speichert `MUSIC_ADMIN_TOKEN` einmalig per Windows-DPAPI unter `%LOCALAPPDATA%\mikubeam\music-admin-token.xml` |
 | `tools\fix-ui.bat` | Öffnet die Korrekturseite im Browser (Fenster schließen = beenden) |
 | `tools\suspicious.bat` | Verdächtige Songs mit Vorschlägen aus VocaDB / MusicBrainz (`suspicious --lookup`) |
 | `tools\vocadb-sync.bat` | Gleicht neue Songs mit VocaDB ab (Stimmen, Künstler-Links) |
@@ -123,6 +132,7 @@ node scripts/import-lastfm.mjs ..\listening-history\listens.json
 | Befehl | Was er tut |
 |---|---|
 | `npm install` | Installiert die Abhängigkeiten (einmalig) |
+| `npm test` | Führt die lokale Sicherheits-Testsuite (`tests/security.test.mjs`) aus |
 | `npx wrangler dev` | Startet die Website lokal unter `http://127.0.0.1:8787` |
 | `npx wrangler dev --test-scheduled` | Startet sie lokal, den Cron-Job dann mit `http://127.0.0.1:8787/__scheduled` auslösen |
 | `npm run assets` | Lädt Schriften, Icons und Avatar neu herunter |
@@ -141,7 +151,8 @@ Jeweils mit `npx wrangler secret put <NAME>` setzen. Der Befehl fragt den Wert a
 
 | Secret | Wofür |
 |---|---|
-| `SCROBBLE_TOKEN` | Scrobbler-Apps, alle Skripte oben |
+| `SCROBBLE_TOKEN` | Scrobbler-Apps (nur Scrobbling / `import-lastfm.mjs`) |
+| `MUSIC_ADMIN_TOKEN` | Hörverlauf-Skripte (`tools\*`, `scripts\*`) und Backups (`listening-history`) |
 | `PRESENCE_TOKEN` | discord-presence (Status, Cover-Rückmeldung) |
 | `DISCORD_WEBHOOK_URL` | Scrobble-Wächter, Wochenrückblick und Passkey-Reset-Links |
 | `AUTH_SETUP_TOKEN` | Login: ersten Passkey einrichten, Notfall-Zugang (mind. 16 Zeichen, z. B. aus `node -e "console.log(crypto.randomBytes(32).toString('base64url'))"`) |

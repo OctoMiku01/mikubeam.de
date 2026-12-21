@@ -38,12 +38,21 @@ if ((Test-Path -LiteralPath $logFile) -and (Get-Item -LiteralPath $logFile).Leng
   Set-Content -LiteralPath $logFile -Value $tail -Encoding UTF8
 }
 
-# The token is a user environment variable (setx); a task started right after setting it may not
-# have it in its environment yet.
-if (-not $env:SCROBBLE_TOKEN) { $env:SCROBBLE_TOKEN = [Environment]::GetEnvironmentVariable("SCROBBLE_TOKEN", "User") }
-if (-not $env:SCROBBLE_TOKEN) {
-  Write-Log "SCROBBLE_TOKEN is not set (setx SCROBBLE_TOKEN `"...`")."
-  Show-Notification "VocaDB sync failed" "SCROBBLE_TOKEN is not set."
+# Load MUSIC_ADMIN_TOKEN from Windows DPAPI file (preferred) or User env fallback.
+$tokenFile = Join-Path $env:LOCALAPPDATA "mikubeam\music-admin-token.xml"
+if (-not $env:MUSIC_ADMIN_TOKEN -and (Test-Path -LiteralPath $tokenFile)) {
+  $sec = Import-Clixml -LiteralPath $tokenFile
+  $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
+  try {
+    $env:MUSIC_ADMIN_TOKEN = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
+  } finally {
+    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+  }
+}
+if (-not $env:MUSIC_ADMIN_TOKEN) { $env:MUSIC_ADMIN_TOKEN = [Environment]::GetEnvironmentVariable("MUSIC_ADMIN_TOKEN", "User") }
+if (-not $env:MUSIC_ADMIN_TOKEN) {
+  Write-Log "MUSIC_ADMIN_TOKEN is not set (run: powershell -ExecutionPolicy Bypass -File tools\set-admin-token.ps1)."
+  Show-Notification "VocaDB sync failed" "MUSIC_ADMIN_TOKEN is not set."
   exit 1
 }
 

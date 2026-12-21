@@ -60,8 +60,9 @@ if (Test-Path -LiteralPath $backupInstaller) {
 # 2. The VocaDB sync, an hour after the backup.
 $node = (Get-Command node -ErrorAction SilentlyContinue).Source
 if (-not $node) { throw "Node.js was not found (needed for '$syncTask'): install it from https://nodejs.org." }
-if (-not [Environment]::GetEnvironmentVariable("SCROBBLE_TOKEN", "User")) {
-  Write-Warning "SCROBBLE_TOKEN is not saved yet - the sync will fail until you run: setx SCROBBLE_TOKEN `"...`""
+$tokenFile = Join-Path $env:LOCALAPPDATA "mikubeam\music-admin-token.xml"
+if (-not (Test-Path -LiteralPath $tokenFile) -and -not [Environment]::GetEnvironmentVariable("MUSIC_ADMIN_TOKEN", "User")) {
+  Write-Warning "MUSIC_ADMIN_TOKEN is not saved yet - the sync will fail until you run: powershell -ExecutionPolicy Bypass -File tools\set-admin-token.ps1"
 }
 $script = Join-Path $PSScriptRoot "vocadb-sync-task.ps1"
 $action = New-ScheduledTaskAction -Execute "powershell.exe" `
