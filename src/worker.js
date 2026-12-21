@@ -2245,7 +2245,6 @@ function renderPage(c, origin, page) {
       height: 100vh;
       height: 100lvh;
       background:
-        radial-gradient(65% 40% at 50% 0%, color-mix(in srgb, var(--accent) 20%, transparent), transparent 72%),
         radial-gradient(85% 65% at 50% 42%, rgb(7 12 24 / calc(var(--bg-dim) * .68)), rgb(5 9 18 / min(.86, calc(var(--bg-dim) + .24)))),
         linear-gradient(180deg, rgba(6, 10, 20, .14) 0%, rgba(6, 10, 20, .38) 100%);
       transform: translateZ(0);
