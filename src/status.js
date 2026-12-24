@@ -5,6 +5,7 @@
 
 import { getMusic } from "./music.js";
 import { getFortnite } from "./fortnite.js";
+import { PRIORITIES as LEADER_PRIORITIES, summarize as summarizeDiscordLeader } from "./discord-leader.js";
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -41,7 +42,7 @@ async function query(db, sql, ...args) {
 export async function getStatus(env, config) {
   const db = env.DB;
   const now = Date.now();
-  const [music, fortnite, totals, recent, flags, presence, covers, auth] = await Promise.all([
+  const [music, fortnite, totals, recent, flags, presence, leader, covers, auth] = await Promise.all([
     getMusic(env).catch(() => null),
     getFortnite(config, env),
     query(db, "SELECT COUNT(*) AS songs, COALESCE(SUM(plays), 0) AS plays, MIN(first) AS first FROM song_totals"),
@@ -49,6 +50,7 @@ export async function getStatus(env, config) {
     query(db, "SELECT SUM(played > ?1) AS day, COUNT(*) AS week FROM listens WHERE played > ?2", now - DAY_MS, now - 7 * DAY_MS),
     query(db, "SELECT name, until FROM flags ORDER BY name"),
     query(db, "SELECT data, updated FROM presence WHERE id = 1"),
+    query(db, "SELECT role, updated, active FROM discord_leader"),
     query(db, "SELECT COUNT(*) AS total, COALESCE(SUM(url IS NULL), 0) AS missing FROM covers"),
     query(db, "SELECT (SELECT COUNT(*) FROM auth_credentials) AS passkeys, (SELECT COUNT(*) FROM auth_sessions WHERE expires > ?1) AS sessions", now),
   ]);
@@ -56,6 +58,10 @@ export async function getStatus(env, config) {
   const flag = new Map(flags.rows.map((r) => [r.name, r.until]));
   const weeklyCheck = flags.rows.find((r) => r.name.startsWith("weekly-check:"));
   const presenceRow = presence.rows[0];
+  const leaderState = summarizeDiscordLeader(leader.rows, now);
+  const lastClient = leader.rows
+    .filter((r) => LEADER_PRIORITIES[r?.role] && typeof r.updated === "number" && r.updated > 0)
+    .sort((a, b) => b.updated - a.updated)[0] ?? null;
   let games = [];
   try {
     games = presenceRow && now - presenceRow.updated <= PRESENCE_STALE_MS ? JSON.parse(presenceRow.data).games?.map((g) => g.name) ?? [] : [];
@@ -81,6 +87,9 @@ export async function getStatus(env, config) {
       lastPing: presenceRow?.updated ?? null,
       online: Boolean(presenceRow && now - presenceRow.updated <= PRESENCE_STALE_MS),
       games,
+      leader: leaderState.leader,
+      activeClients: leaderState.active,
+      lastClient: lastClient ? { role: lastClient.role, updated: lastClient.updated, active: Boolean(lastClient.active) } : null,
     },
     fortnite: config.fortnite?.name ? { updated: fortnite?.updated ?? null, error: fortnite?.error ?? null } : null,
     // weekly-recap: the local day number of the Monday of the last week sent; monthly-recap: YYYYMM.
@@ -96,6 +105,6 @@ export async function getStatus(env, config) {
     secrets: SECRETS.map(([name, use]) => ({ name, use, set: Boolean(env[name]) })),
     dbBytes: [totals, recent, flags, covers].map((q) => q.size).find((s) => s != null) ?? null,
     version: version?.id ? { id: version.id, tag: version.tag || null, at: Date.parse(version.timestamp) || null } : null,
-    errors: [totals, recent, flags, presence, covers, auth].map((q) => q.error).filter(Boolean),
+    errors: [totals, recent, flags, presence, leader, covers, auth].map((q) => q.error).filter(Boolean),
   };
 }

@@ -541,6 +541,12 @@ const ago = (ms, now) => {
 const number = (n) => (typeof n === "number" ? n.toLocaleString("de-DE") : "–");
 const bytes = (n) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 const dayDate = (dayNumber) => new Date(dayNumber * 86_400_000).toLocaleDateString("de-DE", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+const LEADER_LABELS = {
+  primary: "discord-presence (primary)",
+  pc: "pc-presence (pc)",
+  phone: "phone-presence (phone)",
+};
+const leaderLabel = (role) => LEADER_LABELS[role] ?? role;
 
 // Browser code of the backup export: the same files as the backup scripts (listening-history repo,
 // scripts/backup-listens.mjs), so restore-aliases.mjs, restore-reviewed.mjs and import-lastfm.mjs
@@ -652,6 +658,19 @@ export function statusPage(ui, s, { user }) {
   const lastScrobble = m?.at ?? null;
   const monthly = s.recaps.monthly ? `${String(s.recaps.monthly % 100).padStart(2, "0")}/${Math.floor(s.recaps.monthly / 100)}` : null;
   const backupKind = !s.backup ? "warn" : now - s.backup > 8 * 86_400_000 ? "warn" : "ok";
+  const leader = s.presence.leader;
+  const activeClients = s.presence.activeClients ?? [];
+  const standby = activeClients.slice(1);
+  const lastClient = s.presence.lastClient;
+  const leaderRow = s.presence.configured
+    ? row(
+        "Discord-Leader",
+        leader ? "ok" : lastClient && now - lastClient.updated < 86_400_000 ? "" : "warn",
+        leader
+          ? `${esc(leaderLabel(leader))} <span class="hint">(Ping ${ago(now - (activeClients[0]?.ageMs ?? 0), now)}${standby.length ? ` · Standby: ${esc(standby.map((c) => leaderLabel(c.role)).join(", "))}` : ""})</span>`
+          : `kein aktiver Leader${lastClient ? ` <span class="hint">· zuletzt ${esc(leaderLabel(lastClient.role))} (${lastClient.active ? "letzter Ping" : "abgemeldet"} ${ago(lastClient.updated, now)}, ${when(lastClient.updated)})</span>` : ""}`,
+      )
+    : "";
   const base = page(ui, {
     path: "/admin/status",
     title: "Status",
@@ -682,6 +701,7 @@ export function statusPage(ui, s, { user }) {
             !s.presence.configured ? "kein PRESENCE_TOKEN" : s.presence.online
               ? `online${s.presence.games.length ? ` · spielt ${esc(s.presence.games.join(", "))}` : ""}`
               : `offline · letzter Ping ${ago(s.presence.lastPing, now)}${s.presence.lastPing ? ` (${when(s.presence.lastPing)})` : ""}`)}
+          ${leaderRow}
           ${s.fortnite ? row("Fortnite", s.fortnite.error ? "warn" : "ok", `abgerufen ${ago(s.fortnite.updated, now)}${s.fortnite.error ? ` · Fehler: ${esc(s.fortnite.error)}` : ""}`) : ""}
           ${row("Wochenrückblick", "", s.recaps.weekly ? `zuletzt für die Woche ab ${dayDate(s.recaps.weekly)}` : "noch keiner")}
           ${s.recaps.toCheck != null ? row("Zu prüfen", s.recaps.toCheck ? "warn" : "ok", `${number(s.recaps.toCheck)} verdächtige Songs (Stand Sonntag) – <a href="/admin/music">Hörverlauf</a>`) : ""}

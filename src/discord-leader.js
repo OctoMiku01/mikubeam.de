@@ -8,7 +8,7 @@
 
 const STALE_MS = 3 * 60 * 1000;
 const MAX_BODY = 1024;
-const PRIORITIES = { primary: 1, pc: 2, phone: 3 };
+export const PRIORITIES = { primary: 1, pc: 2, phone: 3 };
 
 const SETUP = "CREATE TABLE IF NOT EXISTS discord_leader (role TEXT PRIMARY KEY, updated INTEGER NOT NULL, active INTEGER NOT NULL)";
 const UPSERT = "INSERT INTO discord_leader (role, updated, active) VALUES (?1, ?2, ?3) ON CONFLICT(role) DO UPDATE SET updated = excluded.updated, active = excluded.active";
@@ -24,7 +24,7 @@ async function withTable(db, query) {
   }
 }
 
-function summarize(rows, now, selfRole = null) {
+export function summarize(rows, now, selfRole = null) {
   const active = [];
   for (const row of rows ?? []) {
     const prio = PRIORITIES[row.role];
