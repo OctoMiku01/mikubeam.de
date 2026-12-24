@@ -2900,14 +2900,12 @@ function renderPage(c, origin, page, nonce = "") {
     }
     .tags a { border-color: var(--accent); font-weight: 600; }
     .tags a:hover, .tags a:focus-visible { background: var(--accent); color: var(--accent-ink); }
-    /* five tiles, two of them dates: a size that fits "10 Jul 2026" on one line */
-    .artist-tiles strong { font-size: 1.25rem; }
-    /* on phones: the three numbers in one row, the two dates (wider) in the next – not 2 + 2 + 1 */
+    /* five tiles of very different widths (numbers, duration, dates): size each tile to its content so text never overflows */
+    .artist-tiles { display: flex; flex-wrap: wrap; }
+    .artist-tiles > .tile { flex: 1 0 auto; padding: 16px 14px; }
+    .artist-tiles strong { font-size: 1.15rem; }
     @media (max-width: 639px) {
-      .artist-tiles { grid-template-columns: repeat(6, 1fr); }
-      .artist-tiles > :nth-child(-n + 3) { grid-column: span 2; }
-      .artist-tiles > :nth-child(n + 4) { grid-column: span 3; }
-      .artist-tiles > :nth-child(-n + 3) { padding: 12px 10px; }
+      .artist-tiles > .tile { padding: 12px 12px; }
     }
     /* /music/<year>: highlight tiles carry words ("Nov", "Sunday") rather than big numbers */
     .highlights strong { font-size: 1.25rem; }
