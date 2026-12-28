@@ -161,3 +161,7 @@ Jeweils mit `npx wrangler secret put <NAME>` setzen. Der Befehl fragt den Wert a
 | `GITHUB_TOKEN` | Projekt-Infos von GitHub (höheres Limit) |
 
 `npx wrangler secret list` zeigt, welche Secrets gesetzt sind (ohne die Werte).
+
+## Transit
+
+Nach einem GTFS-Import (`node scripts/import-gtfs.mjs`) erzeugt `node scripts/build-transit-paths.mjs` die getracten Straßen-/Schienenpfade und Straßenschild-Pins in `src/transit-paths.json` (feste Version von [Open GTA 6 Map](https://github.com/fbritoferreira/gta6), CC BY 4.0; optionaler lokaler Ordner mit `locations.json`, `roads.json` und `rails.json` als Argument). `node scripts/transit-assets.mjs` baut daraus sowie aus `src/transit-*.js` das Browser-Bundle unter `public/generated/transit/` und `src/generated/transit.json` (läuft automatisch in `wrangler.jsonc` vor jedem Deploy).

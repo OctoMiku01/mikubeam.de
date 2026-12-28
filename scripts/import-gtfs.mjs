@@ -215,13 +215,6 @@ function stepMinFor(route) {
   return 2;
 }
 
-// Keep dark route colors readable on our dark glass map.
-const COLOR_TWEAKS = {
-  "1024": "#94a3b8",
-  "1029": "#6366f1",
-  "AML": "#ef4444",
-};
-
 function mainAreaOf(stopName) {
   const m = /\(([^)]+)\)\s*$/.exec(stopName);
   return m ? m[1] : "";
@@ -347,7 +340,7 @@ async function run() {
     name: r.route_long_name || r.route_short_name,
     agency: agencies[r.agency_id] || r.agency_id,
     mode: modeFor(r),
-    color: COLOR_TWEAKS[r.route_id] || ("#" + r.route_color),
+    color: "#" + r.route_color,
     fare: fareFor(r),
     stepMin: stepMinFor(r),
     dashed: r.route_id === "FERRY",

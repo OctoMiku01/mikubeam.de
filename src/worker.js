@@ -3652,6 +3652,7 @@ function renderPage(c, origin, page, nonce = "") {
     })();
   </script>` : ""}
   ${page.script ? `${scriptTag}${page.script}</script>` : ""}
+  ${page.externalScript ? `<script${nonce ? ` nonce="${nonce}"` : ""} src="${esc(safeUrl(page.externalScript))}" defer></script>` : ""}
 </body>
 </html>`;
 }

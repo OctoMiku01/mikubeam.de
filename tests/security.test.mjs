@@ -6,6 +6,15 @@ import { coverFromInput, isCoverUrl, serveCover } from "../src/now.js";
 import { renderMarkdown } from "../src/markdown.js";
 import { areaOf, coseToJwk, derToRaw, detectIconFormat, handleAuth, readCbor, safeNext } from "../src/auth.js";
 import { computeTransitRoute, transitData, transitPage } from "../src/transit.js";
+import { isCityLine, offsetPolyline, roundedPathD, schematicSegment, tripEdgePoints } from "../src/transit-basemap.js";
+import {
+  buildSimulationSchedule,
+  evaluateVehicle,
+  formatSimClock,
+  getNextRouteDeparture,
+  getStationDepartures,
+  getVehicleUpcomingStops,
+} from "../src/transit-simulation.js";
 import { listenBrainz } from "../src/music.js";
 import { iconUrl, sameSecret } from "../src/presence.js";
 import { decodeThumb, saveWatching } from "../src/watching.js";
@@ -376,12 +385,144 @@ test("SEC-05 & SEC-10: worker.js CSP/safeUrl and lobbybot.js sanitization", () =
   assert.equal(cleaned.party.members[0].outfit, null);
 });
 
+test("TRANSIT: octilinear reversible schematic diagrams & traced geo edges across all 26 trips", () => {
+  const byId = (rows) => Object.fromEntries(rows.map((row) => [row.id, row]));
+  const lineById = byId(transitData.lines);
+  const stationById = byId(transitData.stations);
+  assert.equal(transitData.lines.filter((l) => isCityLine(l)).length, 12);
+
+  for (const trip of transitData.trips) {
+    const net = isCityLine(lineById[trip.line]) ? "city" : "region";
+    for (let i = 1; i < trip.stops.length; i++) {
+      const a = trip.stops[i - 1];
+      const b = trip.stops[i];
+      if (a === b) continue;
+      const ptsAB = schematicSegment(stationById, a, b, net);
+      const ptsBA = schematicSegment(stationById, b, a, net).reverse();
+      assert.deepEqual(ptsAB, ptsBA, `${trip.id}: ${a} <-> ${b}`);
+      assert.ok(ptsAB.flat().every(Number.isFinite));
+      for (let j = 1; j < ptsAB.length; j++) {
+        const dx = Math.abs(ptsAB[j][0] - ptsAB[j - 1][0]);
+        const dy = Math.abs(ptsAB[j][1] - ptsAB[j - 1][1]);
+        assert.ok(Math.min(dx, dy, Math.abs(dx - dy)) < 1e-4, `Non-octilinear ${trip.id} (${net}): ${a} -> ${b}`);
+      }
+      assert.ok(roundedPathD(offsetPolyline(ptsAB, 3), 10, true).startsWith("M "));
+      const geoPts = tripEdgePoints(transitData, stationById, trip.id, a, b, i - 1, "topo-day", net);
+      assert.ok(geoPts.length >= 2 && geoPts.flat().every(Number.isFinite), `Geo edge ${trip.id}[${i - 1}]`);
+    }
+  }
+});
+
+test("TRANSIT: route-page stop counts, platform groups and map calibration", () => {
+  // Unique areas listed at https://gta6transit.com/routes/ for feed 1.5.
+  const counts = {
+    N02: 17, 1029: 17, 1618: 13, 1071: 9, 1024: 13, 1050: 11, 420: 13,
+    1032: 10, A55: 9, LC: 5, 69: 4, FERRY: 2, STATE: 14, KEYS: 6, HAM: 8, CAP: 7,
+    AML: 9, MA: 3, CEN: 3, MD: 10,
+  };
+  const { lines, trips, stations, signs, paths } = transitData;
+  const parents = new Map(signs.map((s) => [s.id, s.parent]));
+  const ids = new Set(stations.map((s) => s.id));
+  assert.equal(stations.length, 134);
+  assert.equal(transitData.signCount, 350);
+  for (const line of lines) {
+    const stops = trips.filter((t) => t.line === line.id).flatMap((t) => t.stops);
+    assert.equal(new Set(stops).size, counts[line.id], line.id);
+  }
+  for (const t of trips) {
+    assert.equal(t.signs.length, t.stops.length);
+    t.stops.forEach((id, i) => {
+      assert.ok(ids.has(id));
+      assert.equal(parents.get(t.signs[i]), id, t.id);
+    });
+  }
+  for (const t of trips) {
+    const edges = paths[t.id];
+    assert.equal(edges.length, t.stops.length - 1);
+    edges.forEach((pts, i) => {
+      assert.ok(pts.length >= 2 && pts.flat().every(Number.isFinite), t.id);
+      if (i) assert.deepEqual(pts[0], edges[i - 1].at(-1), t.id);
+    });
+  }
+  assert.deepEqual(paths.CEN_loop[0], paths.CEN_back[1].slice().reverse());
+  assert.deepEqual(paths.CEN_loop[1], paths.CEN_back[0].slice().reverse());
+  assert.deepEqual(paths.CEN_loop[2], paths.CEN_back[2].slice().reverse());
+  for (const { g: [x, y] } of stations) assert.ok(x >= 0 && x < 850 && y >= 0 && y < 1100);
+  assert.deepEqual(stations.find((s) => s.id === "s_stad").g, [525.31, 542.03]);
+});
+
+test("TRANSIT: Central closes both ways and repeated visits cannot skip Shoreline Park", () => {
+  const options = { criteria: "fewest", modes: { rail: true } };
+  const stops = ["s_stad", "s_civic", "s_vcc"];
+  for (const from of stops) {
+    for (const to of stops) {
+      if (from === to) continue;
+      const route = computeTransitRoute(transitData, from, to, options);
+      assert.equal(route.legs[0].line.id, "CEN");
+      assert.deepEqual(route.legs[0].stops, [from, to]);
+    }
+  }
+  const north = computeTransitRoute(transitData, "s_civic", "s_arts", options);
+  assert.deepEqual(north.legs[0].edgeIndexes, [11, 12, 13, 14]);
+  assert.deepEqual(north.legs[0].stops, ["s_civic", "s_dtn", "s_shore", "s_dtn", "s_arts"]);
+  const south = computeTransitRoute(transitData, "s_arts", "s_civic", options);
+  assert.deepEqual(south.legs[0].stops, ["s_arts", "s_court", "s_civic"]);
+});
+
+test("TRANSIT: timetable simulation covers all 20 lines with continuous cycles, departure boards & route ETA", () => {
+  const schedule = buildSimulationSchedule(transitData);
+  const coveredLines = new Set(schedule.cycles.map((c) => c.line.id));
+  assert.equal(coveredLines.size, 20);
+  assert.ok(schedule.vehicles.length >= 30);
+
+  for (const cycle of schedule.cycles) {
+    assert.ok(cycle.segments.length >= 2);
+    assert.equal(cycle.segments[0].from, cycle.segments[cycle.segments.length - 1].to, cycle.id);
+    assert.ok(cycle.cycleMin > 0 && cycle.headwayMin > 0);
+  }
+
+  const mdCycle = schedule.cycles.find((c) => c.id === "MD_loop");
+  const mdHeadsigns = new Set(mdCycle.segments.map((s) => s.headsign));
+  assert.ok(mdHeadsigns.has("Peacock Bay"));
+  assert.ok(mdHeadsigns.has("Crosstown (via Shoreline Park)"));
+
+  const sampleVeh = schedule.vehicles[0];
+  let sawBoarding = false;
+  let sawMoving = false;
+  for (let m = 0; m < sampleVeh.cycle.cycleMin; m += 0.15) {
+    const ev = evaluateVehicle(sampleVeh, m);
+    if (ev.status === "boarding") sawBoarding = true;
+    if (ev.status === "moving") sawMoving = true;
+    assert.ok(ev.frac >= 0 && ev.frac <= 1);
+  }
+  assert.ok(sawBoarding && sawMoving);
+
+  const vccDeps = getStationDepartures(schedule, "s_vcc", 845.2, { limit: 6 });
+  assert.equal(vccDeps.length, 6);
+  for (let i = 1; i < vccDeps.length; i++) {
+    assert.ok(vccDeps[i].etaMin >= vccDeps[i - 1].etaMin);
+  }
+
+  const upcoming = getVehicleUpcomingStops(schedule, sampleVeh.id, 845.2, 5);
+  assert.equal(upcoming.length, 5);
+  for (let i = 1; i < upcoming.length; i++) {
+    assert.ok(upcoming[i].etaMin >= upcoming[i - 1].etaMin);
+  }
+
+  const route = computeTransitRoute(transitData, "s_pgell", "c_dalton");
+  const nextDep = getNextRouteDeparture(schedule, route, 845.2);
+  assert.ok(nextDep && nextDep.line.id === route.legs[0].line.id);
+  assert.match(nextDep.depTimeStr, /^\d{2}:\d{2}$/);
+  assert.match(nextDep.arrTimeStr, /^\d{2}:\d{2}$/);
+  assert.equal(formatSimClock(845), "14:05");
+});
+
 test("TRANSIT: /transit GTFS directed routing, sign lookup, area mapping and strict CSP compliance", () => {
   assert.equal(areaOf("/transit"), "transit");
   assert.equal(areaOf("/transit/"), "transit");
 
   // Full GTFS network checks
-  assert.ok(transitData.stations.length >= 130);
+  assert.ok(transitData.stations.length >= 134);
   assert.ok(transitData.signs.length >= 340);
   assert.equal(transitData.lines.length, 20);
   assert.equal(transitData.trips.length, 26);
@@ -406,7 +547,7 @@ test("TRANSIT: /transit GTFS directed routing, sign lookup, area mapping and str
   assert.equal(sample.transfers, 0);
   assert.equal(sample.legs[0].line.id, "AML");
 
-  // Generated HTML has no inline event handlers (strict nonce CSP) and cites GTFS source
+  // Generated HTML has no inline event handlers (strict nonce CSP) and cites all CC BY 4.0 sources
   const page = transitPage({ name: "OctoMiku01", meta: { title: "OctoMiku01" } }, {
     esc: (s) => String(s),
     renderIcon: () => "<svg></svg>",
@@ -416,5 +557,9 @@ test("TRANSIT: /transit GTFS directed routing, sign lookup, area mapping and str
   const html = page.content(() => "");
   assert.equal(/\son[a-z]+\s*=/i.test(html), false);
   assert.ok(html.includes("GTA6transit.com"));
+  assert.ok(html.includes("gtadb.org"));
+  assert.ok(html.includes("fbritoferreira/gta6"));
+  assert.ok(html.includes("tr-pop-deps") && html.includes("tr-vehicle-card"));
   assert.ok(page.script && !page.script.includes("</script>"));
+  assert.match(page.externalScript, /^\/generated\/transit\/app\.js/);
 });
