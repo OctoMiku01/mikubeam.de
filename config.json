@@ -96,6 +96,12 @@
       "icon": "github"
     },
     {
+      "label": "GTA 6 Transit Map",
+      "description": "Interactive Leonida metro, rail, bus & ferry map with route planner",
+      "url": "/transit",
+      "icon": "train"
+    },
+    {
       "type": "header",
       "label": "Ports"
     },

@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 
 import { coverFromInput, isCoverUrl, serveCover } from "../src/now.js";
 import { renderMarkdown } from "../src/markdown.js";
-import { coseToJwk, derToRaw, detectIconFormat, handleAuth, readCbor, safeNext } from "../src/auth.js";
+import { areaOf, coseToJwk, derToRaw, detectIconFormat, handleAuth, readCbor, safeNext } from "../src/auth.js";
+import { computeTransitRoute, transitData, transitPage } from "../src/transit.js";
 import { listenBrainz } from "../src/music.js";
 import { iconUrl, sameSecret } from "../src/presence.js";
 import { decodeThumb, saveWatching } from "../src/watching.js";
@@ -373,4 +374,47 @@ test("SEC-05 & SEC-10: worker.js CSP/safeUrl and lobbybot.js sanitization", () =
   assert.equal(cleaned.me.pickaxe, "Pickaxe_ID_001");
   assert.equal(cleaned.party.botIsLeader, false);
   assert.equal(cleaned.party.members[0].outfit, null);
+});
+
+test("TRANSIT: /transit GTFS directed routing, sign lookup, area mapping and strict CSP compliance", () => {
+  assert.equal(areaOf("/transit"), "transit");
+  assert.equal(areaOf("/transit/"), "transit");
+
+  // Full GTFS network checks
+  assert.ok(transitData.stations.length >= 130);
+  assert.ok(transitData.signs.length >= 340);
+  assert.equal(transitData.lines.length, 20);
+  assert.equal(transitData.trips.length, 26);
+
+  // Every directed pair of stop areas must be reachable via true GTFS trips + transfers
+  const hubs = transitData.stations.filter((s) => s.hub);
+  for (const a of hubs) {
+    for (const b of transitData.stations) {
+      if (a.id === b.id) continue;
+      const r = computeTransitRoute(transitData, a.id, b.id);
+      assert.ok(r && r.legs.length > 0, `Unreachable: ${a.id} -> ${b.id}`);
+    }
+  }
+
+  // Routing by individual street signs (p_*) resolves parent stop area & returns board/alight sign IDs
+  const signRoute = computeTransitRoute(transitData, "p_vcia_circular_a", "p_atlantic_ave_a");
+  assert.ok(signRoute && signRoute.legs.length > 0);
+  assert.ok(signRoute.legs.some((l) => l.type === "ride" && l.boardSign && l.alightSign));
+
+  // Direct Amloco ride Draper Island -> Capri
+  const sample = computeTransitRoute(transitData, "s_draper", "s_capri");
+  assert.equal(sample.transfers, 0);
+  assert.equal(sample.legs[0].line.id, "AML");
+
+  // Generated HTML has no inline event handlers (strict nonce CSP) and cites GTFS source
+  const page = transitPage({ name: "OctoMiku01", meta: { title: "OctoMiku01" } }, {
+    esc: (s) => String(s),
+    renderIcon: () => "<svg></svg>",
+    renderFooter: () => "<footer></footer>",
+    jsonForScript: (v) => JSON.stringify(v).replace(/</g, "\\u003c"),
+  });
+  const html = page.content(() => "");
+  assert.equal(/\son[a-z]+\s*=/i.test(html), false);
+  assert.ok(html.includes("GTA6transit.com"));
+  assert.ok(page.script && !page.script.includes("</script>"));
 });

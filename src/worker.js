@@ -29,6 +29,7 @@ import { checkScrobbles } from "./watchdog.js";
 import { CHECK_MINUTE, SEND_HOUR as WEEKLY_HOUR, sendWeeklyRecap } from "./weekly.js";
 import { SEND_HOUR as MONTHLY_HOUR, sendMonthlyRecap } from "./monthly.js";
 import { ensureSchema, getMusic, listenBrainz, localOffset, RANGES, videoId, yearStart } from "./music.js";
+import { transitPage as renderTransitPage } from "./transit.js";
 // Whether a cron run at `ms` falls into a recap's busy window (Berlin time): Sunday from the weekly
 // check (19:50) to 10 minutes after sending (20:00), and the 1st of a month in the 10 minutes after
 // the monthly recap's hour. Two runs each besides the check, in case a run is late or fails.
@@ -160,23 +161,26 @@ const worker = {
             ? musicPage
             : pathname === "/fortnite" || pathname === "/fortnite/"
               ? fortnitePage
-              : isReviewYear
-              ? yearPage
-              : null;
+              : pathname === "/transit" || pathname === "/transit/"
+                ? transitPage
+                : isReviewYear
+                ? yearPage
+                : null;
     if (page) {
       // Only the start page counts visitors and shows the "right now" box; all lookups run at once.
       const isHome = page === homePage;
       const isMusic = page === musicPage || page === yearPage;
       const isFortnite = page === fortnitePage;
+      const isTransit = page === transitPage;
       // Boxes the owner hid from visitors (/admin) are neither looked up nor shown.
       const show = (box) => !access.hidden.includes(box);
       const { filter } = access;
-      const liveLinks = isMusic || isFortnite ? { custom: false } : await getLinksConfig(env, config);
+      const liveLinks = isMusic || isFortnite || isTransit ? { custom: false } : await getLinksConfig(env, config);
       const pageConfig = liveLinks.custom ? { ...config, socials: liveLinks.socials, links: liveLinks.links } : config;
       const [stats, visitors, now, topSongs, topGames, music, streak, fortnite] = await Promise.all([
         // Only /mods needs the release notes; leaving them out keeps the other pages light.
-        // /music and /fortnite show no links, so they need no GitHub data at all.
-        isMusic || isFortnite ? {} : getAllStats(pageConfig.links ?? [], env, ctx, { notes: page === modsPage }),
+        // /music, /fortnite and /transit show no links, so they need no GitHub data at all.
+        isMusic || isFortnite || isTransit ? {} : getAllStats(pageConfig.links ?? [], env, ctx, { notes: page === modsPage }),
         // The owner's own visits (logged in) aren't counted.
         isHome && config.counter ? countVisit(request, env, ctx, "home", { count: !access.session }) : null,
         isHome && config.now && show("now") ? getNow(config, env, ctx).then((n) => forVisitors(n, filter)) : null,
@@ -344,6 +348,7 @@ const BUILTIN_ICONS = {
   trophy: '<path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/>',
   crosshair: '<circle cx="12" cy="12" r="10"/><line x1="22" y1="12" x2="18" y2="12"/><line x1="6" y1="12" x2="2" y2="12"/><line x1="12" y1="6" x2="12" y2="2"/><line x1="12" y1="22" x2="12" y2="18"/>',
   rss: '<path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/>',
+  train: '<rect x="4" y="3" width="16" height="16" rx="3"/><path d="M4 11h16"/><path d="M12 3v8"/><path d="m8 19-2 3"/><path d="m18 22-2-3"/><circle cx="8.5" cy="15" r="1"/><circle cx="15.5" cy="15" r="1"/>',
 };
 
 function esc(value) {
@@ -2080,6 +2085,10 @@ function notFoundPage(c, what = "this artist") {
 }
 
 // /datenschutz: the privacy policy (in German, as it follows German/EU law).
+function transitPage(c) {
+  return renderTransitPage(c, { esc, renderIcon, renderFooter, jsonForScript });
+}
+
 function privacyPage(c) {
   const name = c.meta?.title || c.name;
   return {
