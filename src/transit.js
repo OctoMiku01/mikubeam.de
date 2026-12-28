@@ -113,13 +113,22 @@ export function transitPage(c, { esc, jsonForScript }) {
 
       <div id="hud-drawer" class="hud-drawer">
         <header class="drawer-head">
+          <div class="drawer-top-nav">
+            <a class="drawer-back-btn" href="/" title="Back to ${esc(siteName)}">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/>
+              </svg>
+              <span>${esc(siteName)}</span>
+            </a>
+            <div class="mini-swatches" role="group" aria-label="Accent color theme">
+              ${allThemes.map((t, i) => `<button class="swatch" type="button" data-theme="${esc(t.name)}" style="--c:${esc(t.accent)}" aria-label="${esc(t.name)}" title="${esc(t.name)}" aria-pressed="${i === 0 ? "true" : "false"}"></button>`).join("")}
+            </div>
+          </div>
+
           <div class="drawer-title-row">
             <div>
               <span class="brand-kicker">GTA VI · STATE OF LEONIDA</span>
               <h1 class="brand-title">Leonida Transit</h1>
-            </div>
-            <div class="mini-swatches" role="group" aria-label="Accent color theme">
-              ${allThemes.map((t, i) => `<button class="swatch" type="button" data-theme="${esc(t.name)}" style="--c:${esc(t.accent)}" aria-label="${esc(t.name)}" title="${esc(t.name)}" aria-pressed="${i === 0 ? "true" : "false"}"></button>`).join("")}
             </div>
           </div>
 
@@ -274,8 +283,8 @@ export function transitPage(c, { esc, jsonForScript }) {
             <div class="setting-card">
               <div class="setting-title">Schematic Canvas Theme</div>
               <div class="seg-control full" role="group" aria-label="Schematic palette">
-                <button type="button" data-sch-theme="light" aria-pressed="true">Light Paper</button>
-                <button type="button" data-sch-theme="dark" aria-pressed="false">Dark Slate</button>
+                <button type="button" data-sch-theme="dark" aria-pressed="true">Dark Slate</button>
+                <button type="button" data-sch-theme="light" aria-pressed="false">Light Paper</button>
               </div>
             </div>
 

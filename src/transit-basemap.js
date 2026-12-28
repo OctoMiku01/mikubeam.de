@@ -264,11 +264,11 @@ const SCHEMATIC_PALETTES = {
     label: "#53798c",
   },
   "schematic-dark": {
-    water: "#0a1624",
-    grid: "rgba(140, 204, 238, 0.04)",
-    land: "#132334",
-    landStroke: "rgba(118, 194, 228, 0.28)",
-    label: "rgba(182, 224, 244, 0.44)",
+    water: "#08131f",
+    grid: "rgba(140, 204, 238, 0.055)",
+    land: "#15283c",
+    landStroke: "rgba(104, 204, 236, 0.36)",
+    label: "rgba(188, 228, 248, 0.52)",
   },
 };
 
@@ -299,14 +299,14 @@ export function renderBackdrop(layer, mapStyle, schematicNet, showRegionLabels, 
     }));
     layer.appendChild(mapGroup);
 
-    // Subtle dark vignette tint in Topo Night for extra transit-line pop
+    // Subtle nocturnal tint in Topo Night for extra transit-line pop while keeping terrain crisp
     if (mapStyle === "topo-night") {
       layer.appendChild(svgEl("rect", {
         x: -2400,
         y: -1800,
         width: 5650,
         height: 4700,
-        fill: "rgba(5, 16, 28, 0.24)",
+        fill: "rgba(5, 16, 28, 0.14)",
         "pointer-events": "none",
       }));
     }

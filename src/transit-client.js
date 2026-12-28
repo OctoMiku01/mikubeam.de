@@ -148,7 +148,7 @@ const initSimMin = nowDate.getHours() * 60 + nowDate.getMinutes() + nowDate.getS
 const state = {
   tab: "planner",
   mapMode: initMapMode,
-  schematicTheme: readPref("transitSchTheme", "light") === "dark" ? "dark" : "light",
+  schematicTheme: readPref("transitSchTheme", "dark") === "light" ? "light" : "dark",
   schematicNet: params.get("net") === "city" ? "city" : "region", // region | city (used in Schematic mode)
   scope: "all", // all | vc | keys (camera focus in Geographic mode)
   detail: params.has("detail") ? params.get("detail") === "1" : readPref("transitDetail", "0") === "1",
@@ -946,10 +946,10 @@ function renderMap() {
   vp.style.background = style === "topo-day"
     ? "#2f90af"
     : style === "topo-night"
-      ? "#0d2a3d"
+      ? "#0b2233"
       : style === "schematic-light"
         ? "#d6e7ef"
-        : "#0a1624";
+        : "#08131f";
 
   if (hudAttrGeo) hudAttrGeo.hidden = schematic;
 

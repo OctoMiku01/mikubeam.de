@@ -54,7 +54,7 @@ main.wide {
 }
 .admin-chip {
   top: auto !important;
-  bottom: 10px !important;
+  bottom: 58px !important;
   left: 5px !important;
   z-index: 35 !important;
   padding: 4px 7px !important;
@@ -257,9 +257,38 @@ main.wide {
 
 /* Drawer header */
 .drawer-head {
-  padding: 15px 16px 12px;
+  padding: 12px 16px 12px;
   border-bottom: 1px solid var(--border);
   flex: none;
+}
+.drawer-top-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.drawer-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 650;
+  text-decoration: none;
+  line-height: 1.25;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
+}
+.drawer-back-btn svg { width: 13px; height: 13px; flex: none; }
+.drawer-back-btn:hover, .drawer-back-btn:focus-visible {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+  transform: translateX(-1px);
 }
 .drawer-title-row {
   display: flex;
@@ -1065,7 +1094,7 @@ main.wide {
   cursor: grab;
   touch-action: none;
   user-select: none;
-  background: #257da0;
+  background: #2f90af;
 }
 .tr-viewport.dragging { cursor: grabbing; }
 .tr-viewport svg { width: 100%; height: 100%; display: block; }
