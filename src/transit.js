@@ -429,24 +429,26 @@ export function transitPage(c, { esc, jsonForScript }, searchParams = null) {
           <button type="button" data-map-mode="topo-night" aria-pressed="false">Topo Night</button>
           <button type="button" data-map-mode="schematic" aria-pressed="false">Schematic</button>
         </div>
-        <span class="hud-sep"></span>
-        <div id="hud-scope-group" class="hud-scope-group" style="display:inline-flex;align-items:center;gap:2px;">
-          <button id="scope-full" class="hud-pill-btn active-scope" type="button" data-scope="all">Full Map</button>
-          <button id="scope-vc" class="hud-pill-btn" type="button" data-scope="vc">Vice City</button>
-          <button id="scope-keys" class="hud-pill-btn scope-hide-md" type="button" data-scope="keys">Keys</button>
-        </div>
-        <div id="hud-sch-group" class="hud-sch-group seg-control" role="group" aria-label="Schematic diagram network" hidden>
-          <button type="button" data-sch-net="region" aria-pressed="true">Leonida</button>
-          <button type="button" data-sch-net="city" aria-pressed="false">Vice City</button>
-        </div>
-        <span class="hud-sep"></span>
-        <div class="hud-sim-group" role="group" aria-label="Timetable simulation controls">
-          <button id="btn-sim-toggle" class="hud-pill-btn sim-toggle-btn" type="button" aria-pressed="true" title="Play or pause timetable simulation">
-            <span id="pill-sim-icon" aria-hidden="true">⏸</span>
-            <span class="sim-lbl-hide-sm">Sim</span>
-            <span id="hud-sim-clock" class="sim-clock-val">12:00</span>
-          </button>
-          <button id="btn-sim-speed" class="hud-pill-btn sim-speed-btn" type="button" title="Cycle simulation speed (1× Real-time · 10× Cruise · 30× GTA Clock)">10×</button>
+        <span class="hud-sep hud-sep-row"></span>
+        <div class="hud-top-row-2">
+          <div id="hud-scope-group" class="hud-scope-group" style="display:inline-flex;align-items:center;gap:2px;">
+            <button id="scope-full" class="hud-pill-btn active-scope" type="button" data-scope="all">Full Map</button>
+            <button id="scope-vc" class="hud-pill-btn" type="button" data-scope="vc">Vice City</button>
+            <button id="scope-keys" class="hud-pill-btn scope-hide-md" type="button" data-scope="keys">Keys</button>
+          </div>
+          <div id="hud-sch-group" class="hud-sch-group seg-control" role="group" aria-label="Schematic diagram network" hidden>
+            <button type="button" data-sch-net="region" aria-pressed="true">Leonida</button>
+            <button type="button" data-sch-net="city" aria-pressed="false">Vice City</button>
+          </div>
+          <span class="hud-sep"></span>
+          <div class="hud-sim-group" role="group" aria-label="Timetable simulation controls">
+            <button id="btn-sim-toggle" class="hud-pill-btn sim-toggle-btn" type="button" aria-pressed="true" title="Play or pause timetable simulation">
+              <span id="pill-sim-icon" aria-hidden="true">⏸</span>
+              <span class="sim-lbl-hide-sm">Sim</span>
+              <span id="hud-sim-clock" class="sim-clock-val">12:00</span>
+            </button>
+            <button id="btn-sim-speed" class="hud-pill-btn sim-speed-btn" type="button" title="Cycle simulation speed (1× Real-time · 10× Cruise · 30× GTA Clock)">10×</button>
+          </div>
         </div>
       </div>
 
