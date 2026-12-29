@@ -365,15 +365,20 @@ const RECENT_COUNT = 30;
 // cover(song, search) → path or null; withCover(list, search, pick) adds .cover to each item.
 async function pageCovers(env, ctx, songs) {
   const stored = await storedCovers(env, songs.map((s) => songKey(s.artist, s.name))).catch(() => new Map());
+  const pending = new Map();
   let searches = 0;
   const cover = async (song, search) => {
-    const known = stored.get(songKey(song.artist, song.name));
+    const key = songKey(song.artist, song.name);
+    const known = stored.get(key);
     const video = videoId(song.url);
     if (known?.url) return coverPath(known.url);
+    if (pending.has(key)) return pending.get(key);
     const thumbnail = video ? `https://i.ytimg.com/vi/${video}/mqdefault.jpg` : null;
     if (known || !search || searches >= MAX_SEARCHES_PER_VIEW) return coverPath(thumbnail);
     searches++;
-    return coverPath(await coverFor(song.artist, song.name, song.url, env, ctx));
+    const lookup = coverFor(song.artist, song.name, song.url, env, ctx).then((url) => coverPath(url));
+    pending.set(key, lookup);
+    return lookup;
   };
   const withCover = (list, search, pick = (x) => x) => Promise.all(list.map(async (x) => ({ ...x, cover: await cover(pick(x), search) })));
   return { cover, withCover };
@@ -385,7 +390,7 @@ export async function getMusicPage(config, env, ctx, rangeName) {
   const range = RANGES[rangeName] ? rangeName : "week";
   try {
     const [stats, recent, current] = await Promise.all([
-      cached(`music-stats2-${range}`, STATS_TTL_S[range], () => getMusicStats(env, range)),
+      cached(`music-stats3-${range}`, STATS_TTL_S[range], () => getMusicStats(env, range)),
       getRecentListens(env, RECENT_COUNT),
       getMusic(env).catch(() => null),
     ]);
@@ -393,18 +398,31 @@ export async function getMusicPage(config, env, ctx, rangeName) {
     const nowPlaying = current?.playing ? current : null;
     const { cover, withCover } = await pageCovers(env, ctx, [
       ...stats.topSongs, ...stats.topArtists.map((a) => a.coverSong), ...recent, ...(stats.yearAgo?.songs ?? []),
+      ...(stats.discovered ?? []), ...(stats.forgotten ?? []),
       ...(nowPlaying ? [{ artist: nowPlaying.artist, name: nowPlaying.name, url: nowPlaying.url }] : []),
     ]);
-    const [topSongs, topArtists, recentList, nowCover, agoSongs] = await Promise.all([
+    // Resolve search-enabled lists first so discovery/recent lists reuse any cover found in this request.
+    const [topSongs, topArtists, nowCover, agoSongs] = await Promise.all([
       withCover(stats.topSongs, true),
       withCover(stats.topArtists, true, (a) => a.coverSong),
-      withCover(recent, false),
       nowPlaying ? cover({ artist: nowPlaying.artist, name: nowPlaying.name, url: nowPlaying.url }, true) : null,
       stats.yearAgo ? withCover(stats.yearAgo.songs, true) : null, // "A year ago" (yearago.js)
     ]);
+    const [recentList, discoveredSongs, forgottenSongs] = await Promise.all([
+      withCover(recent, false),
+      stats.discovered?.length ? withCover(stats.discovered, false) : null,
+      stats.forgotten?.length ? withCover(stats.forgotten, false) : null,
+    ]);
     return {
       range,
-      stats: { ...stats, topSongs, topArtists, yearAgo: stats.yearAgo && { ...stats.yearAgo, songs: agoSongs } },
+      stats: {
+        ...stats,
+        topSongs,
+        topArtists,
+        yearAgo: stats.yearAgo && { ...stats.yearAgo, songs: agoSongs },
+        discovered: discoveredSongs,
+        forgotten: forgottenSongs,
+      },
       recent: recentList,
       nowPlaying: nowPlaying && { ...nowPlaying, cover: nowCover },
     };
@@ -420,7 +438,7 @@ export async function getYearPage(config, env, ctx, year) {
   if (!config.now?.music || !env.DB) return null;
   try {
     const current = year === new Date(Date.now() + 3_600_000).getUTCFullYear();
-    const review = await cached(`music-year2-${year}`, current ? 3600 : 86_400, () => getYearReview(env, year));
+    const review = await cached(`music-year3-${year}`, current ? 3600 : 86_400, () => getYearReview(env, year));
     if (!review) return null;
     const single = (x) => (x ? [x] : []);
     const { withCover } = await pageCovers(env, ctx, [

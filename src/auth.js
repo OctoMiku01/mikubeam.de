@@ -48,6 +48,7 @@ const USER_ID = new TextEncoder().encode("mikubeam-owner");
 // Areas that can be put behind the login one by one (when the global switch is off).
 export const AREAS = [
   { id: "mods", label: "Mods", hint: "/mods und der Release-Feed /feed.xml" },
+  { id: "vpm", label: "VRChat / VPM", hint: "/vpm" },
   { id: "music", label: "Musik-Statistik", hint: "/music, Jahresrückblicke und alle Song-, Künstler- und Stimmenseiten" },
   { id: "music-details", label: "Nur Song-, Künstler- und Stimmenseiten", hint: "/music/song/…, /music/artist/…, /music/voice/…" },
   { id: "fortnite", label: "Fortnite", hint: "/fortnite" },
@@ -317,6 +318,7 @@ export function areaOf(pathname) {
   if (/^\/music\/(song|artist|voice)\//.test(pathname)) return "music-details";
   if (pathname === "/music" || pathname.startsWith("/music/")) return "music";
   if (pathname === "/mods" || pathname === "/mods/" || pathname === "/feed.xml") return "mods";
+  if (pathname === "/vpm" || pathname === "/vpm/") return "vpm";
   if (pathname === "/fortnite" || pathname.startsWith("/fortnite/")) return "fortnite";
   if (pathname === "/transit" || pathname === "/transit/") return "transit";
   return "site";

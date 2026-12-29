@@ -30,6 +30,7 @@ import { CHECK_MINUTE, SEND_HOUR as WEEKLY_HOUR, sendWeeklyRecap } from "./weekl
 import { SEND_HOUR as MONTHLY_HOUR, sendMonthlyRecap } from "./monthly.js";
 import { ensureSchema, getMusic, listenBrainz, localOffset, RANGES, videoId, yearStart } from "./music.js";
 import { transitPage as renderTransitPage } from "./transit.js";
+import { getVpmListing, vccAddRepoUrl, VPM_LISTING_URL, VPM_REPO_URL, VPM_SITE_URL } from "./vpm.js";
 // Whether a cron run at `ms` falls into a recap's busy window (Berlin time): Sunday from the weekly
 // check (19:50) to 10 minutes after sending (20:00), and the 1st of a month in the 10 minutes after
 // the monthly recap's hour. Two runs each besides the check, in case a run is late or fails.
@@ -155,32 +156,35 @@ const worker = {
       ? homePage
       : pathname === "/mods" || pathname === "/mods/"
         ? modsPage
-        : pathname === "/datenschutz" || pathname === "/privacy"
-          ? privacyPage
-          : pathname === "/music" || pathname === "/music/"
-            ? musicPage
-            : pathname === "/fortnite" || pathname === "/fortnite/"
-              ? fortnitePage
-              : pathname === "/transit" || pathname === "/transit/"
-                ? transitPage
-                : isReviewYear
-                ? yearPage
-                : null;
+        : pathname === "/vpm" || pathname === "/vpm/"
+          ? vpmPage
+          : pathname === "/datenschutz" || pathname === "/privacy"
+            ? privacyPage
+            : pathname === "/music" || pathname === "/music/"
+              ? musicPage
+              : pathname === "/fortnite" || pathname === "/fortnite/"
+                ? fortnitePage
+                : pathname === "/transit" || pathname === "/transit/"
+                  ? transitPage
+                  : isReviewYear
+                  ? yearPage
+                  : null;
     if (page) {
       // Only the start page counts visitors and shows the "right now" box; all lookups run at once.
       const isHome = page === homePage;
       const isMusic = page === musicPage || page === yearPage;
       const isFortnite = page === fortnitePage;
       const isTransit = page === transitPage;
+      const isVpm = page === vpmPage;
       // Boxes the owner hid from visitors (/admin) are neither looked up nor shown.
       const show = (box) => !access.hidden.includes(box);
       const { filter } = access;
-      const liveLinks = isMusic || isFortnite || isTransit ? { custom: false } : await getLinksConfig(env, config);
+      const liveLinks = isMusic || isFortnite || isTransit || isVpm ? { custom: false } : await getLinksConfig(env, config);
       const pageConfig = liveLinks.custom ? { ...config, socials: liveLinks.socials, links: liveLinks.links } : config;
-      const [stats, visitors, now, topSongs, topGames, music, streak, fortnite] = await Promise.all([
+      const [stats, visitors, now, topSongs, topGames, music, streak, fortnite, vpm] = await Promise.all([
         // Only /mods needs the release notes; leaving them out keeps the other pages light.
-        // /music, /fortnite and /transit show no links, so they need no GitHub data at all.
-        isMusic || isFortnite || isTransit ? {} : getAllStats(pageConfig.links ?? [], env, ctx, { notes: page === modsPage }),
+        // /music, /fortnite, /transit and /vpm show no links, so they need no GitHub data at all.
+        isMusic || isFortnite || isTransit || isVpm ? {} : getAllStats(pageConfig.links ?? [], env, ctx, { notes: page === modsPage }),
         // The owner's own visits (logged in) aren't counted.
         isHome && config.counter ? countVisit(request, env, ctx, "home", { count: !access.session }) : null,
         isHome && config.now && show("now") ? getNow(config, env, ctx).then((n) => forVisitors(n, filter)) : null,
@@ -195,10 +199,11 @@ const worker = {
         isHome && config.now && show("topSongs") ? getStreak(config, env) : null,
         // A single stored row (fortnite.js), refreshed hourly by the cron run.
         (isHome && show("fortnite")) || isFortnite ? getFortnite(config, env) : null,
+        isVpm ? getVpmListing(ctx) : null,
       ]);
       // /fortnite?window=season or =<past season id>; checked against the known seasons on the page.
       const fnRange = (searchParams.get("window") || "lifetime").slice(0, 60);
-      return htmlResponse(pageConfig, origin, page(pageConfig, stats, { visitors, now, topSongs, topGames, music, year: reviewYear, streak, fortnite, fnRange, owner: Boolean(access.session), hidden: access.hidden, notice: access.notice }));
+      return htmlResponse(pageConfig, origin, page(pageConfig, stats, { visitors, now, topSongs, topGames, music, year: reviewYear, streak, fortnite, fnRange, vpm, searchParams, owner: Boolean(access.session), hidden: access.hidden, notice: access.notice }));
     }
     // Atom feed of the latest mod releases, built from the same GitHub data as /mods.
     if (pathname === "/feed.xml") {
@@ -1104,6 +1109,55 @@ function renderReleaseYears(releases, anim) {
     ${oldest}`;
 }
 
+// GitHub-style 365/366-day activity heatmap for /music/<year>, built from play_hours and frozen
+// inside year_reviews for past years.
+function renderYearCalendar(year, calendar, anim) {
+  if (!Array.isArray(calendar) || !calendar.length) return "";
+  const max = Math.max(1, ...calendar);
+  const shade = (n) => (n ? HEAT_SHADES[Math.min(4, Math.ceil((n / max) * 4))] : 0);
+  const firstDate = new Date(Date.UTC(year, 0, 1));
+  const lead = (firstDate.getUTCDay() + 6) % 7; // Monday = 0
+  const totalCols = Math.ceil((lead + calendar.length) / 7);
+  const activeDays = calendar.filter((n) => n > 0).length;
+  let peak = { day: 0, plays: 0 };
+  calendar.forEach((plays, i) => { if (plays > peak.plays) peak = { day: i, plays }; });
+  const dayText = (idx) => {
+    const d = new Date(Date.UTC(year, 0, 1 + idx));
+    return `${d.getUTCDate()} ${MONTH_NAMES[d.getUTCMonth()]} ${year}`;
+  };
+  const summary = peak.plays
+    ? `Daily listening activity in ${year}: ${activeDays} active days, peak ${peak.plays} ${peak.plays === 1 ? "play" : "plays"} on ${dayText(peak.day)}`
+    : `Daily listening activity in ${year}: no plays`;
+  // Month label above the column containing the 1st of each month.
+  const monthLabels = [];
+  let cursor = 0;
+  for (let m = 0; m < 12; m++) {
+    const col = Math.floor((lead + cursor) / 7) + 1;
+    monthLabels.push(`<span style="grid-column:${col}">${MONTH_NAMES[m]}</span>`);
+    cursor += new Date(Date.UTC(year, m + 1, 0)).getUTCDate();
+  }
+  const cells = [];
+  for (let i = 0; i < lead; i++) cells.push('<i class="cal-pad" aria-hidden="true"></i>');
+  for (let i = 0; i < calendar.length; i++) {
+    const plays = calendar[i];
+    cells.push(`<i style="--a:${shade(plays)}" title="${esc(`${dayText(i)}: ${plays} ${plays === 1 ? "play" : "plays"}`)}"></i>`);
+  }
+  const dayCol = ["Mon", "", "Wed", "", "Fri", "", ""].map((d) => `<span>${d}</span>`).join("");
+  return `<h2 class="section"${anim()}>Daily activity</h2>
+    <figure class="chart cal-heatmap"${anim()}>
+      <div class="cal-scroll" role="img" aria-label="${esc(summary)}">
+        <div class="cal-inner" style="--cols:${totalCols}">
+          <div class="cal-months" aria-hidden="true">${monthLabels.join("")}</div>
+          <div class="cal-body">
+            <div class="cal-days" aria-hidden="true">${dayCol}</div>
+            <div class="cal-grid">${cells.join("")}</div>
+          </div>
+        </div>
+      </div>
+      <figcaption class="heat-legend" aria-hidden="true">Less ${HEAT_SHADES.map((a) => `<i style="--a:${a}"></i>`).join("")} More</figcaption>
+    </figure>`;
+}
+
 // "A year ago this week / month": the top songs of the same window 52 weeks earlier (yearago.js),
 // only on the 7- and 30-day ranges and only when there were plays then.
 function renderYearAgo(ago, range, anim) {
@@ -1111,6 +1165,32 @@ function renderYearAgo(ago, range, anim) {
   return `<h2 class="section"${anim()}>A year ago this ${range === "month" ? "month" : "week"}</h2>
     <p class="year-ago-note"${anim()}>${esc(ago.label)} · ${compactNumber(ago.plays)} ${ago.plays === 1 ? "play" : "plays"}</p>
     ${renderRankList(ago.songs.map((s) => ({ url: songPath(s.artist, s.name), cover: s.cover, title: s.name, sub: s.artist, meta: `${s.plays}×`, metaTitle: `Plays (${ago.label})` })), anim, { className: "year-ago" })}`;
+}
+
+// "Newly discovered" (first played within 30 days) & "Haven't heard in a while" (≥10 plays, >6 months ago),
+// read cheaply from song_totals.
+function renderDiscovery(discovered, forgotten, anim) {
+  const hasNew = discovered?.length > 0;
+  const hasOld = forgotten?.length > 0;
+  if (!hasNew && !hasOld) return "";
+  const cards = [];
+  if (hasNew) {
+    cards.push(`<section><h2 class="section"${anim()}>Newly discovered</h2>
+      <p class="year-ago-note"${anim()}>First heard in the last 30 days</p>
+      ${renderRankList(discovered.map((s) => ({
+        url: songPath(s.artist, s.name), cover: s.cover, title: s.name, sub: s.artist,
+        meta: `${s.plays}×`, metaTitle: `First heard ${dateLabel(s.first)}`,
+      })), anim, { ranked: false })}</section>`);
+  }
+  if (hasOld) {
+    cards.push(`<section><h2 class="section"${anim()}>Haven't heard in a while</h2>
+      <p class="year-ago-note"${anim()}>10+ plays · last heard over 6 months ago</p>
+      ${renderRankList(forgotten.map((s) => ({
+        url: songPath(s.artist, s.name), cover: s.cover, title: s.name, sub: s.artist,
+        meta: `${s.plays}×`, metaTitle: `Last heard ${dateLabel(s.last)}`,
+      })), anim, { ranked: false })}</section>`);
+  }
+  return cards.length === 2 ? `<div class="top-grid">${cards.join("\n      ")}</div>` : cards[0];
 }
 
 // A ranked list like "Top songs this week": [{ url, cover, title, sub, meta, metaTitle }].
@@ -1186,6 +1266,7 @@ function renderMusic(m, anim) {
       ${renderRankList(stats.topArtists.map((a) => ({ url: artistPath(a.name), cover: a.cover, title: a.name, sub: `${a.songs} ${a.songs === 1 ? "song" : "songs"}`, meta: playsWord(a.plays), metaTitle: `Plays (${period})`, trend: trendBadge(a.trend, period.toLowerCase()) })), anim)}</section>
     </div>
     ${renderYearAgo(stats.yearAgo, range, anim)}
+    ${renderDiscovery(stats.discovered, stats.forgotten, anim)}
     ${recentHtml}`;
 }
 
@@ -1781,6 +1862,7 @@ function renderYear(r, anim) {
     </div>
     <h2 class="section"${anim()}>Plays per month</h2>
     ${renderBars(r.months.map((n, i) => ({ plays: n, label: MONTH_NAMES[i], title: `${MONTH_NAMES[i]} ${year}` })), "Plays per month", anim)}
+    ${renderYearCalendar(year, r.calendar, anim)}
     <h2 class="section"${anim()}>Day of the week</h2>
     ${renderBars(r.weekdays.map((n, i) => ({ plays: n, label: WEEKDAYS_MON_FIRST[i], title: LONG_WEEKDAYS_MON_FIRST[i] })), "Plays by day of the week", anim)}
     <h2 class="section"${anim()}>Day and hour</h2>
@@ -2085,8 +2167,82 @@ function notFoundPage(c, what = "this artist") {
 }
 
 // /datenschutz: the privacy policy (in German, as it follows German/EU law).
-function transitPage(c) {
-  return renderTransitPage(c, { esc, renderIcon, renderFooter, jsonForScript });
+function renderVpmCard(pkg, anim) {
+  const facts = [
+    `<code>${esc(pkg.id)}</code>`,
+    pkg.unity ? `Unity ${esc(pkg.unity)}` : "",
+    pkg.license ? esc(pkg.license) : "",
+  ].filter(Boolean);
+  const actions = [
+    pkg.documentationUrl ? `<a class="dl secondary" href="${esc(safeUrl(pkg.documentationUrl))}" target="_blank" rel="noopener noreferrer">${renderIcon("globe")}<span>Docs</span></a>` : "",
+    pkg.changelogUrl ? `<a class="dl secondary" href="${esc(safeUrl(pkg.changelogUrl))}" target="_blank" rel="noopener noreferrer">Changelog</a>` : "",
+    pkg.url ? `<a class="dl" href="${esc(safeUrl(pkg.url))}" title="${esc(`${pkg.id}-${pkg.version}.zip`)}">${renderIcon("download")}<span>ZIP</span></a>` : "",
+  ].filter(Boolean);
+  const deps = pkg.dependencies.length
+    ? `<p class="vpm-deps">Requires: ${pkg.dependencies.map((d) => `<span>${esc(d.name)} ${esc(d.range)}</span>`).join(" · ")}</p>`
+    : "";
+  const tags = pkg.keywords.length
+    ? `<div class="vpm-tags">${pkg.keywords.map((k) => `<span>${esc(k)}</span>`).join("")}</div>`
+    : "";
+  const older = pkg.versions.length > 1
+    ? `<details class="notes"><summary>Recent versions <span>(${pkg.versions.length})</span></summary><div class="notes-body"><ul class="vpm-versions">${pkg.versions.map((v) => `<li><code>v${esc(v.version)}</code>${v.url ? ` · <a href="${esc(safeUrl(v.url))}">Download ZIP</a>` : ""}</li>`).join("")}</ul></div></details>`
+    : "";
+  return `<article class="mod"${anim()}>
+        <header>
+          <div class="vpm-head">
+            <h3>${esc(pkg.displayName)}</h3>
+            <span class="vpm-ver">v${esc(pkg.version)}</span>
+          </div>
+          ${pkg.description ? `<p>${esc(pkg.description)}</p>` : ""}
+          <p class="facts">${facts.join(" · ")}</p>
+          ${tags}
+        </header>
+        ${deps}
+        ${actions.length ? `<div class="vpm-actions">${actions.join("")}</div>` : ""}
+        ${older}
+      </article>`;
+}
+
+// /vpm: live VRChat Creator Companion package listing from vpm.mikubeam.de/index.json (0 D1 reads).
+function vpmPage(c, _stats, { vpm } = {}) {
+  const name = c.meta?.title || c.name;
+  const listingUrl = vpm?.url || VPM_LISTING_URL;
+  const vccHref = vccAddRepoUrl(listingUrl);
+  const infoUrl = vpm?.infoUrl || VPM_REPO_URL;
+  const packages = vpm?.packages ?? [];
+  return {
+    path: "/vpm",
+    title: `VRChat / VPM · ${name}`,
+    description: vpm?.description || `VRChat Creator Companion (VCC) package listing by ${name}.`,
+    wide: true,
+    content: (anim) => `
+    <a class="back" href="/"${anim()}>${renderIcon("arrow-left")}${esc(name)}</a>
+    <h1${anim()}>VRChat / VPM</h1>
+    <p class="bio"${anim()}>${esc(vpm?.description || "Unity Editor tools for VRChat worlds, distributed via the VRChat Creator Companion.")}</p>
+    <section class="mod vpm-install"${anim()}>
+      <div class="vpm-install-row">
+        <a class="dl" href="${esc(vccHref)}">${renderIcon("package")}<span>Add to VCC</span></a>
+        <a class="dl secondary" href="${esc(safeUrl(infoUrl))}" target="_blank" rel="noopener noreferrer">${renderIcon("github")}<span>Source</span></a>
+        <a class="dl secondary" href="${esc(safeUrl(VPM_SITE_URL))}" target="_blank" rel="noopener noreferrer">${renderIcon("globe")}<span>vpm.mikubeam.de</span></a>
+      </div>
+      <div class="vpm-url-row">
+        <input class="vpm-url" type="text" value="${esc(listingUrl)}" readonly aria-label="VPM listing URL">
+        <button class="dl secondary vpm-copy" type="button" data-url="${esc(listingUrl)}" hidden>Copy URL</button>
+      </div>
+      <p class="facts">Works with VRChat Creator Companion (VCC) and ALCOM. Cached hourly from <code>index.json</code>.</p>
+    </section>
+    <h2 class="section"${anim()}>Packages${packages.length ? ` (${packages.length})` : ""}</h2>
+    ${packages.length
+      ? `<div class="mods">
+      ${packages.map((pkg) => renderVpmCard(pkg, anim)).join("\n      ")}
+    </div>`
+      : `<p class="empty-note"${anim()}>Could not load the package listing right now. Visit <a href="${esc(safeUrl(VPM_SITE_URL))}" target="_blank" rel="noopener noreferrer">vpm.mikubeam.de</a> or <a href="${esc(safeUrl(VPM_REPO_URL))}" target="_blank" rel="noopener noreferrer">GitHub</a> directly.</p>`}
+    ${renderFooter(c, anim)}`,
+  };
+}
+
+function transitPage(c, _stats, { searchParams } = {}) {
+  return renderTransitPage(c, { esc, renderIcon, renderFooter, jsonForScript }, searchParams);
 }
 
 function privacyPage(c) {
@@ -2583,6 +2739,32 @@ function renderPage(c, origin, page, nonce = "") {
     .dl.secondary { background: transparent; color: var(--text); border: 1px solid var(--border-accent); box-shadow: none; }
     .mod .empty { margin: 14px 0 0; font-size: .9rem; opacity: .7; }
 
+    /* Subpage /vpm */
+    .vpm-install { display: flex; flex-direction: column; gap: 12px; margin-top: 14px; }
+    .vpm-install-row, .vpm-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .vpm-actions { margin-top: 14px; }
+    .vpm-url-row { display: flex; gap: 8px; align-items: center; }
+    .vpm-url {
+      flex: 1;
+      min-width: 0;
+      padding: 9px 12px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, .14);
+      background: rgba(0, 0, 0, .26);
+      color: var(--text);
+      font: .84rem/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .vpm-copy { cursor: pointer; font-family: inherit; }
+    .vpm-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+    .vpm-ver { font-size: .88rem; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .mod header .facts code { padding: 1px 5px; border-radius: 4px; background: rgba(0, 0, 0, .26); font-size: .92em; overflow-wrap: anywhere; }
+    .vpm-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    .vpm-tags span { padding: 2px 8px; border-radius: 999px; font-size: .74rem; background: rgba(255, 255, 255, .07); border: 1px solid rgba(255, 255, 255, .1); opacity: .85; }
+    .vpm-deps { margin: 12px 0 0; font-size: .82rem; opacity: .78; overflow-wrap: anywhere; }
+    .vpm-deps span { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .92em; }
+    .vpm-versions { margin: 6px 0 0; padding-left: 18px; }
+    @media (max-width: 520px) { .vpm-url-row { flex-direction: column; align-items: stretch; } }
+
     /* "What's new" release notes on /mods */
     .notes { margin-top: 12px; border-radius: calc(var(--radius) - 4px); background: rgba(0, 0, 0, .18); }
     .notes summary {
@@ -2932,6 +3114,47 @@ function renderPage(c, origin, page, nonce = "") {
     .heat-grid > span:nth-last-child(-n + 8) { grid-column: span 3; font-size: .7rem; opacity: .65; text-align: left; margin-top: 4px; font-variant-numeric: tabular-nums; }
     .heat-legend { display: flex; align-items: center; justify-content: flex-end; gap: 3px; margin-top: 8px; font-size: .7rem; opacity: .75; }
     .heat-legend i { width: 10px; }
+    /* GitHub-style 365/366-day heatmap on /music/<year> */
+    .cal-heatmap { min-width: 0; max-width: 100%; }
+    .cal-scroll { overflow-x: auto; max-width: 100%; padding-bottom: 4px; }
+    .cal-inner { display: inline-flex; flex-direction: column; gap: 4px; min-width: max-content; }
+    .cal-months {
+      display: grid;
+      grid-template-columns: repeat(var(--cols, 53), 10px);
+      gap: 2px;
+      margin-left: 3ch;
+      padding-left: 6px;
+      font-size: .68rem;
+      opacity: .68;
+      line-height: 1.1;
+    }
+    .cal-months span { white-space: nowrap; }
+    .cal-body { display: flex; gap: 6px; align-items: stretch; }
+    .cal-days {
+      display: grid;
+      grid-template-rows: repeat(7, 10px);
+      gap: 2px;
+      width: 3ch;
+      font-size: .66rem;
+      opacity: .62;
+      line-height: 10px;
+      text-align: left;
+    }
+    .cal-grid {
+      display: grid;
+      grid-auto-flow: column;
+      grid-template-rows: repeat(7, 10px);
+      grid-auto-columns: 10px;
+      gap: 2px;
+    }
+    .cal-grid i {
+      display: block;
+      width: 10px;
+      height: 10px;
+      border-radius: 2px;
+      background: color-mix(in srgb, var(--accent) calc(var(--a) * 100%), rgba(255, 255, 255, .07));
+    }
+    .cal-grid i.cal-pad { background: transparent; }
     /* Voices: name, bar (share of the most played voice), plays */
     .voice-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
     .voice-list li { display: grid; grid-template-columns: minmax(7rem, 32%) 1fr auto; align-items: center; gap: 10px; font-size: .9rem; }
@@ -3254,8 +3477,11 @@ function renderPage(c, origin, page, nonce = "") {
       right: 12px;
       z-index: 5;
       display: flex;
-      gap: 7px;
-      padding: 7px 8px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      max-width: calc(100vw - 110px);
+      gap: 6px;
+      padding: 6px 8px;
       border-radius: 999px;
       background: rgba(11, 17, 30, .58);
       border: 1px solid var(--border-strong);
@@ -3264,14 +3490,18 @@ function renderPage(c, origin, page, nonce = "") {
       backdrop-filter: blur(16px);
     }
     .swatch {
-      width: 22px;
-      height: 22px;
+      width: 21px;
+      height: 21px;
       padding: 0;
       border-radius: 50%;
       border: 2px solid rgba(255, 255, 255, .5);
       background: var(--c);
       cursor: pointer;
       transition: transform .15s ease, border-color .15s ease;
+    }
+    @media (max-width: 480px) {
+      .themes { gap: 5px; padding: 5px 7px; border-radius: 16px; }
+      .swatch { width: 19px; height: 19px; }
     }
     .swatch:hover { transform: scale(1.12); }
     .swatch[aria-pressed="true"] { border-color: #fff; box-shadow: 0 0 0 2px var(--c); }
@@ -3453,6 +3683,26 @@ function renderPage(c, origin, page, nonce = "") {
         if (document.hidden) stop(); else { refresh(); start(); }
       });
       if (!document.hidden) start();
+    })();
+  </script>` : ""}
+  ${page.path === "/vpm" ? `${scriptTag}
+    (() => {
+      const btn = document.querySelector(".vpm-copy");
+      const input = document.querySelector(".vpm-url");
+      if (!btn || !input) return;
+      btn.hidden = false;
+      btn.addEventListener("click", async () => {
+        const url = btn.dataset.url || input.value;
+        try {
+          await navigator.clipboard.writeText(url);
+        } catch {
+          input.select();
+          document.execCommand("copy");
+        }
+        const orig = btn.textContent;
+        btn.textContent = "Copied!";
+        setTimeout(() => { btn.textContent = orig; }, 1600);
+      });
     })();
   </script>` : ""}
   ${page.path === "/fortnite" ? `${scriptTag}

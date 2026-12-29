@@ -363,12 +363,15 @@ main.wide {
 
 .mini-swatches {
   display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
+  max-width: 152px;
 }
 .swatch {
-  width: 17px;
-  height: 17px;
+  width: 15px;
+  height: 15px;
   padding: 0;
   border-radius: 50%;
   border: 2px solid rgba(255, 255, 255, 0.35);

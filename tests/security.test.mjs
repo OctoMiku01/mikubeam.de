@@ -6,6 +6,7 @@ import { coverFromInput, isCoverUrl, serveCover } from "../src/now.js";
 import { renderMarkdown } from "../src/markdown.js";
 import { areaOf, coseToJwk, derToRaw, detectIconFormat, handleAuth, readCbor, safeNext } from "../src/auth.js";
 import { computeTransitRoute, transitData, transitPage } from "../src/transit.js";
+import { compareSemver, parseVpmIndex, vccAddRepoUrl } from "../src/vpm.js";
 import { isCityLine, offsetPolyline, roundedPathD, schematicSegment, tripEdgePoints } from "../src/transit-basemap.js";
 import {
   buildSimulationSchedule,
@@ -562,4 +563,69 @@ test("TRANSIT: /transit GTFS directed routing, sign lookup, area mapping and str
   assert.ok(html.includes("tr-pop-deps") && html.includes("tr-vehicle-card"));
   assert.ok(page.script && !page.script.includes("</script>"));
   assert.match(page.externalScript, /^\/generated\/transit\/app\.js/);
+
+  // Dynamic OG tags for shared route & stop deep links; invalid params fall back safely
+  const helpers = {
+    esc: (s) => String(s),
+    renderIcon: () => "<svg></svg>",
+    renderFooter: () => "<footer></footer>",
+    jsonForScript: (v) => JSON.stringify(v).replace(/</g, "\\u003c"),
+  };
+  const routePage = transitPage({ name: "OctoMiku01" }, helpers, new URLSearchParams({ from: "s_draper", to: "s_capri" }));
+  assert.equal(routePage.path, "/transit?from=s_draper&to=s_capri");
+  assert.match(routePage.title, /Draper Island → Capri/);
+  assert.match(routePage.description, /direct/);
+  assert.match(routePage.description, /Amloco/);
+
+  const stopPage = transitPage({ name: "OctoMiku01" }, helpers, new URLSearchParams({ stop: "s_vcc" }));
+  assert.equal(stopPage.path, "/transit?stop=s_vcc");
+  assert.match(stopPage.title, /Vice City Central/);
+  assert.match(stopPage.description, /Lines:/);
+
+  const badPage = transitPage({ name: "OctoMiku01" }, helpers, new URLSearchParams({ from: "<script>", to: "javascript:alert(1)" }));
+  assert.equal(badPage.path, "/transit");
+  assert.equal(badPage.title.includes("<script>"), false);
+});
+
+test("VPM: /vpm area guard, vcc:// builder, semver sorting and URL sanitization", () => {
+  assert.equal(areaOf("/vpm"), "vpm");
+  assert.equal(areaOf("/vpm/"), "vpm");
+
+  assert.equal(
+    vccAddRepoUrl("https://vpm.mikubeam.de/index.json"),
+    "vcc://vpm/addRepo?url=https%3A%2F%2Fvpm.mikubeam.de%2Findex.json",
+  );
+  assert.equal(vccAddRepoUrl("javascript:alert(1)"), "#");
+  assert.equal(vccAddRepoUrl("http://insecure.example/index.json"), "#");
+
+  assert.ok(compareSemver("1.2.0", "1.10.0") < 0);
+  assert.ok(compareSemver("1.0.0", "1.0.0-beta.2") > 0);
+  assert.ok(compareSemver("1.0.0-beta.10", "1.0.0-beta.2") > 0);
+
+  const parsed = parseVpmIndex({
+    name: "OctoMiku01's VRChat Tools",
+    url: "https://vpm.mikubeam.de/index.json",
+    packages: {
+      "de.mikubeam.test": {
+        versions: {
+          "0.9.0": { name: "de.mikubeam.test", displayName: "Test", version: "0.9.0", url: "https://example.com/0.9.0.zip" },
+          "1.0.0": {
+            name: "de.mikubeam.test",
+            displayName: "Test Tool",
+            version: "1.0.0",
+            description: "Hello",
+            url: "javascript:alert(1)",
+            documentationUrl: "https://github.com/OctoMiku01/test",
+            vpmDependencies: { "com.vrchat.worlds": ">=3.7.0" },
+            keywords: ["vrchat"],
+          },
+        },
+      },
+    },
+  });
+  assert.equal(parsed.packages.length, 1);
+  assert.equal(parsed.packages[0].version, "1.0.0");
+  assert.equal(parsed.packages[0].url, null);
+  assert.equal(parsed.packages[0].documentationUrl, "https://github.com/OctoMiku01/test");
+  assert.equal(parsed.packages[0].versions.length, 2);
 });

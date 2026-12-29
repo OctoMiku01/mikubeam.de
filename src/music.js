@@ -688,6 +688,11 @@ const STATS_OLDEST = OLDEST_SONG("l.played >= ?1");
 
 // "All time" from the running totals (song_totals, play_hours) instead of the whole of listens: the
 // same columns as the STATS_… queries above, so getMusicStats maps both alike. No trends here.
+const DISCOVERED_MS = 30 * 86_400_000;
+const FORGOTTEN_MS = 180 * 86_400_000;
+const FORGOTTEN_MIN_PLAYS = 10;
+const DISCOVERED_SONGS = "SELECT name_artist AS artist, name_track AS track, url, plays, first, last FROM song_totals WHERE first >= ?1 ORDER BY plays DESC, last DESC LIMIT ?2";
+const FORGOTTEN_SONGS = "SELECT name_artist AS artist, name_track AS track, url, plays, first, last FROM song_totals WHERE plays >= ?1 AND last < ?2 ORDER BY plays DESC, last DESC LIMIT ?3";
 const ALL_TOTALS = "SELECT COALESCE(SUM(plays), 0) AS plays, COALESCE(SUM(ms), 0) AS ms, COALESCE(SUM(timed), 0) AS timed, COUNT(*) AS songs, COUNT(DISTINCT artist) AS artists, MIN(first) AS first FROM song_totals";
 const ALL_TOP_SONGS = "SELECT name_artist AS artist, name_track AS track, url, plays, artist AS a, track AS t, 0 AS fresh FROM song_totals ORDER BY plays DESC, last DESC LIMIT ?1";
 const ALL_TOP_ARTISTS = `WITH ranked AS (
@@ -718,13 +723,16 @@ const ALL_OLDEST = `SELECT s.name_artist AS artist, s.name_track AS track, s.url
 // heatmap: [7 rows, Monday first, × 24 hours], firstEver, yearAgo (7 / 30 days, see yearago.js) }
 export async function getMusicStats(env, rangeName, limit = 10) {
   if (!env.DB) return null;
+  const now = Date.now();
   const range = RANGES[rangeName] ?? RANGES.week;
-  const since = range.ms ? Date.now() - range.ms : 0;
+  const effectiveRange = RANGES[rangeName] ? rangeName : "week";
+  const since = range.ms ? now - range.ms : 0;
   const db = env.DB;
   const previous = range.ms ? since - range.ms : 0;
-  const ago = rangeAgo(RANGES[rangeName] ? rangeName : "week", since, since + range.ms);
-  // All time: from the running totals (one row per song / per hour instead of every listen).
-  if (!range.ms) await ensureSchema(env);
+  const ago = rangeAgo(effectiveRange, since, since + range.ms);
+  const withDiscovery = Boolean(ago);
+  // All time & discovery sections read the running totals (one row per song / per hour).
+  if (!range.ms || withDiscovery) await ensureSchema(env);
   const statements = !range.ms ? [
     db.prepare(ALL_TOTALS),
     db.prepare(ALL_TOP_SONGS).bind(limit),
@@ -756,8 +764,12 @@ export async function getMusicStats(env, rangeName, limit = 10) {
     db.prepare(STATS_RELEASE_YEARS).bind(since),
     db.prepare(STATS_OLDEST).bind(since),
     ...(ago ? [yearAgoStatement(db, ago, 5)] : []),
+    ...(withDiscovery ? [
+      db.prepare(DISCOVERED_SONGS).bind(now - DISCOVERED_MS, 5),
+      db.prepare(FORGOTTEN_SONGS).bind(FORGOTTEN_MIN_PLAYS, now - FORGOTTEN_MS, 5),
+    ] : []),
   ];
-  const [totals, songs, artists, chart, hours, ever, prevSongs, prevArtists, voices, voiced, genres, genred, releaseYears, oldest, agoSongs] = await withTables(db, () => db.batch(statements));
+  const [totals, songs, artists, chart, hours, ever, prevSongs, prevArtists, voices, voiced, genres, genred, releaseYears, oldest, agoSongs, discoveredRows, forgottenRows] = await withTables(db, () => db.batch(statements));
   // Trends only when the history covers the whole previous period (otherwise everything is "new").
   const firstEver = ever.results[0]?.first ?? null;
   const withTrends = Boolean(range.ms && firstEver !== null && firstEver <= previous);
@@ -796,6 +808,12 @@ export async function getMusicStats(env, rangeName, limit = 10) {
     // The very first scrobble, for the links to each year in review.
     firstEver,
     yearAgo: ago && yearAgoResult(agoSongs, ago),
+    discovered: withDiscovery ? (discoveredRows?.results ?? []).map((r) => ({
+      name: r.track, artist: r.artist, url: songUrl(r.artist, r.track, r.url), plays: r.plays, first: r.first,
+    })) : null,
+    forgotten: withDiscovery ? (forgottenRows?.results ?? []).map((r) => ({
+      name: r.track, artist: r.artist, url: songUrl(r.artist, r.track, r.url), plays: r.plays, last: r.last,
+    })) : null,
   };
 }
 
@@ -811,7 +829,7 @@ export async function getRecentListens(env, limit = 50) {
 // Local (Berlin) midnight on 1 January as UTC milliseconds: winter time, UTC+1.
 export const yearStart = (year) => Date.UTC(year, 0, 1) - 3_600_000;
 // Bump when the stored shape of a year review changes, so frozen past years are rebuilt once.
-const YEAR_REVIEW_VERSION = 1;
+const YEAR_REVIEW_VERSION = 2;
 const READ_YEAR_REVIEW = "SELECT data FROM year_reviews WHERE year = ?1 AND version = ?2";
 const WRITE_YEAR_REVIEW = "INSERT OR REPLACE INTO year_reviews (year, version, data, saved) VALUES (?1, ?2, ?3, ?4)";
 const IN_YEAR = "played >= ?1 AND played < ?2";
@@ -819,7 +837,7 @@ const DAY = `CAST(${LOCAL} / 86400000 AS INTEGER)`;
 const YEAR_TOTALS = `SELECT COUNT(*) AS plays, COALESCE(SUM(duration), 0) AS ms, COUNT(duration) AS timed, COUNT(DISTINCT lower(artist) || char(31) || lower(track)) AS songs, COUNT(DISTINCT lower(artist)) AS artists FROM listens WHERE ${IN_YEAR}`;
 const YEAR_TOP = `SELECT artist, track, url, COUNT(*) AS plays, MAX(played) AS last FROM listens WHERE ${IN_YEAR} GROUP BY lower(artist), lower(track) ORDER BY plays DESC, last DESC LIMIT ?3`;
 const YEAR_ARTISTS = STATS_ARTISTS.replace("WHERE played >= ?1", `WHERE ${IN_YEAR}`).replace("LIMIT ?2", "LIMIT ?3");
-const YEAR_DAYS = `SELECT ${DAY} AS day, COUNT(*) AS plays FROM listens WHERE ${IN_YEAR} GROUP BY day ORDER BY day`;
+const YEAR_DAYS = "SELECT hour / 24 AS day, SUM(plays) AS plays FROM play_hours WHERE hour >= ?1 AND hour < ?2 GROUP BY day ORDER BY day";
 const YEAR_HEAT = HEAT(IN_YEAR);
 // The song played most often on a single day.
 const YEAR_REPEAT = `SELECT artist, track, url, ${DAY} AS day, COUNT(*) AS plays, MAX(played) AS last FROM listens WHERE ${IN_YEAR} GROUP BY day, lower(artist), lower(track) ORDER BY plays DESC, last DESC LIMIT 1`;
@@ -860,11 +878,14 @@ export async function getYearReview(env, year, limit = 10) {
   }
   const from = yearStart(year);
   const to = yearStart(year + 1);
+  const fromHour = Math.floor(Date.UTC(year, 0, 1) / 3_600_000);
+  const toHour = Math.floor(Date.UTC(year + 1, 0, 1) / 3_600_000);
+  await ensureSchema(env);
   const [totals, songs, artists, days, hours, repeat, monthSongs, first, ever, voices, voiced, genres, genred, releaseYears, oldest] = await withTables(db, () => db.batch([
     db.prepare(YEAR_TOTALS).bind(from, to),
     db.prepare(YEAR_TOP).bind(from, to, limit),
     db.prepare(YEAR_ARTISTS).bind(from, to, limit),
-    db.prepare(YEAR_DAYS).bind(from, to),
+    db.prepare(YEAR_DAYS).bind(fromHour, toHour),
     db.prepare(YEAR_HEAT).bind(from, to),
     db.prepare(YEAR_REPEAT).bind(from, to),
     db.prepare(YEAR_MONTH_SONGS).bind(from, to),
@@ -884,6 +905,8 @@ export async function getYearReview(env, year, limit = 10) {
 
   const months = new Array(12).fill(0);
   const weekdays = new Array(7).fill(0);
+  const startDayNum = Math.floor(Date.UTC(year, 0, 1) / 86_400_000);
+  const calendar = new Array(Math.floor(Date.UTC(year + 1, 0, 1) / 86_400_000) - startDayNum).fill(0);
   let busiest = null;
   let streak = { length: 0, from: null, to: null };
   let run = 0;
@@ -892,6 +915,8 @@ export async function getYearReview(env, year, limit = 10) {
     const d = new Date(day * 86_400_000);
     months[d.getUTCMonth()] += plays;
     weekdays[(d.getUTCDay() + 6) % 7] += plays;
+    const calIdx = day - startDayNum;
+    if (calIdx >= 0 && calIdx < calendar.length) calendar[calIdx] = plays;
     if (!busiest || plays > busiest.plays) busiest = { day, plays };
     run = prev !== null && day === prev + 1 ? run + 1 : 1;
     if (run > streak.length) streak = { length: run, from: day - run + 1, to: day };
@@ -924,6 +949,7 @@ export async function getYearReview(env, year, limit = 10) {
     weekdays,
     hours: byHour,
     heatmap,
+    calendar,
     days: { active: days.results.length, span: Math.max(0, endDay - startDay + 1), streak, busiest },
     onRepeat: repeat.results[0] ? { ...song(repeat.results[0]), day: repeat.results[0].day, plays: repeat.results[0].plays } : null,
     first: first.results[0] ? { ...song(first.results[0]), played: first.results[0].played } : null,

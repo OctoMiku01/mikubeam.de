@@ -31,12 +31,92 @@ function inkFor(hex) {
   return lum > 0.45 ? "#07141a" : "#ffffff";
 }
 
-export function transitPage(c, { esc, jsonForScript }) {
+const STATION_BY_ID = new Map(transitData.stations.map((s) => [s.id, s]));
+const SIGN_BY_ID = new Map(transitData.signs.map((s) => [s.id, s]));
+const LINE_BY_ID = new Map(transitData.lines.map((l) => [l.id, l]));
+const LINES_BY_AREA = (() => {
+  const map = new Map();
+  for (const trip of transitData.trips) {
+    const line = LINE_BY_ID.get(trip.line);
+    if (!line) continue;
+    for (const stopId of trip.stops || []) {
+      let arr = map.get(stopId);
+      if (!arr) { arr = []; map.set(stopId, arr); }
+      if (!arr.includes(line)) arr.push(line);
+    }
+  }
+  return map;
+})();
+const cleanStopLabel = (name) => String(name || "").split(" (")[0].trim();
+
+function resolveEndpoint(id) {
+  if (!id || typeof id !== "string") return null;
+  const sign = SIGN_BY_ID.get(id);
+  if (sign) {
+    const area = STATION_BY_ID.get(sign.parent);
+    return { id: sign.id, areaId: sign.parent, label: cleanStopLabel(area?.name || sign.name) };
+  }
+  const station = STATION_BY_ID.get(id);
+  if (station) return { id: station.id, areaId: station.id, label: cleanStopLabel(station.name) };
+  return null;
+}
+
+// Dynamic OG/meta tags for shared /transit?from=…&to=… and /transit?stop=… deep links (0 D1 reads).
+function transitMeta(searchParams, siteName, { lineCount, areaCount, signCount }) {
+  const fallback = {
+    path: "/transit",
+    title: `GTA 6 Leonida Transit Map · ${siteName}`,
+    description: `Interactive GTA VI State of Leonida transit map, GTFS route planner & timetable simulation — ${lineCount} lines, ${areaCount} stop areas and ${signCount} street signs.`,
+  };
+  if (!searchParams) return fallback;
+
+  const from = resolveEndpoint(searchParams.get("from"));
+  const to = resolveEndpoint(searchParams.get("to"));
+  if (from && to && from.areaId !== to.areaId) {
+    const rawCrit = searchParams.get("crit");
+    const crit = ["fastest", "fewest", "cheapest"].includes(rawCrit) ? rawCrit : "fastest";
+    const route = computeTransitRoute(transitData, from.id, to.id, { criteria: crit });
+    if (route && route.legs?.length) {
+      const rideLines = route.legs
+        .filter((l) => l.type === "ride" && l.line)
+        .map((l) => l.line.short || l.line.id);
+      const xfers = route.transfers === 0 ? "direct" : `${route.transfers} ${route.transfers === 1 ? "transfer" : "transfers"}`;
+      const pathParams = new URLSearchParams({ from: from.id, to: to.id });
+      if (crit !== "fastest") pathParams.set("crit", crit);
+      const via = rideLines.length ? ` via ${rideLines.join(" → ")}` : "";
+      const fare = Number.isFinite(route.totalFare) && route.totalFare > 0 ? ` · $${route.totalFare}` : "";
+      return {
+        path: `/transit?${pathParams.toString()}`,
+        title: `${from.label} → ${to.label} · Leonida Transit · ${siteName}`,
+        description: `~${route.totalMin} min · ${xfers}${fare}${via} — GTA VI Leonida Transit Map.`,
+      };
+    }
+  }
+
+  const stop = resolveEndpoint(searchParams.get("stop"));
+  if (stop) {
+    const lines = (LINES_BY_AREA.get(stop.areaId) ?? []).map((l) => l.short || l.id);
+    const shown = lines.slice(0, 6);
+    const extra = lines.length > shown.length ? ` +${lines.length - shown.length} more` : "";
+    const lineText = shown.length ? `Lines: ${shown.join(", ")}${extra}. ` : "";
+    const pathParams = new URLSearchParams({ stop: stop.id });
+    return {
+      path: `/transit?${pathParams.toString()}`,
+      title: `${stop.label} · Leonida Transit · ${siteName}`,
+      description: `${lineText}Simulated departures & GTFS route planner on the GTA VI Leonida Transit Map.`,
+    };
+  }
+
+  return fallback;
+}
+
+export function transitPage(c, { esc, jsonForScript }, searchParams = null) {
   const siteName = c.meta?.title || c.name || "mikubeam.de";
   const areaCount = transitData.stations.length;
   const signCount = transitData.signCount || transitData.signs.length;
   const lineCount = transitData.lines.length;
   const src = transitData.source || { name: "GTA6transit.com", url: "https://gta6transit.com", version: "1.5" };
+  const meta = transitMeta(searchParams, siteName, { lineCount, areaCount, signCount });
 
   const siteThemes = (Array.isArray(c.themes) && c.themes.length ? c.themes : DEFAULT_SITE_THEMES)
     .filter((t) => t?.name && /^#[0-9a-f]{6}$/i.test(t.accent ?? ""));
@@ -53,9 +133,9 @@ export function transitPage(c, { esc, jsonForScript }) {
   };
 
   return {
-    path: "/transit",
-    title: `GTA 6 Leonida Transit Map · ${siteName}`,
-    description: `Interactive GTA VI State of Leonida transit map, GTFS route planner & timetable simulation — ${lineCount} lines, ${areaCount} stop areas and ${signCount} street signs.`,
+    path: meta.path,
+    title: meta.title,
+    description: meta.description,
     wide: true,
     lang: "en",
     style: TRANSIT_STYLES,

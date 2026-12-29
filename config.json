@@ -21,7 +21,11 @@
   "themes": [
     { "name": "Miku", "accent": "#39c5bb" },
     { "name": "Rin & Len", "accent": "#ffc81e" },
-    { "name": "Luka", "accent": "#ff7eb6" }
+    { "name": "Luka", "accent": "#ff7eb6" },
+    { "name": "Teto", "accent": "#e63946" },
+    { "name": "KAITO", "accent": "#3b82f6" },
+    { "name": "MEIKO", "accent": "#d94848" },
+    { "name": "GUMI", "accent": "#84cc16" }
   ],
   "easterEgg": true,
   "now": {
@@ -96,12 +100,6 @@
       "icon": "github"
     },
     {
-      "label": "GTA 6 Transit Map",
-      "description": "Interactive Leonida metro, rail, bus & ferry map with route planner",
-      "url": "/transit",
-      "icon": "train"
-    },
-    {
       "type": "header",
       "label": "Ports"
     },
@@ -124,10 +122,26 @@
       "icon": "github"
     },
     {
+      "type": "header",
+      "label": "On this site"
+    },
+    {
       "label": "All mods & downloads",
       "description": "Every mod with a download for each Minecraft version",
       "url": "/mods",
       "icon": "package"
+    },
+    {
+      "label": "VRChat / VPM",
+      "description": "Unity Editor tools for VRChat worlds via VCC",
+      "url": "/vpm",
+      "icon": "/icons/vrchat.svg"
+    },
+    {
+      "label": "GTA 6 Transit Map",
+      "description": "Interactive Leonida metro, rail, bus & ferry map with route planner",
+      "url": "/transit",
+      "icon": "train"
     },
     {
       "type": "header",
