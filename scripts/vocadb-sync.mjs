@@ -4,7 +4,7 @@
 // it ("Voices" on /music and the year in review), the year it came out ("Release years") and its
 // genres ("Genres"). The worker itself never asks VocaDB.
 //
-//   $env:SCROBBLE_TOKEN = "…"          (PowerShell; the same token as in the scrobbler apps)
+//   $env:MUSIC_ADMIN_TOKEN = "…"       (PowerShell; or stored via tools\set-admin-token.ps1)
 //   node scripts/vocadb-sync.mjs [--max 200] [--refresh] [--dry-run] [--url https://mikubeam.de]
 //
 // Each run takes the songs not looked up yet, most played first, at most --max (default 200), and
@@ -32,9 +32,9 @@ const site = String(flags.get("--url") ?? "https://mikubeam.de").replace(/\/+$/,
 const max = Math.max(1, Math.floor(Number(flags.get("--max") ?? 200)) || 200);
 const refresh = flags.has("--refresh");
 const dryRun = flags.has("--dry-run");
-const token = process.env.MUSIC_ADMIN_TOKEN || process.env.SCROBBLE_TOKEN;
+const token = process.env.MUSIC_ADMIN_TOKEN;
 if (!token) {
-  console.error("Set MUSIC_ADMIN_TOKEN (or SCROBBLE_TOKEN during migration) first.");
+  console.error("Set MUSIC_ADMIN_TOKEN first (or run tools\\set-admin-token.ps1).");
   process.exit(1);
 }
 const safeTerm = (s) => String(s ?? "").replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");

@@ -37,7 +37,7 @@ for (let i = 0; i < argv.length; i++) {
   else args.push(argv[i]);
 }
 const site = String(flags.get("--url") ?? "https://mikubeam.de").replace(/\/+$/, "");
-const token = process.env.MUSIC_ADMIN_TOKEN || process.env.SCROBBLE_TOKEN;
+const token = process.env.MUSIC_ADMIN_TOKEN;
 const safeTerm = (s) => String(s ?? "").replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
 const [command, ...rest] = args;
 

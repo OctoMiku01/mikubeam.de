@@ -24,7 +24,7 @@ import { linkRepo, validRepo } from "../src/github.js";
 import { qrSvg } from "../src/qr.js";
 import { fixCommand } from "../src/suspicious.js";
 import { COSMETIC_ID, cleanStatus, safeFortniteImage } from "../src/lobbybot.js";
-import { pageHeaders, plausibleFortniteWindow, safeDeployHookUrl, safeUrl } from "../src/worker.js";
+import worker, { pageHeaders, plausibleFortniteWindow, safeDeployHookUrl, safeUrl } from "../src/worker.js";
 import { summarize as summarizeDiscordLeader } from "../src/discord-leader.js";
 import { yearAgoField } from "../src/yearago.js";
 import { assertSafeSiteUrl } from "../scripts/lib/listens-core.mjs";
@@ -71,6 +71,7 @@ function mockDb() {
             let parsed;
             try { parsed = JSON.parse(prev); } catch { return null; }
             if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+            if (Number(parsed.count || 0) < 3) return null;
             if (now - Number(parsed.alerted || 0) < windowMs) return null;
             const next = JSON.stringify({ ...parsed, alerted: now });
             settings.set("setup-fail", next);
@@ -760,8 +761,22 @@ test("AUDIT-2026: cache-key validation, prototype-lookup guards, headers, and st
   assert.equal(plausibleFortniteWindow("CH-8-SEASON-1"), null);
   assert.equal(plausibleFortniteWindow("random-bust-123"), null);
   assert.equal(plausibleFortniteWindow("ch-8-season-" + "1".repeat(60)), null);
+  {
+    const db = mockDb();
+    const origPrepare = db.prepare.bind(db);
+    db.prepare = (sql) => {
+      if (/fortnite/i.test(sql)) throw new Error("Overlong window must be rejected before D1");
+      return origPrepare(sql);
+    };
+    const res = await worker.fetch(
+      new Request(`https://mikubeam.de/fortnite/card.png?window=ch-8-season-${"1".repeat(60)}`),
+      { DB: db },
+      { waitUntil() {} },
+    );
+    assert.equal(res.status, 404);
+  }
 
-  // Admin blocklist accepts 100 Japanese entries (>16 KB URL-encoded)
+  // Admin blocklist accepts 100 Japanese entries (>16 KB URL-encoded) and rejects >256 KB chunked streams with 413
   {
     const db = mockDb();
     const token = "valid-session-token-for-blocklist-test";
@@ -786,6 +801,38 @@ test("AUDIT-2026: cache-key validation, prototype-lookup guards, headers, and st
     assert.equal(res.status, 303);
     const saved = JSON.parse(db.settings.get("site"));
     assert.equal(saved.blockSongs.length, 100);
+
+    // Chunked / no Content-Length form body exceeding 256 KB is rejected with 413
+    const oversizedStream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("games=&songs=" + "a".repeat(260 * 1024)));
+        controller.close();
+      },
+    });
+    const tooBigForm = await handleAuth(new Request("https://mikubeam.de/admin/blocklist", {
+      method: "POST",
+      duplex: "half",
+      headers: {
+        origin: "https://mikubeam.de",
+        "sec-fetch-site": "same-origin",
+        cookie: `__Host-mb_session=${token}`,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body: oversizedStream,
+    }), { DB: db }, null, { config: {} });
+    assert.equal(tooBigForm.status, 413);
+
+    // Oversized JSON body returns 413 (not 400)
+    const tooBigJson = await handleAuth(new Request("https://mikubeam.de/auth/setup", {
+      method: "POST",
+      headers: {
+        origin: "https://mikubeam.de",
+        "sec-fetch-site": "same-origin",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ secret: "x".repeat(20 * 1024) }),
+    }), { DB: db, AUTH_SETUP_TOKEN: "0123456789abcdef0123456789abcdef" }, null, { config: {} });
+    assert.equal(tooBigJson.status, 413);
   }
 
   // Setup secret Discord alert updates $.alerted atomically without clobbering $.count
@@ -864,6 +911,8 @@ test("AUDIT-2026: cache-key validation, prototype-lookup guards, headers, and st
   );
   assert.equal(safeDeployHookUrl("https://evil.example/client/v4/workers/builds/deploy_hooks/abc"), null);
   assert.equal(safeDeployHookUrl("https://api.cloudflare.com/client/v4/workers/builds/deploy_hooks/abc/"), null);
+  assert.equal(safeDeployHookUrl("https://api.cloudflare.com/client/v4/workers/builds/deploy_hooks/abc?x=1"), null);
+  assert.equal(safeDeployHookUrl("https://api.cloudflare.com/client/v4/workers/builds/deploy_hooks/abc#frag"), null);
   assert.equal(safeDeployHookUrl("http://api.cloudflare.com/client/v4/workers/builds/deploy_hooks/abc"), null);
 
   // Setup secret recovers cleanly when stored setup-fail value is malformed JSON

@@ -720,7 +720,8 @@ async function checkSetupSecret(env, url, secret, ctx) {
          SET value = json_set(value, '$.alerted', ?1)
          WHERE key = 'setup-fail'
            AND CASE WHEN json_valid(value) AND json_type(value) = 'object'
-             THEN (?1 - COALESCE(CAST(json_extract(value, '$.alerted') AS INTEGER), 0)) >= ?2
+             THEN COALESCE(CAST(json_extract(value, '$.count') AS INTEGER), 0) >= 3
+               AND (?1 - COALESCE(CAST(json_extract(value, '$.alerted') AS INTEGER), 0)) >= ?2
              ELSE 0 END
          RETURNING value`
       ).bind(now, SETUP_WINDOW_MS).first("value")).catch(() => null);
@@ -1010,10 +1011,38 @@ export async function serveIcon(pathname, env, ctx) {
 export const isAuthPath = (pathname) =>
   pathname === "/login" || pathname.startsWith("/login/") || pathname.startsWith("/auth/") || pathname === "/admin" || pathname.startsWith("/admin/");
 
+async function readBoundedBytes(request, maxBytes) {
+  if (Number(request.headers.get("content-length") || 0) > maxBytes) fail("Anfrage zu groß.", 413);
+  if (!request.body) return new Uint8Array(0);
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        fail("Anfrage zu groß.", 413);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
 async function readJson(request, maxBytes = MAX_BODY) {
-  if (Number(request.headers.get("content-length") || 0) > maxBytes) fail("Anfrage zu groß.");
-  const text = await request.text();
-  if (text.length > maxBytes) fail("Anfrage zu groß.");
+  const bytes = await readBoundedBytes(request, maxBytes);
+  const text = decoder.decode(bytes);
   let parsed;
   try {
     parsed = text ? JSON.parse(text) : {};
@@ -1266,10 +1295,10 @@ export async function handleAuth(request, env, ctx, ui) {
     if (pathname.startsWith("/admin/")) {
       const session = await getSession(request, env, ctx);
       if (!session) return redirect(`/login?next=${encodeURIComponent("/admin")}`);
-      if (Number(request.headers.get("content-length") || 0) > MAX_ADMIN_BODY) fail("Anfrage zu groß.", 413);
+      const rawBody = await readBoundedBytes(request, MAX_ADMIN_BODY);
       let form;
       try {
-        form = await request.formData();
+        form = await new Response(rawBody, { headers: { "content-type": request.headers.get("content-type") || "" } }).formData();
       } catch {
         fail("Ungültige Formulardaten.");
       }

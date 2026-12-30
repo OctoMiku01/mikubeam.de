@@ -149,7 +149,7 @@ const worker = {
     }
     // The Fortnite link preview image (season stats), see fortniteCardResponse.
     if (pathname === "/fortnite/card.png") {
-      return fortniteCardResponse(env, ctx, origin, (searchParams.get("window") || "").slice(0, 60), access);
+      return fortniteCardResponse(env, ctx, origin, searchParams.get("window") || "", access);
     }
     // The Music link preview image (listening stats / year in review), see musicCardResponse.
     if (pathname === "/music/card.png") {
@@ -1747,7 +1747,7 @@ const REBUILD_GAP_MS = 7 * 24 * 60 * 60 * 1000;
 export function safeDeployHookUrl(raw) {
   try {
     const u = new URL(String(raw ?? "").trim());
-    if (u.protocol !== "https:" || u.port !== "" || u.username || u.password) return null;
+    if (u.protocol !== "https:" || u.port !== "" || u.username || u.password || u.search || u.hash) return null;
     if (u.hostname !== "api.cloudflare.com") return null;
     if (!/^\/client\/v4\/(?:workers\/builds|pages\/webhooks)\/deploy_hooks\/[\w-]+$/.test(u.pathname)) return null;
     return u.href;

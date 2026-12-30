@@ -3,7 +3,7 @@
 // so keep these backups somewhere safe (e.g. Google Drive). A backup can be put back with
 // scripts/import-lastfm.mjs, which reads these files too; songs already there are skipped.
 //
-//   $env:SCROBBLE_TOKEN = "…"          (PowerShell; the same token as in the scrobbler apps)
+//   $env:MUSIC_ADMIN_TOKEN = "…"       (PowerShell; or stored via tools\set-admin-token.ps1)
 //   node scripts/backup-listens.mjs [--out listens-2026-12-02.json] [--url https://mikubeam.de]
 //
 // The file is a JSON array of listens in ListenBrainz's format, oldest first, one per line:
@@ -23,9 +23,9 @@ const option = (name, fallback) => {
 };
 const site = assertSafeSiteUrl(option("--url", "https://mikubeam.de"));
 const out = option("--out", `listens-${new Date().toISOString().slice(0, 10)}.json`);
-const token = process.env.MUSIC_ADMIN_TOKEN || process.env.SCROBBLE_TOKEN;
+const token = process.env.MUSIC_ADMIN_TOKEN;
 if (!token) {
-  console.error("Set MUSIC_ADMIN_TOKEN (or SCROBBLE_TOKEN during migration) first.");
+  console.error("Set MUSIC_ADMIN_TOKEN first (or run tools\\set-admin-token.ps1).");
   process.exit(1);
 }
 

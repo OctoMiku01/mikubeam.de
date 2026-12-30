@@ -3,7 +3,7 @@
 // scripts/vocadb-sync.mjs didn't find on VocaDB, search with rename and delete, the list of
 // corrections, and cleaning the whole history.
 //
-//   $env:SCROBBLE_TOKEN = "…"          (PowerShell; the same token as in the scrobbler apps)
+//   $env:MUSIC_ADMIN_TOKEN = "…"       (PowerShell; or stored via tools\set-admin-token.ps1)
 //   node scripts/fix-ui.mjs [--url https://mikubeam.de] [--port 5178] [--no-open]
 //
 // The token stays in this process: the page only talks to the small JSON endpoints below, which
@@ -29,9 +29,9 @@ for (let i = 0; i < argv.length; i++) {
 }
 const site = String(flags.get("--url") ?? "https://mikubeam.de").replace(/\/+$/, "");
 const port = Number(flags.get("--port") ?? 5178);
-const token = process.env.MUSIC_ADMIN_TOKEN || process.env.SCROBBLE_TOKEN;
+const token = process.env.MUSIC_ADMIN_TOKEN;
 if (!token) {
-  console.error("Set MUSIC_ADMIN_TOKEN (or SCROBBLE_TOKEN during migration) first, e.g. in PowerShell:");
+  console.error("Set MUSIC_ADMIN_TOKEN first (or run tools\\set-admin-token.ps1), e.g. in PowerShell:");
   console.error('  $env:MUSIC_ADMIN_TOKEN = "…"; node scripts/fix-ui.mjs');
   process.exit(1);
 }
