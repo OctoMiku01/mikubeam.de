@@ -74,9 +74,14 @@ const COVER_RULES = [
 ];
 const matchesCoverRules = (url, rules) => {
   try {
-    const u = new URL(url);
+    const raw = String(url ?? "");
+    if (/%2e|%2f|%5c/i.test(raw)) return false;
+    const u = new URL(raw);
     if (u.protocol !== "https:" || u.port !== "" || u.username || u.password) return false;
-    return rules.some((r) => r.host.test(u.hostname) && r.path.test(u.pathname));
+    const rule = rules.find((r) => r.host.test(u.hostname) && r.path.test(u.pathname));
+    if (!rule) return false;
+    if (u.search && !/^\?size=\d{2,4}$/.test(u.search)) return false;
+    return true;
   } catch {
     return false;
   }
@@ -173,9 +178,13 @@ async function youtubeCover(artist, name, env) {
   try {
     const params = new URLSearchParams({
       part: "snippet", type: "video", videoCategoryId: "10", maxResults: "5",
-      q: `${artist} ${name}`, key: env.YOUTUBE_API_KEY,
+      q: `${artist} ${name}`,
     });
-    const res = await fetch(`https://www.googleapis.com/youtube/v3/search?${params}`, { signal: AbortSignal.timeout(5000) });
+    const res = await fetch(`https://www.googleapis.com/youtube/v3/search?${params}`, {
+      headers: { "x-goog-api-key": env.YOUTUBE_API_KEY },
+      redirect: "manual",
+      signal: AbortSignal.timeout(5000),
+    });
     if (!res.ok) {
       // Quota used up: leave YouTube alone until it resets instead of asking on every visit.
       const reason = (await res.json().catch(() => null))?.error?.errors?.[0]?.reason ?? "";
@@ -387,7 +396,7 @@ async function pageCovers(env, ctx, songs) {
 // { range, stats, recent, nowPlaying } for the /music page, with covers; null if not set up.
 export async function getMusicPage(config, env, ctx, rangeName) {
   if (!config.now?.music || !env.DB) return null;
-  const range = RANGES[rangeName] ? rangeName : "week";
+  const range = Object.hasOwn(RANGES, rangeName) ? rangeName : "week";
   try {
     const [stats, recent, current] = await Promise.all([
       cached(`music-stats3-${range}`, STATS_TTL_S[range], () => getMusicStats(env, range)),
@@ -575,12 +584,27 @@ export async function serveCover(src) {
     return new Response("Not Found", { status: 404 });
   }
   const mime = (res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
-  const len = Number(res.headers.get("content-length") || 0);
-  if (!res.ok || !SAFE_COVER_TYPES.has(mime) || len > MAX_COVER_BYTES) {
+  const rawLen = res.headers.get("content-length");
+  const len = rawLen == null ? 0 : Number(rawLen);
+  if (!res.ok || !SAFE_COVER_TYPES.has(mime) || !Number.isFinite(len) || len < 0 || len > MAX_COVER_BYTES) {
     res.body?.cancel?.().catch(() => {});
     return new Response("Not Found", { status: 404 });
   }
-  return new Response(res.body, {
+  let body = res.body;
+  if (body && typeof TransformStream === "function") {
+    let seen = 0;
+    body = body.pipeThrough(new TransformStream({
+      transform(chunk, controller) {
+        seen += chunk?.byteLength ?? chunk?.length ?? 0;
+        if (seen > MAX_COVER_BYTES) {
+          controller.error(new Error("cover too large"));
+          return;
+        }
+        controller.enqueue(chunk);
+      },
+    }));
+  }
+  return new Response(body, {
     headers: {
       "content-type": mime,
       "cache-control": "public, max-age=604800",

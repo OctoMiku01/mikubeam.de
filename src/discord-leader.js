@@ -27,7 +27,7 @@ async function withTable(db, query) {
 export function summarize(rows, now, selfRole = null) {
   const active = [];
   for (const row of rows ?? []) {
-    const prio = PRIORITIES[row.role];
+    const prio = Object.hasOwn(PRIORITIES, row.role) ? PRIORITIES[row.role] : 0;
     if (!prio || !row.active) continue;
     const ageMs = Math.max(0, now - row.updated);
     if (ageMs > STALE_MS) continue;
@@ -57,7 +57,7 @@ export async function updateDiscordLeader(request, env, fromDesktopProgram) {
     return new Response("Bad Request", { status: 400 });
   }
   const role = typeof body?.role === "string" ? body.role.trim().toLowerCase() : "";
-  if (!PRIORITIES[role]) return new Response("Bad Request", { status: 400 });
+  if (!Object.hasOwn(PRIORITIES, role)) return new Response("Bad Request", { status: 400 });
   const active = body?.active === true ? 1 : 0;
   const now = Date.now();
   await withTable(env.DB, () => env.DB.prepare(UPSERT).bind(role, now, active).run());
@@ -72,7 +72,7 @@ export async function getDiscordLeader(request, env, fromDesktopProgram) {
   const selfRole = (new URL(request.url).searchParams.get("role") || "").trim().toLowerCase() || null;
   const now = Date.now();
   const { results } = await withTable(env.DB, () => env.DB.prepare(READ_ALL).all());
-  return Response.json(summarize(results, now, selfRole && PRIORITIES[selfRole] ? selfRole : null), {
+  return Response.json(summarize(results, now, selfRole && Object.hasOwn(PRIORITIES, selfRole) ? selfRole : null), {
     headers: { "cache-control": "no-store" },
   });
 }

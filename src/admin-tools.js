@@ -69,7 +69,7 @@ export function coversPage(ui, { q, results, missing, missingTotal, notice, erro
     ${back(ui, anim, "/admin", "Verwaltung")}
     <h1${anim()}>Cover</h1>
     <div class="auth"${anim()}>
-      ${NOTICES[notice] ? `<p class="notice">${NOTICES[notice]}</p>` : ERRORS[error] ? `<p class="notice bad">${ERRORS[error]}</p>` : ""}
+      ${Object.hasOwn(NOTICES, notice) ? `<p class="notice">${NOTICES[notice]}</p>` : Object.hasOwn(ERRORS, error) ? `<p class="notice bad">${ERRORS[error]}</p>` : ""}
       <section class="auth-card">
         <h2>Song suchen</h2>
         <form class="search-row" method="get" action="/admin/covers">

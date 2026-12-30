@@ -68,7 +68,9 @@ const text = (value, max = 128) => {
 
 export function iconUrl(value) {
   try {
-    const u = new URL(String(value));
+    const raw = String(value ?? "");
+    if (/%2e|%2f|%5c/i.test(raw)) return null;
+    const u = new URL(raw);
     if (u.protocol !== "https:" || u.port !== "" || u.username || u.password) return null;
     if (!ICON_HOSTS.has(u.hostname) || !/^\/(?:app-icons|app-assets)\//.test(u.pathname)) return null;
     return u.href;

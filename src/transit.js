@@ -61,6 +61,17 @@ function resolveEndpoint(id) {
   return null;
 }
 
+const ROUTE_META_CACHE = new Map();
+const ROUTE_META_MAX = 256;
+function cachedRoute(fromAreaId, toAreaId, fromId, toId, crit) {
+  const key = `${fromAreaId}|${toAreaId}|${crit}`;
+  if (ROUTE_META_CACHE.has(key)) return ROUTE_META_CACHE.get(key);
+  const route = computeTransitRoute(transitData, fromId, toId, { criteria: crit });
+  if (ROUTE_META_CACHE.size >= ROUTE_META_MAX) ROUTE_META_CACHE.delete(ROUTE_META_CACHE.keys().next().value);
+  ROUTE_META_CACHE.set(key, route);
+  return route;
+}
+
 // Dynamic OG/meta tags for shared /transit?from=…&to=… and /transit?stop=… deep links (0 D1 reads).
 function transitMeta(searchParams, siteName, { lineCount, areaCount, signCount }) {
   const fallback = {
@@ -75,7 +86,7 @@ function transitMeta(searchParams, siteName, { lineCount, areaCount, signCount }
   if (from && to && from.areaId !== to.areaId) {
     const rawCrit = searchParams.get("crit");
     const crit = ["fastest", "fewest", "cheapest"].includes(rawCrit) ? rawCrit : "fastest";
-    const route = computeTransitRoute(transitData, from.id, to.id, { criteria: crit });
+    const route = cachedRoute(from.areaId, to.areaId, from.id, to.id, crit);
     if (route && route.legs?.length) {
       const rideLines = route.legs
         .filter((l) => l.type === "ride" && l.line)

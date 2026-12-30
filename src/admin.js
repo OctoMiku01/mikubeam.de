@@ -283,7 +283,7 @@ export function adminPage(ui, { settings, passkeys, sessions, current, notice, e
   const { esc } = ui;
   const check = (name, value, checked, label, hint) =>
     `<label class="check"><input type="checkbox" name="${name}" value="${esc(value)}"${checked ? " checked" : ""}><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ""}</span></label>`;
-  const flash = NOTICES[notice] ? `<p class="notice">${NOTICES[notice]}</p>` : ERRORS[error] ? `<p class="notice bad">${ERRORS[error]}</p>` : "";
+  const flash = Object.hasOwn(NOTICES, notice) ? `<p class="notice">${NOTICES[notice]}</p>` : Object.hasOwn(ERRORS, error) ? `<p class="notice bad">${ERRORS[error]}</p>` : "";
   const onlyOne = passkeys.length <= 1;
   const paused = settings.pauseUntil > Date.now();
   return page(ui, {

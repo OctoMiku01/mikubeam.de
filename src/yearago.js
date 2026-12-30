@@ -78,5 +78,11 @@ export function yearAgoField(ago, { name, plays }) {
   if (!ago?.plays) return null;
   const lines = [`${ago.label} · **${plays(ago.plays)}**`];
   ago.songs.forEach((s, i) => lines.push(`${i + 1}. **${name(s.name)}** – ${name(s.artist)} (${s.plays})`));
-  return { name: "📅 A year ago", value: lines.join("\n") };
+  let value = "";
+  for (const line of lines) {
+    const next = value ? `${value}\n${line}` : line;
+    if (next.length > 1024) break;
+    value = next;
+  }
+  return { name: "📅 A year ago", value: value || lines[0].slice(0, 1024) };
 }

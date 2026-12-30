@@ -45,7 +45,7 @@ export function webhookUrl(env) {
   try {
     const url = new URL(env.DISCORD_WEBHOOK_URL ?? "");
     const host = url.hostname === "discord.com" || url.hostname === "discordapp.com";
-    return url.protocol === "https:" && host && url.pathname.startsWith("/api/webhooks/") ? url.href : null;
+    return url.protocol === "https:" && url.port === "" && !url.username && !url.password && host && /^\/api\/webhooks\/\d+\/[\w-]+$/.test(url.pathname) ? url.href : null;
   } catch {
     return null;
   }
@@ -74,8 +74,10 @@ export async function postToDiscord(url, message, label = "Scrobble watchdog") {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ ...body, username: "mikubeam.de", allowed_mentions: { parse: [] } }),
+    redirect: "manual",
     signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
   });
+  res.body?.cancel?.().catch(() => {});
   if (!res.ok) console.warn(`${label}: Discord answered ${res.status}`);
   return res.ok;
 }

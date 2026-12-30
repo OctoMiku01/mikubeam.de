@@ -237,8 +237,13 @@ function archiveEntry(season, name, ended, archive, started = null) {
 
 const apiGet = (env, path) => fetch(`${BASE}${path}`, {
   headers: { authorization: env.FORTNITE_API_KEY, "user-agent": "mikubeam.de" },
+  redirect: "manual",
   signal: AbortSignal.timeout(8000),
-}).then((res) => (res.ok ? res.json() : null));
+}).then((res) => {
+  if (res.ok) return res.json();
+  res.body?.cancel?.().catch(() => {});
+  return null;
+});
 
 // The season number from the game version, or null when the call fails.
 async function seasonKeyNow(env) {
@@ -267,6 +272,7 @@ async function callApi(env, name, accountType, timeWindow) {
   const url = `${API}?${new URLSearchParams({ name, accountType, timeWindow })}`;
   const res = await fetch(url, {
     headers: { authorization: env.FORTNITE_API_KEY, "user-agent": "mikubeam.de" },
+    redirect: "manual",
     signal: AbortSignal.timeout(8000),
   });
   const body = await res.json().catch(() => null);

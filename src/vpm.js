@@ -11,6 +11,15 @@ const KEEP_S = 7 * 24 * 60 * 60;
 const FETCH_TIMEOUT_MS = 3500;
 const CACHE_KEY = "https://cache.mikubeam.internal/vpm/v1/index";
 
+function safeHttpsUrl(value) {
+  try {
+    const u = new URL(String(value ?? "").trim());
+    return u.protocol === "https:" ? u.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 function safeHttpUrl(value) {
   try {
     const u = new URL(String(value ?? "").trim());
@@ -19,6 +28,11 @@ function safeHttpUrl(value) {
     return null;
   }
 }
+
+const MAX_VPM_BYTES = 512 * 1024;
+const MAX_VPM_PACKAGES = 100;
+const MAX_VPM_VERSIONS = 100;
+const MAX_VPM_DEPS = 32;
 
 // Strict vcc:// deep link builder so safeUrl() stays restricted to standard web schemes.
 export function vccAddRepoUrl(listingUrl = VPM_LISTING_URL) {
@@ -71,10 +85,11 @@ export function parseVpmIndex(raw) {
   const rawPackages = raw.packages && typeof raw.packages === "object" ? raw.packages : {};
   const packages = [];
 
-  for (const [pkgId, entry] of Object.entries(rawPackages)) {
+  for (const [pkgId, entry] of Object.entries(rawPackages).slice(0, MAX_VPM_PACKAGES)) {
     const versionsObj = entry?.versions && typeof entry.versions === "object" ? entry.versions : null;
     if (!versionsObj) continue;
     const versions = Object.values(versionsObj)
+      .slice(0, MAX_VPM_VERSIONS)
       .filter((v) => v && typeof v === "object" && v.version)
       .sort((a, b) => compareSemver(b.version, a.version));
     if (!versions.length) continue;
@@ -86,6 +101,7 @@ export function parseVpmIndex(raw) {
     const deps = latest.vpmDependencies && typeof latest.vpmDependencies === "object"
       ? Object.entries(latest.vpmDependencies)
         .filter(([k, v]) => k && v)
+        .slice(0, MAX_VPM_DEPS)
         .map(([name, range]) => ({ name: cleanText(name, 120), range: cleanText(range, 60) }))
       : [];
 
@@ -100,7 +116,7 @@ export function parseVpmIndex(raw) {
       version: cleanText(latest.version, 60),
       unity: cleanText(latest.unity, 30),
       license: cleanText(latest.license, 40),
-      url: safeHttpUrl(latest.url),
+      url: safeHttpsUrl(latest.url),
       documentationUrl: safeHttpUrl(latest.documentationUrl),
       changelogUrl: safeHttpUrl(latest.changelogUrl),
       licensesUrl: safeHttpUrl(latest.licensesUrl),
@@ -108,7 +124,7 @@ export function parseVpmIndex(raw) {
       dependencies: deps,
       versions: versions.slice(0, 5).map((v) => ({
         version: cleanText(v.version, 60),
-        url: safeHttpUrl(v.url),
+        url: safeHttpsUrl(v.url),
       })),
     });
   }
@@ -127,10 +143,21 @@ export function parseVpmIndex(raw) {
 async function fetchVpmListing() {
   const res = await fetch(VPM_LISTING_URL, {
     headers: { accept: "application/json", "user-agent": "mikubeam.de" },
+    redirect: "manual",
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const parsed = parseVpmIndex(await res.json());
+  if (!res.ok) {
+    res.body?.cancel?.().catch(() => {});
+    throw new Error(`HTTP ${res.status}`);
+  }
+  const len = Number(res.headers.get("content-length") || 0);
+  if (len > MAX_VPM_BYTES) {
+    res.body?.cancel?.().catch(() => {});
+    throw new Error("VPM listing too large");
+  }
+  const text = await res.text();
+  if (text.length > MAX_VPM_BYTES) throw new Error("VPM listing too large");
+  const parsed = parseVpmIndex(JSON.parse(text));
   if (!parsed) throw new Error("Invalid VPM listing");
   return parsed;
 }

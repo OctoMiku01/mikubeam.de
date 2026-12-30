@@ -86,8 +86,6 @@ const worker = {
       if (request.method === "POST") return updateDiscordLeader(request, env, fromDesktopProgram);
       if (request.method === "GET") return getDiscordLeader(request, env, fromDesktopProgram);
     }
-    if (pathname.startsWith("/watching/")) return serveThumb(pathname, env, ctx);
-    if (pathname.startsWith("/icon/")) return serveIcon(pathname, env, ctx);
     // EXPERIMENT: the lobby bot program's WebSocket (lobbybot.js).
     if (pathname === "/api/lobbybot") return lobbybotSocket(request, env);
     // Songs from the owner's scrobbler apps (ListenBrainz API). A new song's cover is looked up
@@ -107,30 +105,47 @@ const worker = {
       if (raw.length > 4096) return new Response("Payload Too Large", { status: 413 });
       let body = null;
       try { body = JSON.parse(raw); } catch {}
-      const artist = String(body?.artist ?? "").slice(0, 200);
-      const track = String(body?.track ?? "").slice(0, 200);
-      const url = String(body?.url ?? "").slice(0, 1000);
+      const cleanStr = (v, max) => String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max);
+      const artist = cleanStr(body?.artist, 200);
+      const track = cleanStr(body?.track, 200);
+      const url = cleanStr(body?.url, 1000);
       if (!artist || !track || !url) return new Response("Bad Request", { status: 400 });
       const kept = await rememberCover(artist, track, url, env).catch((err) => {
         console.warn(`Remember cover: ${err.message}`);
         return false;
       });
-      return Response.json({ kept }, { headers: { "cache-control": "no-store" } });
+      return Response.json({ kept }, { headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
     }
     if (request.method !== "GET" && request.method !== "HEAD") {
-      return new Response("Method Not Allowed", { status: 405 });
+      return new Response("Method Not Allowed", { status: 405, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff", "x-frame-options": "DENY" } });
     }
+    if (pathname.startsWith("/watching/")) return serveThumb(pathname, env, ctx);
+    if (pathname.startsWith("/icon/")) return serveIcon(pathname, env, ctx);
     // The recent matches as an HTML fragment for the auto-refresh switch on /fortnite (one row read).
     if (pathname === "/fortnite/recent") {
       const fn = await getFortnite(config, env);
       return new Response(renderRecentList(fn?.recent, () => "", fn?.infinite, fn?.runsOn === false), {
-        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" },
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "DENY",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+        },
       });
     }
     // The archived seasons, for the build script that draws the year images (scripts/fortnite-years.mjs).
     if (pathname === "/fortnite/archive.json") {
       const fn = await getFortnite(config, env);
-      return Response.json({ archive: fn?.archive ?? [] }, { headers: { "cache-control": "public, max-age=300" } });
+      return Response.json({ archive: fn?.archive ?? [] }, {
+        headers: {
+          "cache-control": "public, max-age=300",
+          vary: "Cookie",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "DENY",
+        },
+      });
     }
     // The Fortnite link preview image (season stats), see fortniteCardResponse.
     if (pathname === "/fortnite/card.png") {
@@ -214,7 +229,10 @@ const worker = {
         headers: {
           "content-type": "application/atom+xml; charset=utf-8",
           "cache-control": "public, max-age=600",
+          vary: "Cookie",
           "x-content-type-options": "nosniff",
+          "x-frame-options": "DENY",
+          "content-security-policy": "default-src 'none'; sandbox",
         },
       });
     }
@@ -225,6 +243,9 @@ const worker = {
           "content-type": "text/html; charset=utf-8",
           "cache-control": "no-store",
           "x-content-type-options": "nosniff",
+          "x-frame-options": "DENY",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
         },
       });
     }
@@ -240,10 +261,11 @@ const worker = {
         // The program asks for the song playing right now; its video (if any) gives the thumbnail.
         const current = await getMusic(env).catch(() => null);
         const video = current?.artist === artist && current?.name === track ? videoId(current.url) : null;
-        return Response.json(await lookupCover(artist, track, env, video), { headers: { "cache-control": "no-store" } });
+        return Response.json(await lookupCover(artist, track, env, video), { headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
       } catch (err) {
+        console.warn(`API cover: ${err.message}`);
         // Search failed for now (not "no cover"): the program falls back to its own search.
-        return new Response(`Cover search failed: ${err.message}`, { status: 502 });
+        return new Response("Cover search failed", { status: 502, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
       }
     }
     // The current song for the desktop program's Discord status (same token as /api/presence).
@@ -266,7 +288,7 @@ const worker = {
       return Response.redirect(`${origin}/favicon.png`, 301);
     }
     // Static files from public/ never reach the worker, so anything else is a 404.
-    return new Response("Not Found", { status: 404 });
+    return new Response("Not Found", { status: 404, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff", "x-frame-options": "DENY" } });
   },
 };
 
@@ -274,63 +296,79 @@ const worker = {
 // Visitors without the session cookie cost nothing extra here: the settings are cached per worker
 // instance and the session is only looked up when the cookie is there.
 async function serve(request, env, ctx) {
-  const url = new URL(request.url);
-  if (isAuthPath(url.pathname)) {
-    return handleAuth(request, env, ctx, {
-      config,
-      esc,
-      renderIcon,
-      renderFooter,
-      render: (page, { status = 200 } = {}) => htmlResponse(config, url.origin, page, {
-        status,
-        admin: true,
-        imgSrc: page.path === "/admin/lobbybot"
-          ? "'self' data: https://fortnite-api.com"
-          : page.path === "/admin/links"
-            ? "'self' data: https:"
-            : "'self' data:",
-      }),
+  try {
+    const url = new URL(request.url);
+    if (isAuthPath(url.pathname)) {
+      return await handleAuth(request, env, ctx, {
+        config,
+        esc,
+        renderIcon,
+        renderFooter,
+        render: (page, { status = 200 } = {}) => htmlResponse(config, url.origin, page, {
+          status,
+          admin: true,
+          imgSrc: page.path === "/admin/lobbybot"
+            ? "'self' data: https://fortnite-api.com"
+            : page.path === "/admin/links"
+              ? "'self' data: https:"
+              : "'self' data:",
+        }),
+      });
+    }
+    const area = areaOf(url.pathname);
+    let session = null;
+    let settings = null;
+    let locked = false;
+    if (area !== "api" && area !== "public") {
+      [settings, session] = await Promise.all([getSettings(env), getSession(request, env, ctx)]);
+      // Settings unreadable (database trouble, nothing cached): don't guess, a private site would go public.
+      if (!settings && !session) {
+        return new Response("Temporarily unavailable", {
+          status: 503,
+          headers: { "retry-after": "30", "cache-control": "no-store", "x-content-type-options": "nosniff", "x-frame-options": "DENY" },
+        });
+      }
+      locked = !!settings && needsLogin(settings, area);
+      // Covers set by hand on /admin/covers change this, so cached covers are looked up again.
+      if (settings) setCoverEpoch(settings.coverEpoch);
+      if (locked && !session) {
+        const page = (request.method === "GET" || request.method === "HEAD")
+          && !["/now", "/cover", "/feed.xml", "/fortnite/recent", "/fortnite/card.png", "/fortnite/archive.json", "/music/card.png"].includes(url.pathname)
+          && !url.pathname.startsWith("/watching/")
+          && !url.pathname.startsWith("/icon/");
+        return page
+          ? new Response(null, { status: 302, headers: { location: `/login?next=${encodeURIComponent(safeNext(url.pathname + url.search, "/"))}`, "cache-control": "no-store", "x-content-type-options": "nosniff", "x-frame-options": "DENY" } })
+          : new Response("Login required", { status: 401, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff", "x-frame-options": "DENY" } });
+      }
+    }
+    // Visitors: hidden boxes and the owner's privacy choices for the "right now" box (auth.js).
+    const res = await worker.route(request, env, ctx, {
+      session,
+      locked,
+      hidden: session ? [] : settings?.hidden ?? [],
+      filter: session ? null : visitorFilter(settings),
+      notice: activeNotice(settings),
+    });
+    // A page the owner opens counts as activity for the 5-minute Fortnite checks (fortnite.js).
+    if (session && request.headers.get("sec-fetch-mode") === "navigate") ctx.waitUntil(touchFortniteLive(env));
+    if (!session && !locked) return res;
+    // Personal or protected: no shared or later reuse of the response.
+    const out = new Response(res.body, res);
+    out.headers.set("cache-control", "private, no-store");
+    if (!session || !(out.headers.get("content-type") || "").startsWith("text/html")) return out;
+    // Logged in: a small link to /admin in the top left corner of every page.
+    return new HTMLRewriter().on("body", {
+      element(body) {
+        body.append('<a class="admin-chip" href="/admin" title="Verwaltung">Admin</a>', { html: true });
+      },
+    }).transform(out);
+  } catch (err) {
+    console.error(`Unhandled error: ${err?.message || err}`);
+    return new Response("Internal Server Error", {
+      status: 500,
+      headers: { "cache-control": "no-store", "x-content-type-options": "nosniff", "x-frame-options": "DENY" },
     });
   }
-  const area = areaOf(url.pathname);
-  let session = null;
-  let settings = null;
-  let locked = false;
-  if (area !== "api" && area !== "public") {
-    [settings, session] = await Promise.all([getSettings(env), getSession(request, env, ctx)]);
-    // Settings unreadable (database trouble, nothing cached): don't guess, a private site would go public.
-    if (!settings && !session) return new Response("Temporarily unavailable", { status: 503, headers: { "retry-after": "30", "cache-control": "no-store" } });
-    locked = !!settings && needsLogin(settings, area);
-    // Covers set by hand on /admin/covers change this, so cached covers are looked up again.
-    if (settings) setCoverEpoch(settings.coverEpoch);
-    if (locked && !session) {
-      const page = (request.method === "GET" || request.method === "HEAD") && !["/now", "/cover", "/feed.xml", "/fortnite/recent", "/fortnite/card.png", "/fortnite/archive.json", "/music/card.png"].includes(url.pathname) && !url.pathname.startsWith("/watching/");
-      return page
-        ? new Response(null, { status: 302, headers: { location: `/login?next=${encodeURIComponent(safeNext(url.pathname + url.search, "/"))}`, "cache-control": "no-store" } })
-        : new Response("Login required", { status: 401, headers: { "cache-control": "no-store" } });
-    }
-  }
-  // Visitors: hidden boxes and the owner's privacy choices for the "right now" box (auth.js).
-  const res = await worker.route(request, env, ctx, {
-    session,
-    locked,
-    hidden: session ? [] : settings?.hidden ?? [],
-    filter: session ? null : visitorFilter(settings),
-    notice: activeNotice(settings),
-  });
-  // A page the owner opens counts as activity for the 5-minute Fortnite checks (fortnite.js).
-  if (session && request.headers.get("sec-fetch-mode") === "navigate") ctx.waitUntil(touchFortniteLive(env));
-  if (!session && !locked) return res;
-  // Personal or protected: no shared or later reuse of the response.
-  const out = new Response(res.body, res);
-  out.headers.set("cache-control", "private, no-store");
-  if (!session || !(out.headers.get("content-type") || "").startsWith("text/html")) return out;
-  // Logged in: a small link to /admin in the top left corner of every page.
-  return new HTMLRewriter().on("body", {
-    element(body) {
-      body.append('<a class="admin-chip" href="/admin" title="Verwaltung">Admin</a>', { html: true });
-    },
-  }).transform(out);
 }
 
 export default {
@@ -386,7 +424,7 @@ function maskIcon(url) {
 // tint: true colors any image icon, false keeps original colors; by default only SVGs are colored.
 function renderIcon(icon, tint) {
   if (!icon) return "";
-  if (BUILTIN_ICONS[icon]) {
+  if (Object.hasOwn(BUILTIN_ICONS, icon)) {
     return `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${BUILTIN_ICONS[icon]}</svg>`;
   }
   if (/^(https?:|\/)/.test(icon)) {
@@ -396,7 +434,7 @@ function renderIcon(icon, tint) {
   }
   // Brand icon from Simple Icons.
   const slug = icon.toLowerCase().replace(/[^a-z0-9]/g, "");
-  return maskIcon(assets.icons[slug] || `https://cdn.simpleicons.org/${slug}`);
+  return maskIcon(Object.hasOwn(assets.icons, slug) ? assets.icons[slug] : `https://cdn.simpleicons.org/${slug}`);
 }
 
 function isExternal(url) {
@@ -1358,7 +1396,7 @@ async function musicCardResponse(env, ctx, origin, searchParams, access = {}) {
   if (!card) return new Response("Not Found", { status: 404 });
   const png = await renderCard(env, origin, card.name, card.values, "/generated/music-card.bin");
   const res = new Response(png, {
-    headers: { "content-type": "image/png", "cache-control": `public, max-age=${ttl}`, "x-content-type-options": "nosniff" },
+    headers: { "content-type": "image/png", "cache-control": `public, max-age=${ttl}`, vary: "Cookie", "x-content-type-options": "nosniff", "x-frame-options": "DENY" },
   });
   if (cacheable) ctx.waitUntil(cache.put(key, res.clone()));
   return res;
@@ -1706,8 +1744,21 @@ function cardVersion(card) {
 // preview is ready without a push. Checked once an hour (one row read); at most one build every
 // 7 days, counted from the last build (a push too) or the last call of the hook (flag fortnite-rebuild).
 const REBUILD_GAP_MS = 7 * 24 * 60 * 60 * 1000;
+function safeDeployHookUrl(raw) {
+  try {
+    const u = new URL(String(raw ?? "").trim());
+    if (u.protocol !== "https:" || u.port !== "" || u.username || u.password) return null;
+    if (u.hostname !== "api.cloudflare.com") return null;
+    if (!/^\/client\/v4\/(?:workers\/builds|pages\/webhooks)\/deploy_hooks\/[\w-]+$/.test(u.pathname)) return null;
+    return u.href;
+  } catch {
+    return null;
+  }
+}
+
 async function rebuildYearImages(env, now) {
-  if (!env.DEPLOY_HOOK_URL || !env.DB || new Date(now).getUTCMinutes() >= 5) return;
+  const hook = safeDeployHookUrl(env.DEPLOY_HOOK_URL);
+  if (!hook || !env.DB || new Date(now).getUTCMinutes() >= 5) return;
   const fn = await getFortnite(config, env);
   if (!fn) return;
   const owner = config.fortnite?.name;
@@ -1718,27 +1769,45 @@ async function rebuildYearImages(env, now) {
   const flag = await db.prepare("SELECT until FROM flags WHERE name = 'fortnite-rebuild'").first();
   if ((flag && flag.until > now) || now - (yearImageList.built ?? 0) < REBUILD_GAP_MS) return;
   await db.prepare("INSERT OR REPLACE INTO flags (name, until) VALUES ('fortnite-rebuild', ?1)").bind(now + REBUILD_GAP_MS).run();
-  const res = await fetch(env.DEPLOY_HOOK_URL, { method: "POST", signal: AbortSignal.timeout(10_000) });
-  console.log(`Fortnite year images out of date (${stale.map((y) => y.id).join(", ")}): deploy hook answered ${res.status}`);
+  try {
+    const res = await fetch(hook, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(10_000) });
+    res.body?.cancel?.().catch(() => {});
+    console.log(`Fortnite year images out of date (${stale.map((y) => y.id).join(", ")}): deploy hook answered ${res.status}`);
+  } catch {
+    console.warn("Fortnite year images: deploy hook request failed");
+  }
+}
+
+const KNOWN_PAST_SEASON_IDS = new Set((pastSeasons?.seasons ?? []).map((s) => s.id));
+export function plausibleFortniteWindow(raw) {
+  if (!raw || raw === "season" || raw === "lifetime") return "season";
+  if (KNOWN_PAST_SEASON_IDS.has(raw)) return raw;
+  const yr = Number(raw);
+  if (/^\d{4}$/.test(raw) && yr >= 2017 && yr <= new Date(Date.now() + 3_600_000).getUTCFullYear()) return raw;
+  if (/^(?:ch\d+-m?s\d+|og-s\d+|season-\d{4}-\d{2}-\d{2}(?:-2)*)$/i.test(raw)) return raw;
+  return null;
 }
 
 // /fortnite/card.png: rendered in a few ms (fortnite-card.js) and kept in the edge cache under a
 // canonical window key, so random query strings can't bypass the cache and burn CPU/D1.
 async function fortniteCardResponse(env, ctx, origin, range, access = {}) {
+  const win = plausibleFortniteWindow(String(range || "").trim());
+  if (!win) return new Response("Not Found", { status: 404, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff", "x-frame-options": "DENY" } });
   const cache = caches.default;
   const cacheable = !access.locked && !access.session;
-  const win = /^[a-z0-9._-]{1,40}$/i.test(range) ? range : "season";
   const key = new Request(`https://cache.mikubeam.internal/card/fortnite/${encodeURIComponent(win)}`);
   if (cacheable) {
     const hit = await cache.match(key);
     if (hit) return hit;
   }
-  const card = fortniteCard(await getFortnite(config, env), range);
-  if (!card) return new Response("Not Found", { status: 404 });
+  const card = fortniteCard(await getFortnite(config, env), win);
+  if (!card || (win !== "season" && card.id !== win)) {
+    return new Response("Not Found", { status: 404, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff", "x-frame-options": "DENY" } });
+  }
   const png = await renderCard(env, origin, card.name, card.values);
   const ttl = card.id && card.id !== "season" ? 86400 : 300;
   const res = new Response(png, {
-    headers: { "content-type": "image/png", "cache-control": `public, max-age=${ttl}`, "x-content-type-options": "nosniff" },
+    headers: { "content-type": "image/png", "cache-control": `public, max-age=${ttl}`, vary: "Cookie", "x-content-type-options": "nosniff", "x-frame-options": "DENY" },
   });
   if (cacheable) ctx.waitUntil(cache.put(key, res.clone()));
   return res;
@@ -1935,7 +2004,8 @@ function makeNonce() {
 export function pageHeaders(nonce, { admin = false, imgSrc = "'self' data: https:" } = {}) {
   return {
     "content-type": "text/html; charset=utf-8",
-    "cache-control": admin ? "no-store" : "public, max-age=300",
+    // Nonced HTML must never be cached in shared proxies (CSP Level 3 requires unique per-response nonces).
+    "cache-control": admin ? "no-store" : "private, no-cache",
     ...(admin ? { "x-robots-tag": "noindex" } : { vary: "Cookie" }),
     "x-content-type-options": "nosniff",
     "x-frame-options": "DENY",
@@ -2206,8 +2276,8 @@ function renderVpmCard(pkg, anim) {
 // /vpm: live VRChat Creator Companion package listing from vpm.mikubeam.de/index.json (0 D1 reads).
 function vpmPage(c, _stats, { vpm } = {}) {
   const name = c.meta?.title || c.name;
-  const listingUrl = vpm?.url || VPM_LISTING_URL;
-  const vccHref = vccAddRepoUrl(listingUrl);
+  const listingUrl = VPM_LISTING_URL;
+  const vccHref = vccAddRepoUrl(VPM_LISTING_URL);
   const infoUrl = vpm?.infoUrl || VPM_REPO_URL;
   const packages = vpm?.packages ?? [];
   return {
@@ -2303,7 +2373,8 @@ function renderFeed(c, origin, stats) {
     .sort((a, b) => b.date.localeCompare(a.date))
     .slice(0, FEED_ENTRIES);
   const updated = entries[0]?.date ?? new Date().toISOString();
-  const xml = (value) => esc(value); // the HTML escaping is valid XML escaping too
+  // Strip XML 1.0 forbidden control characters before entity-escaping.
+  const xml = (value) => esc(String(value ?? "").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, ""));
   return `<?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
   <title>${xml(`${name} – mod releases`)}</title>

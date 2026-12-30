@@ -3,6 +3,8 @@
   "name": "mikubeam-de",
   "main": "src/worker.js",
   "compatibility_date": "2026-10-01",
+  "workers_dev": false,
+  "preview_urls": false,
   // Before every `wrangler dev` and `wrangler deploy` (also on Cloudflare's automatic builds):
   // download fonts, brand icons and avatar into public/generated/, rebuild public/banner.jpg, the
   // template of the Fortnite link preview (scripts/fortnite-card.mjs), the recap images of the
@@ -39,7 +41,10 @@
   // Workers Logs: the worker's warnings (e.g. a failed cover search) can be looked up in the
   // dashboard afterwards (Workers & Pages → mikubeam-de → Logs); included in the free plan.
   "observability": {
-    "enabled": true
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
   },
   // Files in public/ (avatar, background, favicon, ...) are served directly.
   // Everything else – including "/" – is handled by the worker.

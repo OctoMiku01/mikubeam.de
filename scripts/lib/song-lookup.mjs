@@ -68,7 +68,7 @@ function remember(url, data) {
   try {
     if (fs) {
       fs.mkdirSync(CACHE_DIR, { recursive: true });
-      const tmp = `${CACHE_FILE}.${process.pid}.tmp`;
+      const tmp = new URL(`song-lookup.json.${process.pid}.tmp`, CACHE_DIR);
       fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(map)));
       fs.renameSync(tmp, CACHE_FILE);
     } else if (globalThis.localStorage) {

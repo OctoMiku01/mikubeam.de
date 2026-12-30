@@ -3,18 +3,13 @@
 // Uses per-position trip states so repeated visits inside one loop trip
 // (e.g. MD_loop passing Civic Center & Downtown North twice) cannot shortcut.
 
-export function computeTransitRoute(data, fromId, toId, {
-  criteria = "fastest",
-  modes = { rail: true, ferry: true, intercity: true, bus: true },
-  onlyLine = null,
-} = {}) {
-  const signById = Object.fromEntries(data.signs.map((s) => [s.id, s]));
-  const stationById = Object.fromEntries(data.stations.map((s) => [s.id, s]));
-  const lineById = Object.fromEntries(data.lines.map((l) => [l.id, l]));
+const toDict = (entries) => Object.assign(Object.create(null), Object.fromEntries(entries));
+const DEFAULT_GRAPH_CACHE = new WeakMap();
 
-  const fromArea = signById[fromId]?.parent ?? (stationById[fromId] ? fromId : null);
-  const toArea = signById[toId]?.parent ?? (stationById[toId] ? toId : null);
-  if (!fromArea || !toArea || fromArea === toArea) return null;
+function buildGraph(data, modes, onlyLine) {
+  const signById = toDict(data.signs.map((s) => [s.id, s]));
+  const stationById = toDict(data.stations.map((s) => [s.id, s]));
+  const lineById = toDict(data.lines.map((l) => [l.id, l]));
 
   const activeTrips = data.trips.filter((t) => {
     const line = lineById[t.line];
@@ -98,6 +93,64 @@ export function computeTransitRoute(data, fromId, toId, {
     });
   }
 
+  return { signById, stationById, lineById, adj };
+}
+
+function heapPush(heap, item) {
+  let i = heap.length;
+  heap.push(item);
+  while (i > 0) {
+    const p = (i - 1) >> 1;
+    if (heap[p].cost <= item.cost) break;
+    heap[i] = heap[p];
+    i = p;
+  }
+  heap[i] = item;
+}
+
+function heapPop(heap) {
+  const top = heap[0];
+  const last = heap.pop();
+  if (heap.length) {
+    let i = 0;
+    const n = heap.length;
+    while (true) {
+      const l = (i << 1) + 1;
+      const r = l + 1;
+      let s = i;
+      if (l < n && heap[l].cost < heap[s].cost) s = l;
+      if (r < n && heap[r].cost < heap[s].cost) s = r;
+      if (s === i) break;
+      heap[i] = heap[s];
+      i = s;
+    }
+    heap[i] = last;
+  }
+  return top;
+}
+
+export function computeTransitRoute(data, fromId, toId, {
+  criteria = "fastest",
+  modes = { rail: true, ferry: true, intercity: true, bus: true },
+  onlyLine = null,
+} = {}) {
+  const isDefault = !onlyLine && modes.rail && modes.ferry && modes.intercity && modes.bus;
+  let graph;
+  if (isDefault) {
+    graph = DEFAULT_GRAPH_CACHE.get(data);
+    if (!graph) {
+      graph = buildGraph(data, modes, null);
+      DEFAULT_GRAPH_CACHE.set(data, graph);
+    }
+  } else {
+    graph = buildGraph(data, modes, onlyLine);
+  }
+  const { signById, stationById, adj } = graph;
+
+  const fromArea = signById[fromId]?.parent ?? (stationById[fromId] ? fromId : null);
+  const toArea = signById[toId]?.parent ?? (stationById[toId] ? toId : null);
+  if (!fromArea || !toArea || fromArea === toArea) return null;
+
   const startKey = `${fromArea}|HUB`;
   const goalKey = `${toArea}|HUB`;
   const dist = new Map([[startKey, 0]]);
@@ -111,13 +164,7 @@ export function computeTransitRoute(data, fromId, toId, {
   };
 
   while (pq.length) {
-    let bestIdx = 0;
-    for (let i = 1; i < pq.length; i++) {
-      if (pq[i].cost < pq[bestIdx].cost) bestIdx = i;
-    }
-    const cur = pq[bestIdx];
-    pq[bestIdx] = pq[pq.length - 1];
-    pq.pop();
+    const cur = heapPop(pq);
     if (cur.cost > (dist.get(cur.key) ?? Infinity)) continue;
     if (cur.key === goalKey) break;
     const edges = adj.get(cur.key);
@@ -127,7 +174,7 @@ export function computeTransitRoute(data, fromId, toId, {
       if (nc < (dist.get(e.targetKey) ?? Infinity)) {
         dist.set(e.targetKey, nc);
         prev.set(e.targetKey, { fromKey: cur.key, edge: e });
-        pq.push({ key: e.targetKey, cost: nc });
+        heapPush(pq, { key: e.targetKey, cost: nc });
       }
     }
   }

@@ -107,9 +107,13 @@ function b64url(bytes) {
 }
 
 function fromB64url(str) {
-  const s = String(str ?? "").replace(/-/g, "+").replace(/_/g, "/");
-  const bin = atob(s + "===".slice((s.length + 3) % 4));
-  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  try {
+    const s = String(str ?? "").replace(/-/g, "+").replace(/_/g, "/");
+    const bin = atob(s + "===".slice((s.length + 3) % 4));
+    return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  } catch {
+    fail("Ungültige Passkey-Daten.");
+  }
 }
 
 const random = (n) => crypto.getRandomValues(new Uint8Array(n));
@@ -168,10 +172,10 @@ function redirect(location, cookies = []) {
   return new Response(null, { status: 303, headers });
 }
 
-// Only paths on this site ("/music", not "//evil.example" or "/\evil.example").
+// Only paths on this site ("/music", not "//evil.example", "/\evil.example", or control chars).
 export function safeNext(value, fallback = "/admin") {
   const next = String(value ?? "");
-  return /^\/(?![/\\])[^\s]*$/.test(next) && !next.startsWith("/login") && !next.startsWith("/auth/") ? next : fallback;
+  return /^\/(?![/\\])[^\s\u0000-\u001f\u007f]*$/.test(next) && !next.startsWith("/login") && !next.startsWith("/auth/") ? next : fallback;
 }
 
 // "Windows · Chrome", "iPhone · Safari" – a name for new passkeys and the session list.
@@ -269,7 +273,7 @@ function normalizeSettings(value) {
 // A link for the status text: http(s) or a path on this site, anything else is dropped.
 function safeLink(value) {
   const s = String(value ?? "").trim().slice(0, 300);
-  if (/^\/(?![/\\])/.test(s)) return s;
+  if (/^\/(?![/\\])[^\s\u0000-\u001f\u007f]*$/.test(s)) return s;
   try {
     const u = new URL(s);
     return u.protocol === "https:" || u.protocol === "http:" ? u.href : "";
@@ -286,6 +290,7 @@ export function activeNotice(settings, now = Date.now()) {
 
 // The access settings, or null if they can't be read (then the caller must not guess: a private
 // site would otherwise become public during a database hiccup).
+const SETTINGS_MAX_STALE_MS = 10 * 60_000;
 export async function getSettings(env) {
   if (settingsCache && Date.now() - settingsCache.at < SETTINGS_TTL_MS) return settingsCache.value;
   if (!env.DB) return DEFAULT_SETTINGS;
@@ -296,8 +301,8 @@ export async function getSettings(env) {
     return value;
   } catch (err) {
     console.warn(`Auth settings: ${err.message}`);
-    // A stale value is better than none.
-    return settingsCache?.value ?? null;
+    // Bounded stale fallback; fail closed on prolonged D1 outage.
+    return settingsCache && Date.now() - settingsCache.at < SETTINGS_MAX_STALE_MS ? settingsCache.value : null;
   }
 }
 
@@ -454,7 +459,7 @@ function parseAuthData(bytes) {
   if (flags & 0x40) {
     if (bytes.length < 55) fail("Ungültige Passkey-Daten (authData).");
     const idLength = (bytes[53] << 8) | bytes[54];
-    if (bytes.length < 55 + idLength) fail("Ungültige Passkey-Daten (authData).");
+    if (!idLength || idLength > 1023 || bytes.length < 55 + idLength) fail("Ungültige Passkey-Daten (authData).");
     out.credentialId = bytes.subarray(55, 55 + idLength);
     out.coseKey = readCbor(bytes, 55 + idLength).value;
   }
@@ -641,6 +646,10 @@ async function finishRegistration(env, request, url, body, grant) {
   const authData = parseAuthData(attestation.get("authData"));
   await checkRpId(authData, url);
   if (!authData.credentialId || !authData.coseKey) fail("Passkey hat keinen Schlüssel mitgeschickt.");
+  if (!(grant && body.replace === true)) {
+    const existing = await credentials(db);
+    if (existing.length >= MAX_PASSKEYS) fail(`Höchstens ${MAX_PASSKEYS} Passkeys.`);
+  }
   const id = b64url(authData.credentialId);
   if (id !== body.id) fail("Passkey-ID passt nicht.");
   const { alg, jwk } = coseToJwk(authData.coseKey);
@@ -676,28 +685,35 @@ async function checkSetupSecret(env, url, secret, ctx) {
   if (expected.length < 16) fail("Kein Setup-Secret eingerichtet (AUTH_SETUP_TOKEN, mindestens 16 Zeichen).");
   const db = env.DB;
   const now = Date.now();
-  let state = { count: 0, since: now, alerted: 0 };
+  // Atomically reserve an attempt in SQL before checking the secret (prevents concurrent bursts & fail-open).
+  let raw;
   try {
-    const raw = await withTables(db, () => db.prepare("SELECT value FROM site_settings WHERE key = 'setup-fail'").first("value"));
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && now - Number(parsed.since || 0) < SETUP_WINDOW_MS) {
-        state = { count: Number(parsed.count) || 0, since: Number(parsed.since) || now, alerted: Number(parsed.alerted) || 0 };
-      }
-    }
-  } catch {}
-  if (state.count >= SETUP_MAX_FAILS) {
+    raw = await withTables(db, () => db.prepare(
+      `INSERT INTO site_settings (key, value) VALUES ('setup-fail', json_object('count', 1, 'since', ?1, 'alerted', 0))
+       ON CONFLICT(key) DO UPDATE SET value = CASE
+         WHEN (?1 - COALESCE(CAST(json_extract(site_settings.value, '$.since') AS INTEGER), 0)) >= ?2
+           THEN json_object('count', 1, 'since', ?1, 'alerted', 0)
+         ELSE json_set(site_settings.value, '$.count', COALESCE(CAST(json_extract(site_settings.value, '$.count') AS INTEGER), 0) + 1)
+       END
+       RETURNING value`
+    ).bind(now, SETUP_WINDOW_MS).first("value"));
+  } catch {
+    fail("Dienst vorübergehend nicht verfügbar.", 503);
+  }
+  const state = raw ? JSON.parse(raw) : { count: SETUP_MAX_FAILS + 1, since: now, alerted: 0 };
+  if (Number(state.count) > SETUP_MAX_FAILS) {
     fail("Zu viele Fehlversuche. Bitte 15 Minuten warten.", 429);
   }
   // Compare digests so the time taken doesn't depend on how much of the secret was right.
   const [a, b] = await Promise.all([sha256(String(secret ?? "")), sha256(expected)]);
   if (!crypto.subtle.timingSafeEqual(a, b)) {
-    state.count += 1;
-    const shouldAlert = state.count >= 3 && (!state.alerted || now - state.alerted >= SETUP_WINDOW_MS);
-    if (shouldAlert) state.alerted = now;
-    await withTables(db, () => db.prepare(
-      "INSERT INTO site_settings (key, value) VALUES ('setup-fail', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
-    ).bind(JSON.stringify(state)).run()).catch(() => {});
+    const shouldAlert = Number(state.count) >= 3 && (!state.alerted || now - Number(state.alerted) >= SETUP_WINDOW_MS);
+    if (shouldAlert) {
+      const next = { ...state, alerted: now };
+      await withTables(db, () => db.prepare(
+        "UPDATE site_settings SET value = ?1 WHERE key = 'setup-fail'"
+      ).bind(JSON.stringify(next)).run()).catch(() => {});
+    }
     const webhook = shouldAlert ? webhookUrl(env) : null;
     if (webhook) {
       const alert = postToDiscord(webhook, `⚠️ **Fehlgeschlagene Setup-Secret-Versuche auf ${url.hostname}** (${state.count} in den letzten 15 Minuten).`, "Setup secret alert").catch(() => {});
@@ -706,9 +722,7 @@ async function checkSetupSecret(env, url, secret, ctx) {
     }
     fail("Setup-Secret falsch.");
   }
-  if (state.count > 0) {
-    await db.prepare("DELETE FROM site_settings WHERE key = 'setup-fail'").run().catch(() => {});
-  }
+  await db.prepare("DELETE FROM site_settings WHERE key = 'setup-fail'").run().catch(() => {});
 }
 
 const grantCookie = async (db, mode) =>
@@ -721,13 +735,16 @@ async function requestReset(env, url) {
   const webhook = webhookUrl(env);
   if (!webhook) return;
   const now = Date.now();
-  const last = Number(await withTables(db, () => db.prepare("SELECT value FROM site_settings WHERE key = 'reset-sent'").first("value")));
-  if (last && now - last < RESET_COOLDOWN_MS) return;
+  // Atomically claim the 10-minute cooldown slot so concurrent requests cannot flood Discord or mint extra tokens.
+  const claimed = await withTables(db, () => db.prepare(
+    `INSERT INTO site_settings (key, value) VALUES ('reset-sent', ?1)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value
+     WHERE COALESCE(CAST(site_settings.value AS INTEGER), 0) <= ?2
+     RETURNING value`
+  ).bind(String(now), now - RESET_COOLDOWN_MS).first("value"));
+  if (!claimed) return;
   const token = b64url(random(32));
-  await db.batch([
-    db.prepare("INSERT INTO site_settings (key, value) VALUES ('reset-sent', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(String(now)),
-    db.prepare("INSERT INTO auth_tokens (hash, purpose, expires) VALUES (?1, 'reset', ?2)").bind(await hashHex(token), now + RESET_MS),
-  ]);
+  await db.prepare("INSERT INTO auth_tokens (hash, purpose, expires) VALUES (?1, 'reset', ?2)").bind(await hashHex(token), now + RESET_MS).run();
   // The token sits after "#", so it never reaches a server log; <…> stops Discord's link preview.
   await postToDiscord(webhook, [
     `🔑 **Passkey-Reset für ${url.hostname}** wurde angefordert.`,
@@ -986,11 +1003,14 @@ async function readJson(request, maxBytes = MAX_BODY) {
   if (Number(request.headers.get("content-length") || 0) > maxBytes) fail("Anfrage zu groß.");
   const text = await request.text();
   if (text.length > maxBytes) fail("Anfrage zu groß.");
+  let parsed;
   try {
-    return text ? JSON.parse(text) : {};
+    parsed = text ? JSON.parse(text) : {};
   } catch {
     fail("Ungültige Anfrage.");
   }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) fail("Ungültige Anfrage.");
+  return parsed;
 }
 
 // ---------- /admin/covers ----------
@@ -1235,7 +1255,13 @@ export async function handleAuth(request, env, ctx, ui) {
     if (pathname.startsWith("/admin/")) {
       const session = await getSession(request, env, ctx);
       if (!session) return redirect(`/login?next=${encodeURIComponent("/admin")}`);
-      const form = await request.formData();
+      if (Number(request.headers.get("content-length") || 0) > MAX_BODY) fail("Anfrage zu groß.", 413);
+      let form;
+      try {
+        form = await request.formData();
+      } catch {
+        fail("Ungültige Formulardaten.");
+      }
       const db = env.DB;
       const done = (ok) => redirect(`/admin?ok=${ok}`);
       if (pathname === "/admin/fortnite/runs") {

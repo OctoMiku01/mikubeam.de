@@ -236,13 +236,12 @@ async function validScrobbleToken(request, env, { allowQuery = false } = {}) {
   return Boolean(token) && sameSecret(token, env.SCROBBLE_TOKEN);
 }
 
-// Backwards-compatible token split: once MUSIC_ADMIN_TOKEN is configured in Cloudflare, SCROBBLE_TOKEN
-// is locked out of /1/admin/* and /1/user/*/listens. Never accepts ?token= in the query string.
+// Strict token split: /1/admin/* and /1/user/*/listens only accept MUSIC_ADMIN_TOKEN (fail closed if unset).
+// Never accepts ?token= in the query string.
 async function validAdminToken(request, env) {
   const token = extractToken(request, { allowQuery: false });
-  if (!token) return false;
-  const expected = env.MUSIC_ADMIN_TOKEN || env.SCROBBLE_TOKEN;
-  return Boolean(expected) && sameSecret(token, expected);
+  if (!token || !env.MUSIC_ADMIN_TOKEN) return false;
+  return sameSecret(token, env.MUSIC_ADMIN_TOKEN);
 }
 
 const text = (value, max = 256) => {
@@ -452,6 +451,7 @@ async function admin(request, env, action, isOwner) {
     } catch {
       return error(400, "Invalid after", noCors);
     }
+    if (!Array.isArray(after)) return error(400, "Invalid after", noCors);
     const count = Math.min(1000, Math.max(1, Math.floor(Number(params.get("count")) || 1000)));
     const { results } = await withTables(db, () => db.prepare(ADMIN_LIST)
       .bind(Number(after[0]) || -1, String(after[1] ?? ""), String(after[2] ?? ""), count).all());
@@ -480,6 +480,7 @@ async function admin(request, env, action, isOwner) {
   } catch {
     return error(400, "Invalid JSON", noCors);
   }
+  if (!body || typeof body !== "object" || Array.isArray(body)) return error(400, "Invalid JSON", noCors);
   const list = (value) => (Array.isArray(value) ? value.slice(0, ADMIN_MAX) : []);
   const statements = [];
   const covers = [];
@@ -724,8 +725,8 @@ const ALL_OLDEST = `SELECT s.name_artist AS artist, s.name_track AS track, s.url
 export async function getMusicStats(env, rangeName, limit = 10) {
   if (!env.DB) return null;
   const now = Date.now();
-  const range = RANGES[rangeName] ?? RANGES.week;
-  const effectiveRange = RANGES[rangeName] ? rangeName : "week";
+  const effectiveRange = Object.hasOwn(RANGES, rangeName) ? rangeName : "week";
+  const range = RANGES[effectiveRange];
   const since = range.ms ? now - range.ms : 0;
   const db = env.DB;
   const previous = range.ms ? since - range.ms : 0;

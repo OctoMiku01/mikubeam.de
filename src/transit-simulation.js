@@ -106,8 +106,8 @@ function defaultFleetSize(line, cycleMin) {
 
 // Build deterministic physical vehicle cycles & vehicle roster from prepared GTFS data
 export function buildSimulationSchedule(data) {
-  const lineById = Object.fromEntries(data.lines.map((l) => [l.id, l]));
-  const stationById = Object.fromEntries(data.stations.map((s) => [s.id, s]));
+  const lineById = Object.assign(Object.create(null), Object.fromEntries(data.lines.map((l) => [l.id, l])));
+  const stationById = Object.assign(Object.create(null), Object.fromEntries(data.stations.map((s) => [s.id, s])));
 
   // Group open trips (stops[0] !== stops[last]) by line so dir:0 + dir:1 pair into seamless back-and-forth shuttles
   const openByLine = new Map();
@@ -249,7 +249,7 @@ export function buildSimulationSchedule(data) {
   return {
     cycles,
     vehicles,
-    vehicleById: Object.fromEntries(vehicles.map((v) => [v.id, v])),
+    vehicleById: Object.assign(Object.create(null), Object.fromEntries(vehicles.map((v) => [v.id, v]))),
     stationEvents,
     stationById,
     lineById,

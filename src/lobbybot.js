@@ -384,7 +384,7 @@ async function searchCosmetics(q, kind, ctx) {
 export async function lobbybotAdmin(request, env, ctx, ui, url) {
   const { pathname } = url;
   if (!env.LOBBYBOT) return pathname === "/admin/lobbybot" ? ui.render(setupPage(ui, false)) : json({ error: "Nicht eingerichtet." }, 404);
-  if (request.method === "GET") {
+  if (request.method === "GET" || request.method === "HEAD") {
     if (pathname === "/admin/lobbybot") return ui.render(botPage(ui, Boolean(env.LOBBYBOT_TOKEN)));
     if (pathname === "/admin/lobbybot/state") return json(await stub(env).getState());
     if (pathname === "/admin/lobbybot/debug") {
@@ -441,7 +441,7 @@ export async function lobbybotAdmin(request, env, ctx, ui, url) {
     return json({ ok: true, settings: await stub(env).updateSettings(body) });
   }
   if (pathname === "/admin/lobbybot/favorite") {
-    if (!KINDS.has(body.kind) || body.kind === "emoji" || !COSMETIC_ID.test(String(body.id ?? ""))) return json({ error: "Ungültiges Cosmetic." }, 400);
+    if (!KINDS.has(body.kind) || body.kind === "emoji" || !validCosmeticId(String(body.id ?? ""))) return json({ error: "Ungültiges Cosmetic." }, 400);
     const item = {
       kind: body.kind, id: String(body.id),
       styles: STYLE_KINDS.has(body.kind) ? cleanStyles(body.styles) : [],

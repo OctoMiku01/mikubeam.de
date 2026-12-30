@@ -24,7 +24,9 @@ import { linkRepo, validRepo } from "../src/github.js";
 import { qrSvg } from "../src/qr.js";
 import { fixCommand } from "../src/suspicious.js";
 import { COSMETIC_ID, cleanStatus, safeFortniteImage } from "../src/lobbybot.js";
-import { pageHeaders, safeUrl } from "../src/worker.js";
+import { pageHeaders, plausibleFortniteWindow, safeUrl } from "../src/worker.js";
+import { summarize as summarizeDiscordLeader } from "../src/discord-leader.js";
+import { yearAgoField } from "../src/yearago.js";
 import { assertSafeSiteUrl } from "../scripts/lib/listens-core.mjs";
 import { fixPage } from "../scripts/lib/fix-page.mjs";
 
@@ -44,6 +46,20 @@ function mockDb() {
       const stmt = {
         bind(...a) { args = a; return stmt; },
         async first(col) {
+          if (/INSERT INTO site_settings \(key, value\) VALUES \('setup-fail'/.test(sql)) {
+            const [now, windowMs] = args;
+            const prev = settings.get("setup-fail");
+            let state = { count: 1, since: now, alerted: 0 };
+            if (prev) {
+              const parsed = JSON.parse(prev);
+              if (now - Number(parsed.since || 0) < windowMs) {
+                state = { ...parsed, count: Number(parsed.count || 0) + 1 };
+              }
+            }
+            const next = JSON.stringify(state);
+            settings.set("setup-fail", next);
+            return col ? next : { value: next };
+          }
           if (/SELECT value FROM site_settings WHERE key = 'setup-fail'/.test(sql)) {
             const v = settings.get("setup-fail") ?? null;
             return col ? v : (v ? { value: v } : null);
@@ -59,7 +75,9 @@ function mockDb() {
           return { results: [] };
         },
         async run() {
-          if (/INSERT INTO site_settings \(key, value\) VALUES \('setup-fail'/.test(sql)) {
+          if (/UPDATE site_settings SET value = \?1 WHERE key = 'setup-fail'/.test(sql)) {
+            settings.set("setup-fail", args[0]);
+          } else if (/INSERT INTO site_settings \(key, value\) VALUES \('setup-fail'/.test(sql)) {
             settings.set("setup-fail", args[0]);
           } else if (/DELETE FROM site_settings WHERE key = 'setup-fail'/.test(sql)) {
             settings.delete("setup-fail");
@@ -87,6 +105,9 @@ test("SEC-01: /cover URL allowlist blocks Discord attachments, ports, userinfo a
   assert.equal(isCoverUrl("https://i.ytimg.com:8443/vi/dQw4w9WgXcQ/mqdefault.jpg"), false);
   assert.equal(isCoverUrl("https://user@i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg"), false);
   assert.equal(isCoverUrl("https://evil.example/image/a.png"), false);
+  assert.equal(isCoverUrl("https://i.ytimg.com/vi/%2e%2e/secret.jpg"), false);
+  assert.equal(isCoverUrl("https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg?bust=1"), false);
+  assert.equal(isCoverUrl("https://cdn.discordapp.com/app-icons/123/abc.png?size=128"), true);
 
   // coverFromInput only allows album art servers (iTunes, Deezer, YouTube), not Discord.
   assert.equal(coverFromInput("https://cdn.discordapp.com/app-icons/123/abc.png"), null);
@@ -182,13 +203,13 @@ test("SEC-04 & SEC-08: music.js enforces token split, rejects query token on adm
   assert.equal(okAdmin.status, 200);
   assert.equal(okAdmin.headers.get("access-control-allow-origin"), null);
 
-  // Backwards-compatible fallback when MUSIC_ADMIN_TOKEN is not yet configured
-  const envFallback = { DB: db, SCROBBLE_TOKEN: "scrobble-secret-1234" };
-  const fallbackOk = await listenBrainz(new Request("https://mikubeam.de/1/admin/aliases", {
+  // Fail-closed: SCROBBLE_TOKEN must NOT work on /1/admin/* even if MUSIC_ADMIN_TOKEN is unset
+  const envNoAdmin = { DB: db, SCROBBLE_TOKEN: "scrobble-secret-1234" };
+  const failClosed = await listenBrainz(new Request("https://mikubeam.de/1/admin/aliases", {
     headers: { authorization: "Token scrobble-secret-1234" },
-  }), envFallback);
-  assert.equal(fallbackOk.status, 200);
-  assert.equal(fallbackOk.headers.get("access-control-allow-origin"), null);
+  }), envNoAdmin);
+  assert.equal(failClosed.status, 401);
+  assert.equal(failClosed.headers.get("access-control-allow-origin"), null);
 
   // Cookie POST on /1/admin/aliases requires Origin === url.origin
   const noOriginPost = await listenBrainz(new Request("https://mikubeam.de/1/admin/aliases", {
@@ -237,9 +258,11 @@ test("SEC-07, SEC-12 & SEC-15: Auth CSRF, /auth/setup rate limit, SVG upload val
   }), env, null, ui);
   assert.equal(locked.status, 429);
 
-  // safeNext blocks open redirects
+  // safeNext blocks open redirects and control characters
   assert.equal(safeNext("//evil.example"), "/admin");
   assert.equal(safeNext("/\\evil.example"), "/admin");
+  assert.equal(safeNext("/admin\u0000"), "/admin");
+  assert.equal(safeNext("/admin\u007f"), "/admin");
   assert.equal(safeNext("/admin/links"), "/admin/links");
 
   // SVG icon upload sanitizer rejects namespaced scripts, DOCTYPE, href, url()
@@ -352,9 +375,10 @@ test("SEC-05 & SEC-10: worker.js CSP/safeUrl and lobbybot.js sanitization", () =
   assert.equal(safeUrl("https://mikubeam.de/mods"), "https://mikubeam.de/mods");
   assert.equal(safeUrl("/mods"), "/mods");
 
-  // pageHeaders sets strict nonce CSP + clickjacking protection
+  // pageHeaders sets strict nonce CSP + clickjacking protection + non-public cache control
   const pubHeaders = pageHeaders("testnonce123");
   assert.equal(pubHeaders["x-frame-options"], "DENY");
+  assert.equal(pubHeaders["cache-control"], "private, no-cache");
   assert.match(pubHeaders["content-security-policy"], /script-src 'nonce-testnonce123'/);
   assert.match(pubHeaders["content-security-policy"], /frame-ancestors 'none'/);
   assert.match(pubHeaders["content-security-policy"], /object-src 'none'/);
@@ -628,4 +652,63 @@ test("VPM: /vpm area guard, vcc:// builder, semver sorting and URL sanitization"
   assert.equal(parsed.packages[0].url, null);
   assert.equal(parsed.packages[0].documentationUrl, "https://github.com/OctoMiku01/test");
   assert.equal(parsed.packages[0].versions.length, 2);
+});
+
+test("AUDIT-2026: cache-key validation, prototype-lookup guards, headers, and stream/field caps", async () => {
+  // H1: /fortnite/card.png rejects arbitrary random window strings
+  assert.equal(plausibleFortniteWindow(""), "season");
+  assert.equal(plausibleFortniteWindow("season"), "season");
+  assert.equal(plausibleFortniteWindow("lifetime"), "season");
+  assert.equal(plausibleFortniteWindow("2026"), "2026");
+  assert.equal(plausibleFortniteWindow("ch7-ms1"), "ch7-ms1");
+  assert.equal(plausibleFortniteWindow("random-bust-123"), null);
+
+  // M6: Prototype property lookups rejected in transit-router and discord-leader
+  assert.equal(computeTransitRoute(transitData, "toString", "constructor"), null);
+  const leader = summarizeDiscordLeader([{ role: "toString", active: 1, updated: Date.now() }], Date.now(), "toString");
+  assert.equal(leader.leader, null);
+  assert.equal(leader.active.length, 0);
+
+  // L1: public/_headers includes X-Frame-Options: DENY
+  const headersFile = readFileSync(new URL("../public/_headers", import.meta.url), "utf8");
+  assert.match(headersFile, /X-Frame-Options:\s*DENY/);
+
+  // L7: parseVpmIndex blocks cleartext http:// download URLs
+  const vpmHttp = parseVpmIndex({
+    packages: {
+      "de.mikubeam.http": {
+        versions: { "1.0.0": { name: "de.mikubeam.http", version: "1.0.0", url: "http://insecure.example/a.zip" } },
+      },
+    },
+  });
+  assert.equal(vpmHttp.packages[0].url, null);
+
+  // L8: yearAgoField caps Discord embed field at <= 1024 chars
+  const hugeAgo = {
+    label: "1 – 7 Jan 2025",
+    plays: 500,
+    songs: Array.from({ length: 10 }, (_, i) => ({ name: "*".repeat(80), artist: "_".repeat(80), plays: 50 - i })),
+  };
+  const field = yearAgoField(hugeAgo, { name: recapName, plays: (n) => `${n} plays` });
+  assert.ok(field.value.length <= 1024);
+
+  // M7: iconUrl rejects encoded traversal
+  assert.equal(iconUrl("https://cdn.discordapp.com/app-icons/1/%2e%2e/a.png"), null);
+
+  // M7: serveCover rejects chunked response exceeding 2 MiB when streamed
+  const origFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array(1024 * 1024));
+        controller.enqueue(new Uint8Array(1024 * 1024));
+        controller.enqueue(new Uint8Array(1024));
+        controller.close();
+      },
+    }), { headers: { "content-type": "image/png" } });
+    const res = await serveCover("https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg");
+    await assert.rejects(() => res.arrayBuffer());
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });

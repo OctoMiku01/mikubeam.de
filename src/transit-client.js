@@ -46,10 +46,11 @@ async function bootTransitApp() {
   if (loadingPill) loadingPill.hidden = true;
 
   const SCHEDULE = buildSimulationSchedule(DATA);
-  const stationById = Object.fromEntries(DATA.stations.map((s) => [s.id, s]));
-const signById = Object.fromEntries(DATA.signs.map((s) => [s.id, s]));
-const lineById = Object.fromEntries(DATA.lines.map((l) => [l.id, l]));
-const tripById = Object.fromEntries(DATA.trips.map((t) => [t.id, t]));
+  const toDict = (entries) => Object.assign(Object.create(null), Object.fromEntries(entries));
+  const stationById = toDict(DATA.stations.map((s) => [s.id, s]));
+const signById = toDict(DATA.signs.map((s) => [s.id, s]));
+const lineById = toDict(DATA.lines.map((l) => [l.id, l]));
+const tripById = toDict(DATA.trips.map((t) => [t.id, t]));
 
 const signsByArea = new Map();
 for (const sg of DATA.signs) {
@@ -2800,9 +2801,9 @@ function setMobileDrawer(open) {
 
 // ================= WIRE UP ALL UI EVENTS =================
 let activeTheme = readPref("theme", "") || CFG.defaultTheme || Object.keys(THEMES)[0];
-if (!THEMES[activeTheme]) activeTheme = Object.keys(THEMES)[0];
+if (!Object.hasOwn(THEMES, activeTheme)) activeTheme = Object.keys(THEMES)[0];
 const applyTheme = (name) => {
-  if (!THEMES[name]) return;
+  if (!Object.hasOwn(THEMES, name)) return;
   document.documentElement.style.setProperty("--accent", THEMES[name][0]);
   document.documentElement.style.setProperty("--accent-ink", THEMES[name][1]);
 };
@@ -2814,7 +2815,7 @@ const syncThemes = () => {
 document.querySelectorAll(".mini-swatches .swatch").forEach((btn) => {
   btn.addEventListener("click", () => {
     const name = btn.dataset.theme;
-    if (!THEMES[name]) return;
+    if (!Object.hasOwn(THEMES, name)) return;
     activeTheme = name;
     applyTheme(name);
     savePref("theme", name);
