@@ -117,10 +117,14 @@ function heapPop(heap) {
     while (true) {
       const l = (i << 1) + 1;
       const r = l + 1;
-      let s = i;
-      if (l < n && heap[l].cost < heap[s].cost) s = l;
-      if (r < n && heap[r].cost < heap[s].cost) s = r;
-      if (s === i) break;
+      let s = -1;
+      let bestCost = last.cost;
+      if (l < n && heap[l].cost < bestCost) {
+        s = l;
+        bestCost = heap[l].cost;
+      }
+      if (r < n && heap[r].cost < bestCost) s = r;
+      if (s === -1) break;
       heap[i] = heap[s];
       i = s;
     }

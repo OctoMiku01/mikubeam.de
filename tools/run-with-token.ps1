@@ -12,7 +12,7 @@ if (-not $args -or $args.Count -lt 1) {
   Write-Error "Kein Skript angegeben."
   exit 1
 }
-$requested = [string]$args[0] -replace '/', '\'
+$requested = ([string]$args[0] -replace '/', '\') -replace '^(?:\.\\)+', ''
 if ($allowedScripts -notcontains $requested) {
   Write-Error "Unzulässiges Skript für run-with-token.ps1: $requested"
   exit 1

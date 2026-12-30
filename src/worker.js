@@ -1744,7 +1744,7 @@ function cardVersion(card) {
 // preview is ready without a push. Checked once an hour (one row read); at most one build every
 // 7 days, counted from the last build (a push too) or the last call of the hook (flag fortnite-rebuild).
 const REBUILD_GAP_MS = 7 * 24 * 60 * 60 * 1000;
-function safeDeployHookUrl(raw) {
+export function safeDeployHookUrl(raw) {
   try {
     const u = new URL(String(raw ?? "").trim());
     if (u.protocol !== "https:" || u.port !== "" || u.username || u.password) return null;
@@ -1757,8 +1757,12 @@ function safeDeployHookUrl(raw) {
 }
 
 async function rebuildYearImages(env, now) {
+  if (!env.DEPLOY_HOOK_URL || !env.DB || new Date(now).getUTCMinutes() >= 5) return;
   const hook = safeDeployHookUrl(env.DEPLOY_HOOK_URL);
-  if (!hook || !env.DB || new Date(now).getUTCMinutes() >= 5) return;
+  if (!hook) {
+    console.warn("Fortnite year images: DEPLOY_HOOK_URL rejected (expected Cloudflare deploy hook URL)");
+    return;
+  }
   const fn = await getFortnite(config, env);
   if (!fn) return;
   const owner = config.fortnite?.name;
@@ -1781,10 +1785,11 @@ async function rebuildYearImages(env, now) {
 const KNOWN_PAST_SEASON_IDS = new Set((pastSeasons?.seasons ?? []).map((s) => s.id));
 export function plausibleFortniteWindow(raw) {
   if (!raw || raw === "season" || raw === "lifetime") return "season";
+  if (raw.length > 64) return null;
   if (KNOWN_PAST_SEASON_IDS.has(raw)) return raw;
   const yr = Number(raw);
-  if (/^\d{4}$/.test(raw) && yr >= 2017 && yr <= new Date(Date.now() + 3_600_000).getUTCFullYear()) return raw;
-  if (/^(?:ch\d+-m?s\d+|og-s\d+|season-\d{4}-\d{2}-\d{2}(?:-2)*)$/i.test(raw)) return raw;
+  if (/^\d{4}$/.test(raw) && yr >= 2017 && yr <= new Date(Date.now() + 3_600_000).getUTCFullYear() + 1) return raw;
+  if (/^(?:ch\d+-m?s\d+|og-s\d+|ch-[a-z0-9]+(?:-[a-z0-9]+){0,3}-season-[a-z0-9]+(?:-[a-z0-9]+){0,3}|season-(?:\d{1,4}|(?:until-)?\d{4}-\d{2}-\d{2}))(?:-2)*$/.test(raw)) return raw;
   return null;
 }
 

@@ -73,6 +73,7 @@ export function iconUrl(value) {
     const u = new URL(raw);
     if (u.protocol !== "https:" || u.port !== "" || u.username || u.password) return null;
     if (!ICON_HOSTS.has(u.hostname) || !/^\/(?:app-icons|app-assets)\//.test(u.pathname)) return null;
+    if (u.search && !/^\?size=\d{2,4}$/.test(u.search)) return null;
     return u.href;
   } catch {
     return null;

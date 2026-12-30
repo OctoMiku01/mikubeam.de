@@ -41,6 +41,7 @@ const SETTINGS_TTL_MS = 60 * 1000;
 // last_seen of a session is written at most once an hour.
 const TOUCH_MS = 60 * 60 * 1000;
 const MAX_BODY = 16 * 1024;
+const MAX_ADMIN_BODY = 256 * 1024;
 const MAX_PASSKEYS = 20;
 // Fixed user handle: there is only one account.
 const USER_ID = new TextEncoder().encode("mikubeam-owner");
@@ -691,6 +692,8 @@ async function checkSetupSecret(env, url, secret, ctx) {
     raw = await withTables(db, () => db.prepare(
       `INSERT INTO site_settings (key, value) VALUES ('setup-fail', json_object('count', 1, 'since', ?1, 'alerted', 0))
        ON CONFLICT(key) DO UPDATE SET value = CASE
+         WHEN NOT json_valid(site_settings.value) THEN json_object('count', 1, 'since', ?1, 'alerted', 0)
+         WHEN json_type(site_settings.value) != 'object' THEN json_object('count', 1, 'since', ?1, 'alerted', 0)
          WHEN (?1 - COALESCE(CAST(json_extract(site_settings.value, '$.since') AS INTEGER), 0)) >= ?2
            THEN json_object('count', 1, 'since', ?1, 'alerted', 0)
          ELSE json_set(site_settings.value, '$.count', COALESCE(CAST(json_extract(site_settings.value, '$.count') AS INTEGER), 0) + 1)
@@ -707,16 +710,24 @@ async function checkSetupSecret(env, url, secret, ctx) {
   // Compare digests so the time taken doesn't depend on how much of the secret was right.
   const [a, b] = await Promise.all([sha256(String(secret ?? "")), sha256(expected)]);
   if (!crypto.subtle.timingSafeEqual(a, b)) {
-    const shouldAlert = Number(state.count) >= 3 && (!state.alerted || now - Number(state.alerted) >= SETUP_WINDOW_MS);
+    const webhook = webhookUrl(env);
+    const shouldAlert = webhook && Number(state.count) >= 3 && (!state.alerted || now - Number(state.alerted) >= SETUP_WINDOW_MS);
+    let claimed = null;
     if (shouldAlert) {
-      const next = { ...state, alerted: now };
-      await withTables(db, () => db.prepare(
-        "UPDATE site_settings SET value = ?1 WHERE key = 'setup-fail'"
-      ).bind(JSON.stringify(next)).run()).catch(() => {});
+      // Update only $.alerted atomically so concurrent attempts cannot lose their $.count increments.
+      claimed = await withTables(db, () => db.prepare(
+        `UPDATE site_settings
+         SET value = json_set(value, '$.alerted', ?1)
+         WHERE key = 'setup-fail'
+           AND CASE WHEN json_valid(value) AND json_type(value) = 'object'
+             THEN (?1 - COALESCE(CAST(json_extract(value, '$.alerted') AS INTEGER), 0)) >= ?2
+             ELSE 0 END
+         RETURNING value`
+      ).bind(now, SETUP_WINDOW_MS).first("value")).catch(() => null);
     }
-    const webhook = shouldAlert ? webhookUrl(env) : null;
-    if (webhook) {
-      const alert = postToDiscord(webhook, `⚠️ **Fehlgeschlagene Setup-Secret-Versuche auf ${url.hostname}** (${state.count} in den letzten 15 Minuten).`, "Setup secret alert").catch(() => {});
+    if (claimed) {
+      const latestCount = Number(JSON.parse(claimed).count) || state.count;
+      const alert = postToDiscord(webhook, `⚠️ **Fehlgeschlagene Setup-Secret-Versuche auf ${url.hostname}** (${latestCount} in den letzten 15 Minuten).`, "Setup secret alert").catch(() => {});
       if (ctx) ctx.waitUntil(alert);
       else await alert;
     }
@@ -1196,7 +1207,7 @@ export async function handleAuth(request, env, ctx, ui) {
         await resetLinksConfig(env);
         return json({ ok: true, socials: config.socials ?? [], links: config.links ?? [], custom: false });
       }
-      const body = await readJson(request);
+      const body = await readJson(request, MAX_ADMIN_BODY);
       const saved = await saveLinksConfig(env, body);
       return json({ ok: true, ...saved });
     }
@@ -1255,7 +1266,7 @@ export async function handleAuth(request, env, ctx, ui) {
     if (pathname.startsWith("/admin/")) {
       const session = await getSession(request, env, ctx);
       if (!session) return redirect(`/login?next=${encodeURIComponent("/admin")}`);
-      if (Number(request.headers.get("content-length") || 0) > MAX_BODY) fail("Anfrage zu groß.", 413);
+      if (Number(request.headers.get("content-length") || 0) > MAX_ADMIN_BODY) fail("Anfrage zu groß.", 413);
       let form;
       try {
         form = await request.formData();

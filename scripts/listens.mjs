@@ -4,7 +4,7 @@
 // changed again or undone (unalias, then clean). scripts/fix-ui.mjs does the same in the browser;
 // the logic both share is in scripts/lib/listens-core.mjs.
 //
-//   $env:SCROBBLE_TOKEN = "…"          (PowerShell; the same token as in the scrobbler apps)
+//   $env:MUSIC_ADMIN_TOKEN = "…"       (PowerShell; or stored via tools\set-admin-token.ps1)
 //   node scripts/listens.mjs find <text>                       listens whose artist or title contains <text>
 //   node scripts/listens.mjs delete <id> [<id> …] [--yes]      delete listens (id from "find"); without --yes only shows them
 //   node scripts/listens.mjs rename-artist <artist> <new name> an artist gets another name, e.g. "林田匠" "Takumi Hayashida"
@@ -60,7 +60,7 @@ if (!command) {
   process.exit(1);
 }
 if (!token) {
-  console.error("Set SCROBBLE_TOKEN first (the token from the scrobbler apps).");
+  console.error("Set MUSIC_ADMIN_TOKEN first (or run tools\\set-admin-token.ps1).");
   process.exit(1);
 }
 

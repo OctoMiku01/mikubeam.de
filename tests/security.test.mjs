@@ -24,7 +24,7 @@ import { linkRepo, validRepo } from "../src/github.js";
 import { qrSvg } from "../src/qr.js";
 import { fixCommand } from "../src/suspicious.js";
 import { COSMETIC_ID, cleanStatus, safeFortniteImage } from "../src/lobbybot.js";
-import { pageHeaders, plausibleFortniteWindow, safeUrl } from "../src/worker.js";
+import { pageHeaders, plausibleFortniteWindow, safeDeployHookUrl, safeUrl } from "../src/worker.js";
 import { summarize as summarizeDiscordLeader } from "../src/discord-leader.js";
 import { yearAgoField } from "../src/yearago.js";
 import { assertSafeSiteUrl } from "../scripts/lib/listens-core.mjs";
@@ -33,9 +33,11 @@ import { fixPage } from "../scripts/lib/fix-page.mjs";
 // Minimal in-memory mock of Cloudflare D1 for auth & music unit tests.
 function mockDb() {
   const settings = new Map();
+  const sessions = new Map();
   const aliases = [];
   return {
     settings,
+    sessions,
     async batch(stmts) {
       const out = [];
       for (const s of stmts) out.push(await s.run());
@@ -51,12 +53,26 @@ function mockDb() {
             const prev = settings.get("setup-fail");
             let state = { count: 1, since: now, alerted: 0 };
             if (prev) {
-              const parsed = JSON.parse(prev);
-              if (now - Number(parsed.since || 0) < windowMs) {
-                state = { ...parsed, count: Number(parsed.count || 0) + 1 };
-              }
+              try {
+                const parsed = JSON.parse(prev);
+                if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && now - Number(parsed.since || 0) < windowMs) {
+                  state = { ...parsed, count: Number(parsed.count || 0) + 1 };
+                }
+              } catch {}
             }
             const next = JSON.stringify(state);
+            settings.set("setup-fail", next);
+            return col ? next : { value: next };
+          }
+          if (/UPDATE site_settings[\s\S]*json_set\(value, '\$\.alerted'/.test(sql)) {
+            const [now, windowMs] = args;
+            const prev = settings.get("setup-fail");
+            if (!prev) return null;
+            let parsed;
+            try { parsed = JSON.parse(prev); } catch { return null; }
+            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+            if (now - Number(parsed.alerted || 0) < windowMs) return null;
+            const next = JSON.stringify({ ...parsed, alerted: now });
             settings.set("setup-fail", next);
             return col ? next : { value: next };
           }
@@ -64,9 +80,16 @@ function mockDb() {
             const v = settings.get("setup-fail") ?? null;
             return col ? v : (v ? { value: v } : null);
           }
+          if (/SELECT value FROM site_settings WHERE key = 'site'/.test(sql)) {
+            const v = settings.get("site") ?? null;
+            return col ? v : (v ? { value: v } : null);
+          }
           if (/SELECT value FROM site_settings WHERE key = 'hmac-key'/.test(sql)) {
             const v = settings.get("hmac-key") ?? null;
             return col ? v : (v ? { value: v } : null);
+          }
+          if (/FROM auth_sessions WHERE hash = \?1/.test(sql)) {
+            return sessions.get(args[0]) ?? null;
           }
           return null;
         },
@@ -75,10 +98,8 @@ function mockDb() {
           return { results: [] };
         },
         async run() {
-          if (/UPDATE site_settings SET value = \?1 WHERE key = 'setup-fail'/.test(sql)) {
-            settings.set("setup-fail", args[0]);
-          } else if (/INSERT INTO site_settings \(key, value\) VALUES \('setup-fail'/.test(sql)) {
-            settings.set("setup-fail", args[0]);
+          if (/INSERT INTO site_settings \(key, value\) VALUES \('site'/.test(sql)) {
+            settings.set("site", args[0]);
           } else if (/DELETE FROM site_settings WHERE key = 'setup-fail'/.test(sql)) {
             settings.delete("setup-fail");
           } else if (/INSERT OR IGNORE INTO site_settings \(key, value\) VALUES \('hmac-key'/.test(sql)) {
@@ -552,13 +573,82 @@ test("TRANSIT: /transit GTFS directed routing, sign lookup, area mapping and str
   assert.equal(transitData.lines.length, 20);
   assert.equal(transitData.trips.length, 26);
 
-  // Every directed pair of stop areas must be reachable via true GTFS trips + transfers
+  // Every directed pair of stop areas from hubs must be reachable and match exact optimal cost
+  // against an independent linear-scan Dijkstra reference across all 3 routing criteria.
+  const refAdj = new Map();
+  const refAdd = (u, v, e) => {
+    let list = refAdj.get(u);
+    if (!list) {
+      list = [];
+      refAdj.set(u, list);
+    }
+    list.push({ ...e, targetKey: v });
+  };
+  const refLineById = Object.fromEntries(transitData.lines.map((l) => [l.id, l]));
+  for (const trip of transitData.trips) {
+    const line = refLineById[trip.line];
+    const stops = trip.stops;
+    const isClosedLoop = stops.length > 2 && stops[0] === stops[stops.length - 1];
+    const posKey = (i) => `${trip.id}|${isClosedLoop && i === stops.length - 1 ? 0 : i}`;
+    for (let i = 0; i < stops.length - 1; i++) {
+      refAdd(posKey(i), posKey(i + 1), { type: "ride", min: line.stepMin, fare: 0 });
+    }
+    for (let i = 0; i < stops.length; i++) {
+      if (isClosedLoop && i === stops.length - 1) continue;
+      const s = stops[i];
+      refAdd(`${s}|HUB`, posKey(i), { type: "board", min: line.mode === "ferry" ? 3 : 2, fare: line.fare });
+      refAdd(posKey(i), `${s}|HUB`, { type: "alight", min: 0, fare: 0 });
+    }
+  }
+  for (const tr of transitData.transfers ?? []) {
+    refAdd(`${tr.from}|HUB`, `${tr.to}|HUB`, { type: "walk", min: tr.min || 3, fare: 0 });
+  }
+  const refEdgeCost = (e, criteria) => {
+    if (criteria === "fewest") return (e.type === "board" ? 1000 : 0) + (e.type === "walk" ? 120 : 0) + e.min;
+    if (criteria === "cheapest") return e.fare * 100 + e.min + (e.type === "board" ? 5 : 0);
+    return e.min + (e.type === "board" ? 2 : 0);
+  };
+  const refShortestFrom = (fromId, criteria) => {
+    const startKey = `${fromId}|HUB`;
+    const dist = new Map([[startKey, 0]]);
+    const pq = [{ key: startKey, cost: 0 }];
+    while (pq.length) {
+      let best = 0;
+      for (let i = 1; i < pq.length; i++) if (pq[i].cost < pq[best].cost) best = i;
+      const cur = pq.splice(best, 1)[0];
+      if (cur.cost > (dist.get(cur.key) ?? Infinity)) continue;
+      for (const e of refAdj.get(cur.key) ?? []) {
+        const nc = cur.cost + refEdgeCost(e, criteria);
+        if (nc < (dist.get(e.targetKey) ?? Infinity)) {
+          dist.set(e.targetKey, nc);
+          pq.push({ key: e.targetKey, cost: nc });
+        }
+      }
+    }
+    return dist;
+  };
+  const routeObjectiveCost = (route, criteria) => route.legs.reduce((sum, l) => {
+    if (l.type === "walk") return sum + (criteria === "fewest" ? 120 : 0) + l.min;
+    const bMin = l.line.mode === "ferry" ? 3 : 2;
+    if (criteria === "fewest") return sum + 1000 + bMin + l.min;
+    if (criteria === "cheapest") return sum + l.fare * 100 + bMin + 5 + l.min;
+    return sum + bMin + 2 + l.min;
+  }, 0);
+
   const hubs = transitData.stations.filter((s) => s.hub);
-  for (const a of hubs) {
-    for (const b of transitData.stations) {
-      if (a.id === b.id) continue;
-      const r = computeTransitRoute(transitData, a.id, b.id);
-      assert.ok(r && r.legs.length > 0, `Unreachable: ${a.id} -> ${b.id}`);
+  for (const criteria of ["fastest", "fewest", "cheapest"]) {
+    for (const a of hubs) {
+      const optimal = refShortestFrom(a.id, criteria);
+      for (const b of transitData.stations) {
+        if (a.id === b.id) continue;
+        const r = computeTransitRoute(transitData, a.id, b.id, { criteria });
+        assert.ok(r && r.legs.length > 0, `Unreachable (${criteria}): ${a.id} -> ${b.id}`);
+        assert.equal(
+          routeObjectiveCost(r, criteria),
+          optimal.get(`${b.id}|HUB`),
+          `Suboptimal route (${criteria}): ${a.id} -> ${b.id}`,
+        );
+      }
     }
   }
 
@@ -655,13 +745,79 @@ test("VPM: /vpm area guard, vcc:// builder, semver sorting and URL sanitization"
 });
 
 test("AUDIT-2026: cache-key validation, prototype-lookup guards, headers, and stream/field caps", async () => {
-  // H1: /fortnite/card.png rejects arbitrary random window strings
+  // H1: /fortnite/card.png accepts static, year, and auto-archived season IDs and rejects arbitrary strings
   assert.equal(plausibleFortniteWindow(""), "season");
   assert.equal(plausibleFortniteWindow("season"), "season");
   assert.equal(plausibleFortniteWindow("lifetime"), "season");
   assert.equal(plausibleFortniteWindow("2026"), "2026");
   assert.equal(plausibleFortniteWindow("ch7-ms1"), "ch7-ms1");
+  assert.equal(plausibleFortniteWindow("ch-8-season-1"), "ch-8-season-1");
+  assert.equal(plausibleFortniteWindow("ch-8-season-ms1"), "ch-8-season-ms1");
+  assert.equal(plausibleFortniteWindow("ch-8-season-1-2"), "ch-8-season-1-2");
+  assert.equal(plausibleFortniteWindow("season-44"), "season-44");
+  assert.equal(plausibleFortniteWindow("season-until-2026-12-31"), "season-until-2026-12-31");
+  assert.equal(plausibleFortniteWindow("season-2026-12-31"), "season-2026-12-31");
+  assert.equal(plausibleFortniteWindow("CH-8-SEASON-1"), null);
   assert.equal(plausibleFortniteWindow("random-bust-123"), null);
+  assert.equal(plausibleFortniteWindow("ch-8-season-" + "1".repeat(60)), null);
+
+  // Admin blocklist accepts 100 Japanese entries (>16 KB URL-encoded)
+  {
+    const db = mockDb();
+    const token = "valid-session-token-for-blocklist-test";
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)));
+    const hash = [...digest].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const now = Date.now();
+    db.sessions.set(hash, { hash, device: "Test", created: now, last_seen: now, expires: now + 3600_000 });
+    const jpSongs = Array.from({ length: 100 }, (_, i) => `初音ミクと巡音ルカ – ワールドイズマイン完全版第${i + 1}曲`).join("\r\n");
+    const body = new URLSearchParams({ games: "", songs: jpSongs }).toString();
+    assert.ok(Buffer.byteLength(body) > 16 * 1024, "Expected URL-encoded Japanese blocklist > 16 KB");
+    const res = await handleAuth(new Request("https://mikubeam.de/admin/blocklist", {
+      method: "POST",
+      headers: {
+        origin: "https://mikubeam.de",
+        "sec-fetch-site": "same-origin",
+        cookie: `__Host-mb_session=${token}`,
+        "content-type": "application/x-www-form-urlencoded",
+        "content-length": String(Buffer.byteLength(body)),
+      },
+      body,
+    }), { DB: db }, null, { config: {} });
+    assert.equal(res.status, 303);
+    const saved = JSON.parse(db.settings.get("site"));
+    assert.equal(saved.blockSongs.length, 100);
+  }
+
+  // Setup secret Discord alert updates $.alerted atomically without clobbering $.count
+  {
+    const db = mockDb();
+    let webhookCalls = 0;
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+      if (String(url).startsWith("https://discord.com/api/webhooks/")) webhookCalls++;
+      return new Response(null, { status: 204 });
+    };
+    try {
+      const env = {
+        DB: db,
+        AUTH_SETUP_TOKEN: "0123456789abcdef0123456789abcdef",
+        DISCORD_WEBHOOK_URL: "https://discord.com/api/webhooks/123456789/abcdef",
+      };
+      const ui = { config: {}, esc: (s) => s, renderIcon: () => "", renderFooter: () => "", render: () => new Response("ok") };
+      for (let i = 0; i < 5; i++) {
+        const r = await handleAuth(new Request("https://mikubeam.de/auth/setup", {
+          method: "POST",
+          headers: { origin: "https://mikubeam.de", "sec-fetch-site": "same-origin", "content-type": "application/json" },
+          body: JSON.stringify({ secret: "wrong-secret" }),
+        }), env, null, ui);
+        assert.equal(r.status, 400);
+      }
+      assert.equal(webhookCalls, 1);
+      assert.equal(JSON.parse(db.settings.get("setup-fail")).count, 5);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  }
 
   // M6: Prototype property lookups rejected in transit-router and discord-leader
   assert.equal(computeTransitRoute(transitData, "toString", "constructor"), null);
@@ -692,8 +848,38 @@ test("AUDIT-2026: cache-key validation, prototype-lookup guards, headers, and st
   const field = yearAgoField(hugeAgo, { name: recapName, plays: (n) => `${n} plays` });
   assert.ok(field.value.length <= 1024);
 
-  // M7: iconUrl rejects encoded traversal
+  // M7: iconUrl rejects encoded traversal and unexpected query parameters, allows ?size=
   assert.equal(iconUrl("https://cdn.discordapp.com/app-icons/1/%2e%2e/a.png"), null);
+  assert.equal(iconUrl("https://cdn.discordapp.com/app-icons/1/a.png?size=128"), "https://cdn.discordapp.com/app-icons/1/a.png?size=128");
+  assert.equal(iconUrl("https://cdn.discordapp.com/app-icons/1/a.png?bust=1"), null);
+
+  // Deploy hook allowlist accepts Cloudflare Workers Builds / Pages hooks and rejects arbitrary URLs
+  assert.equal(
+    safeDeployHookUrl("https://api.cloudflare.com/client/v4/workers/builds/deploy_hooks/abc-123_XYZ"),
+    "https://api.cloudflare.com/client/v4/workers/builds/deploy_hooks/abc-123_XYZ",
+  );
+  assert.equal(
+    safeDeployHookUrl("https://api.cloudflare.com/client/v4/pages/webhooks/deploy_hooks/abc-123"),
+    "https://api.cloudflare.com/client/v4/pages/webhooks/deploy_hooks/abc-123",
+  );
+  assert.equal(safeDeployHookUrl("https://evil.example/client/v4/workers/builds/deploy_hooks/abc"), null);
+  assert.equal(safeDeployHookUrl("https://api.cloudflare.com/client/v4/workers/builds/deploy_hooks/abc/"), null);
+  assert.equal(safeDeployHookUrl("http://api.cloudflare.com/client/v4/workers/builds/deploy_hooks/abc"), null);
+
+  // Setup secret recovers cleanly when stored setup-fail value is malformed JSON
+  {
+    const db = mockDb();
+    db.settings.set("setup-fail", "not-json");
+    const env = { DB: db, AUTH_SETUP_TOKEN: "0123456789abcdef0123456789abcdef" };
+    const ui = { config: {}, esc: (s) => s, renderIcon: () => "", renderFooter: () => "", render: () => new Response("ok") };
+    const r = await handleAuth(new Request("https://mikubeam.de/auth/setup", {
+      method: "POST",
+      headers: { origin: "https://mikubeam.de", "sec-fetch-site": "same-origin", "content-type": "application/json" },
+      body: JSON.stringify({ secret: "wrong-secret" }),
+    }), env, null, ui);
+    assert.equal(r.status, 400);
+    assert.equal(JSON.parse(db.settings.get("setup-fail")).count, 1);
+  }
 
   // M7: serveCover rejects chunked response exceeding 2 MiB when streamed
   const origFetch = globalThis.fetch;
