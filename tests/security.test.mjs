@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 
 import { coverFromInput, isCoverUrl, serveCover } from "../src/now.js";
 import { renderMarkdown } from "../src/markdown.js";
@@ -764,16 +765,33 @@ test("AUDIT-2026: cache-key validation, prototype-lookup guards, headers, and st
   {
     const db = mockDb();
     const origPrepare = db.prepare.bind(db);
+    let hitFortniteDb = false;
+    let hitCache = false;
     db.prepare = (sql) => {
-      if (/fortnite/i.test(sql)) throw new Error("Overlong window must be rejected before D1");
+      if (/fortnite/i.test(sql)) hitFortniteDb = true;
       return origPrepare(sql);
     };
-    const res = await worker.fetch(
-      new Request(`https://mikubeam.de/fortnite/card.png?window=ch-8-season-${"1".repeat(60)}`),
-      { DB: db },
-      { waitUntil() {} },
-    );
-    assert.equal(res.status, 404);
+    const hadCaches = "caches" in globalThis;
+    const origCaches = globalThis.caches;
+    globalThis.caches = {
+      default: {
+        async match() { hitCache = true; return null; },
+        async put() { hitCache = true; },
+      },
+    };
+    try {
+      const res = await worker.fetch(
+        new Request(`https://mikubeam.de/fortnite/card.png?window=ch-8-season-${"1".repeat(60)}`),
+        { DB: db },
+        { waitUntil() {} },
+      );
+      assert.equal(res.status, 404);
+      assert.equal(hitCache, false, "Overlong window must be rejected before Cache API");
+      assert.equal(hitFortniteDb, false, "Overlong window must be rejected before D1");
+    } finally {
+      if (hadCaches) globalThis.caches = origCaches;
+      else delete globalThis.caches;
+    }
   }
 
   // Admin blocklist accepts 100 Japanese entries (>16 KB URL-encoded) and rejects >256 KB chunked streams with 413
@@ -863,6 +881,84 @@ test("AUDIT-2026: cache-key validation, prototype-lookup guards, headers, and st
       assert.equal(JSON.parse(db.settings.get("setup-fail")).count, 5);
     } finally {
       globalThis.fetch = origFetch;
+    }
+  }
+
+  // Real SQLite test: alert UPDATE refuses to alert if setup-fail raced back to count < 3
+  {
+    const raw = new DatabaseSync(":memory:");
+    let raceInjected = false;
+    let alertUpdateTried = false;
+    let webhookCalls = 0;
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+      if (String(url).startsWith("https://discord.com/api/webhooks/")) webhookCalls++;
+      return new Response(null, { status: 204 });
+    };
+    const sqliteDb = {
+      async batch(stmts) {
+        const out = [];
+        for (const s of stmts) out.push(await s.run());
+        return out;
+      },
+      prepare(sql) {
+        let args = [];
+        const stmt = {
+          bind(...a) { args = a; return stmt; },
+          async first(col) {
+            if (/UPDATE site_settings[\s\S]*json_set\(value, '\$\.alerted'/.test(sql)) {
+              alertUpdateTried = true;
+              if (!raceInjected) {
+                raceInjected = true;
+                // Simulate a concurrent success + fresh 1st failure resetting setup-fail to count = 1.
+                raw.prepare("UPDATE site_settings SET value = ?1 WHERE key = 'setup-fail'")
+                  .run(JSON.stringify({ count: 1, since: Date.now(), alerted: 0 }));
+              }
+            }
+            const row = raw.prepare(sql).get(...args);
+            if (!row) return null;
+            return col ? (row[col] ?? null) : row;
+          },
+          async all() { return { results: raw.prepare(sql).all(...args) }; },
+          async run() {
+            const info = raw.prepare(sql).run(...args);
+            return { meta: { changes: Number(info.changes ?? 0) } };
+          },
+        };
+        return stmt;
+      },
+    };
+    try {
+      const env = {
+        DB: sqliteDb,
+        AUTH_SETUP_TOKEN: "0123456789abcdef0123456789abcdef",
+        DISCORD_WEBHOOK_URL: "https://discord.com/api/webhooks/123456789/abcdef",
+      };
+      const ui = { config: {}, esc: (s) => s, renderIcon: () => "", renderFooter: () => "", render: () => new Response("ok") };
+      const attempt = () => handleAuth(new Request("https://mikubeam.de/auth/setup", {
+        method: "POST",
+        headers: { origin: "https://mikubeam.de", "sec-fetch-site": "same-origin", "content-type": "application/json" },
+        body: JSON.stringify({ secret: "wrong-secret" }),
+      }), env, null, ui);
+
+      for (let i = 0; i < 3; i++) assert.equal((await attempt()).status, 400);
+      assert.equal(alertUpdateTried, true);
+      assert.equal(webhookCalls, 0, "Stale alert UPDATE must not fire when count raced back to 1");
+      const afterRace = JSON.parse(raw.prepare("SELECT value FROM site_settings WHERE key = 'setup-fail'").get().value);
+      assert.equal(afterRace.count, 1);
+      assert.equal(afterRace.alerted, 0);
+
+      // Two more failures bring the fresh window to count = 3 and trigger the alert normally.
+      assert.equal((await attempt()).status, 400);
+      assert.equal(webhookCalls, 0);
+      assert.equal((await attempt()).status, 400);
+      assert.equal(webhookCalls, 1);
+      const afterThird = JSON.parse(raw.prepare("SELECT value FROM site_settings WHERE key = 'setup-fail'").get().value);
+      assert.equal(afterThird.count, 3);
+      assert.ok(afterThird.alerted > 0);
+    } finally {
+      globalThis.fetch = origFetch;
+      raw.close();
     }
   }
 

@@ -8,7 +8,7 @@
 // corrections from the table aliases); listens keeps the name as sent in raw_artist / raw_track
 // (NULL when nothing changed), so the rules can be applied again later. Tables are created on first
 // use; the raw columns are added to an older listens table when first needed.
-// For the owner's scripts (same token): GET /1/user/<name>/listens (backup), and /1/admin/…
+// For the owner's scripts (separate MUSIC_ADMIN_TOKEN): GET /1/user/<name>/listens (backup), and /1/admin/…
 // (see admin() below) to correct the history.
 
 import { sameSecret } from "./presence.js";
@@ -351,9 +351,10 @@ export async function listenBrainz(request, env, { onNowPlaying, isOwner } = {})
 }
 
 // GET /1/user/<name>/listens?count=&max_ts=&min_ts= – the stored listens, newest first, in
-// ListenBrainz's format, for backups (scripts/backup-listens.mjs). Unlike ListenBrainz it needs the
-// token: the full history is not public. max_ts and min_ts (seconds) are exclusive; to page back,
-// pass the oldest listened_at of a page as the next max_ts. At most 1000 per request.
+// ListenBrainz's format, for backups (scripts/backup-listens.mjs). Unlike ListenBrainz it needs
+// MUSIC_ADMIN_TOKEN (or the owner's login cookie): the full history is not public. max_ts and
+// min_ts (seconds) are exclusive; to page back, pass the oldest listened_at of a page as the next
+// max_ts. At most 1000 per request.
 // The names as sent: a restored backup is cleaned up again with the rules of that time.
 const LIST_LISTENS = "SELECT played, COALESCE(raw_artist, artist) AS artist, COALESCE(raw_track, track) AS track, album, duration, url FROM listens WHERE played < ?1 AND played > ?2 ORDER BY played DESC LIMIT ?3";
 
@@ -390,7 +391,8 @@ async function readListens(request, env, isOwner) {
   return reply(200, { payload: { count: listens.length, user_id: USER_NAME, listens } }, { cors: false });
 }
 
-// /1/admin/… for scripts/listens.mjs, with the same token. The worker only reads and writes rows;
+// /1/admin/… for scripts/listens.mjs, protected by MUSIC_ADMIN_TOKEN (or the owner's login cookie).
+// The worker only reads and writes rows;
 // the script works out what to change (it applies normalize.js to the whole history), so no
 // request needs more than a little CPU time.
 //   GET  listens?after=<json [played, artist, track]>&count=  – stored listens in order, at most
