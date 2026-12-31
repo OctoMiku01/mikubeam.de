@@ -1654,7 +1654,7 @@ main.wide {
 /* SVG interactive elements & animations */
 /* Line widths and dashes are screen pixels, so they stay constant while zooming */
 #tr-transfers path, #tr-lines path, #tr-route path { vector-effect: non-scaling-stroke; }
-/* No animated or transitioned transform/opacity on elements inside the map: browsers give each of them
+/* No opacity on large groups and no animated transform/opacity inside the map: browsers give each of them
    its own graphics layer and split the map around it. Phones run out of graphics memory while zooming
    and leave whole layers blank. Hover effects are therefore limited to devices with a mouse. */
 .tr-line-group { cursor: pointer; }
@@ -1681,8 +1681,9 @@ main.wide {
 }
 
 .tr-vehicle { cursor: pointer; }
-.tr-vehicle.selected .veh-ring { opacity: 0.9; }
-.tr-vehicle.boarding .veh-halo { opacity: 0.9; animation: trPulse 1.5s ease-out infinite; }
+.veh-ring { display: none; }
+.tr-vehicle.selected .veh-ring { display: inline; stroke-opacity: 0.9; }
+.tr-vehicle.boarding .veh-halo { fill-opacity: 0.9; animation: trPulse 1.5s ease-out infinite; }
 
 @keyframes trFlow { to { stroke-dashoffset: -56; } }
 .tr-route-flow { stroke-dasharray: 16 12; animation: trFlow 1.05s linear infinite; }
@@ -1692,7 +1693,8 @@ main.wide {
   to { r: var(--pulse-r); fill-opacity: 0; stroke-opacity: 0; }
 }
 .tr-pulse {
-  opacity: 0.9;
+  fill-opacity: 0.9;
+  stroke-opacity: 0.9;
   animation: trPulse 1.65s ease-out infinite;
 }
 

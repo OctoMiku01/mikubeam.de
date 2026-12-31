@@ -676,7 +676,7 @@ function pulseTo(circle) {
 function rebuildRidePreviewNode(u) {
   if (!ridePreview) return;
   const g = svgEl("g", { class: "tr-ride-preview" });
-  g.appendChild(pulseTo(svgEl("circle", { r: 10 * u, fill: "var(--accent)", opacity: 0.3, class: "tr-pulse" })));
+  g.appendChild(pulseTo(svgEl("circle", { r: 10 * u, fill: "var(--accent)", class: "tr-pulse" })));
   g.appendChild(svgEl("circle", { r: 6.2 * u, fill: "#ffffff", stroke: "var(--accent)", "stroke-width": 2.4 * u }));
   g.appendChild(svgEl("circle", { r: 2.4 * u, fill: "#071420" }));
   layerVehicles.appendChild(g);
@@ -853,14 +853,13 @@ function rebuildVehicles(trips, u) {
 
     for (const veh of cycle.vehicles) {
       const g = svgEl("g", { class: "tr-vehicle", "data-veh": veh.id });
-      const halo = pulseTo(svgEl("circle", { class: "veh-halo", r: (w * 0.65) * u, fill: col, opacity: 0.32 }));
+      const halo = pulseTo(svgEl("circle", { class: "veh-halo", r: (w * 0.65) * u, fill: col, "fill-opacity": 0.32 }));
       const ring = svgEl("circle", {
         class: "veh-ring",
         r: (w * 0.88) * u,
         fill: "none",
         stroke: "#ffffff",
         "stroke-width": 2.0 * u,
-        opacity: 0,
       });
       const body = svgEl("rect", {
         x: (-w / 2) * u,
@@ -1247,8 +1246,8 @@ function renderMap() {
     const col = trackColor(line);
     const isHl = hl === lid;
     const isLocalBus = isCityLine(line) && line.mode === "bus";
-    let opacity = !schematic && isLocalBus && state.zoom < 1.5 ? 0.56 : 0.96;
-    if (hl) opacity = isHl ? 1 : 0.14;
+    let opacity = !schematic && isLocalBus && state.zoom < 1.5 ? 0.56 : undefined;
+    if (hl) opacity = isHl ? undefined : 0.14;
     else if (hasRoute) opacity = isLocalBus ? 0.14 : 0.24;
 
     const baseW = isHl
@@ -1350,7 +1349,7 @@ function renderMap() {
           ...base,
           stroke: col,
           "stroke-width": 11,
-          opacity: 0.34,
+          "stroke-opacity": 0.34,
           filter: "url(#trGlow)",
         }));
         layerRoute.appendChild(svgEl("path", { ...base, stroke: "#071320", "stroke-width": 8.8 }));
@@ -1359,7 +1358,7 @@ function renderMap() {
           ...base,
           stroke: "#ffffff",
           "stroke-width": 2.0,
-          opacity: 0.92,
+          "stroke-opacity": 0.92,
           class: "tr-route-flow",
         }));
       }
@@ -1385,7 +1384,7 @@ function renderMap() {
     const isInterchange = st.hub || linesHere.length >= 2 || isXfer;
     const endpoint = isStart || isEnd;
 
-    let opacity = 1;
+    let opacity;
     if (hl && !isHlStop) opacity = 0.14;
     else if (hasRoute && !onRoute && !endpoint) opacity = isDense && !st.hub ? 0.2 : 0.38;
 
@@ -1538,7 +1537,7 @@ function renderMap() {
       const [px, py] = coordOf(parent);
       const isSelectedSign = state.selectedSign === sign.id;
       const pinR = isServedSign ? basePinR : basePinR * 0.82;
-      const g = svgEl("g", { class: "tr-sign-pin", opacity: isServedSign || isSelectedSign ? 1 : 0.78 });
+      const g = svgEl("g", { class: "tr-sign-pin" });
 
       // Subtle hairline connector linking nearby street-side signs to their parent stop area
       const distToParent = Math.hypot(cx - px, cy - py);
@@ -1551,7 +1550,7 @@ function renderMap() {
           stroke: "var(--accent)",
           "stroke-width": 1.1 * u,
           "stroke-dasharray": `${2 * u} ${2 * u}`,
-          opacity: 0.42,
+          "stroke-opacity": 0.42,
           "pointer-events": "none",
         }));
       }
@@ -1567,8 +1566,8 @@ function renderMap() {
       ].join(" ");
       g.appendChild(svgEl("polygon", {
         points: diamondPts,
-        fill: isSelectedSign ? "#ffffff" : isServedSign ? "var(--accent)" : "rgba(11, 20, 32, 0.85)",
-        stroke: isSelectedSign ? "var(--accent)" : isServedSign ? "#071420" : "#cbd5e1",
+        fill: isSelectedSign ? "#ffffff" : isServedSign ? "var(--accent)" : "rgba(11, 20, 32, 0.66)",
+        stroke: isSelectedSign ? "var(--accent)" : isServedSign ? "#071420" : "rgba(203, 213, 225, 0.78)",
         "stroke-width": (isSelectedSign ? 2.1 : 1.5) * u,
         "stroke-linejoin": "round",
         class: "tr-pin-mark",

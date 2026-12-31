@@ -365,11 +365,15 @@ export function renderBackdrop(layer, mapStyle, schematicNet, showRegionLabels, 
         ["Leonida Straits", 458, 1002, 11.5],
       ];
 
-      const rg = svgEl("g", { opacity: primaryOpacity, "pointer-events": "none" });
+      // Fade fill and stroke instead of the group: a group with opacity becomes its own graphics layer while
+      // zooming and pushes the lines above it into yet another one, which phones then draw late or not at all
+      const faded = (strength) => ({ "fill-opacity": strength, "stroke-opacity": strength * strength });
+      const rg = svgEl("g", { "pointer-events": "none" });
       for (const [txt, x, y, sz] of primaryLand) {
         rg.appendChild(svgEl("text", {
           x,
           y,
+          ...faded(primaryOpacity),
           fill: landFill,
           stroke: landStroke,
           "stroke-width": 3.2,
@@ -388,6 +392,7 @@ export function renderBackdrop(layer, mapStyle, schematicNet, showRegionLabels, 
           rg.appendChild(svgEl("text", {
             x,
             y,
+            ...faded(primaryOpacity * 0.86),
             fill: landFill,
             stroke: landStroke,
             "stroke-width": 2.4,
@@ -398,7 +403,6 @@ export function renderBackdrop(layer, mapStyle, schematicNet, showRegionLabels, 
             "font-weight": 800,
             "letter-spacing": "0.08em",
             "text-anchor": "middle",
-            opacity: 0.86,
           }, txt));
         }
       }
@@ -407,6 +411,7 @@ export function renderBackdrop(layer, mapStyle, schematicNet, showRegionLabels, 
         rg.appendChild(svgEl("text", {
           x,
           y,
+          ...faded(primaryOpacity),
           fill: waterFill,
           stroke: waterStroke,
           "stroke-width": 2.2,
@@ -517,7 +522,7 @@ export function renderBackdrop(layer, mapStyle, schematicNet, showRegionLabels, 
         "font-weight": 800,
         "letter-spacing": "0.18em",
         "text-anchor": "middle",
-        opacity: 0.62,
+        "fill-opacity": 0.62,
         "pointer-events": "none",
       }, txt));
     }
