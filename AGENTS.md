@@ -45,6 +45,7 @@ Persönliche Link-, Status-, Musik- und Fortnite-Statistik-Website als serversei
 
 ## Wichtige Konventionen & Besonderheiten
 
+- **`AGENTS.md` immer mitpflegen:** Sie ist die geräteübergreifende Erinnerung für dieses Projekt. Bei jeder Änderung an Architektur, Befehlen, Versionen, Branches, Entscheidungen oder Stolperfallen im selben Commit aktualisieren und Veraltetes ersetzen statt nur anzuhängen; keine Secrets oder privaten Daten eintragen. Gepusht wird nur nach Freigabe des Nutzers.
 - **Free-Plan-Budgets strikt einhalten**:
   - **CPU ≤ 10 ms/Aufruf**: Keine teuren Regex-/Vollverlaufs-Berechnungen im Request-Pfad; Cover-Nachsuche im Cron pausiert bei Recap-Läufen (`recapRun`).
   - **D1 ≤ 5 Mio. Rows read/Tag**: Song-/Künstler-Abfragen mit `= ?1 COLLATE NOCASE` (Index `listens_song`) und Aggregattabellen (`song_totals`, `play_hours` per Trigger) schreiben. **Keinen** Index auf `lower(artist)` anlegen (führt sonst zu Vollscans bei `GROUP BY`); neue Abfragen mit `EXPLAIN QUERY PLAN` prüfen. Bei Änderungen an Aggregattabellen/Triggern die Backfill-Flag-Version in `ensureSchema()` erhöhen.
