@@ -491,7 +491,7 @@ export function transitPage(c, { esc, jsonForScript }, searchParams = null) {
 
       <!-- SVG Map Viewport -->
       <div id="tr-viewport" class="tr-viewport">
-        <svg id="tr-svg" viewBox="0 0 850 1100" preserveAspectRatio="xMidYMid meet" role="img" aria-label="GTA 6 Leonida Transit Network Map">
+        <svg id="tr-svg" viewBox="0 0 850 1100" preserveAspectRatio="xMidYMid meet" role="group" aria-label="GTA 6 Leonida Transit Network Map. Use the arrow keys to move between stops and Enter to open one.">
           <defs>
             <filter id="trGlow" x="-30%" y="-30%" width="160%" height="160%">
               <feGaussianBlur stdDeviation="3.2" result="blur"/>
@@ -522,7 +522,7 @@ export function transitPage(c, { esc, jsonForScript }, searchParams = null) {
       </div>
 
       <!-- Docked Bottom-Left Station Detail Card -->
-      <div id="tr-popover" class="tr-popover" hidden>
+      <div id="tr-popover" class="tr-popover" role="group" aria-labelledby="tr-pop-name" tabindex="-1" hidden>
         <div class="pop-head">
           <div>
             <div id="tr-pop-name" class="pop-name"></div>

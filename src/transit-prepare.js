@@ -2,6 +2,8 @@
 // calibrated geographic coordinates (aligned with the 850x1100 gtadb.org CC BY 4.0 day map),
 // road/rail-traced geographic paths, and dual color tokens (high-contrast dark vs official light paper).
 
+import { averageBoardingWaits } from "./transit-simulation.js";
+
 const PAPER_COLORS = {
   "1029": "#1b2a6b",
   "1024": "#1f1f1f",
@@ -67,11 +69,14 @@ export function prepareTransitData(feed, geometry = {}) {
     { from: "s_pbay", to: "c_sw3_peacock", min: 3 },
   ];
 
+  // Average wait per trip from the simulated timetable, so the router knows how often a line runs
+  const waits = averageBoardingWaits({ lines, stations, trips });
+
   return {
     ...feed,
     lines,
     stations,
-    trips,
+    trips: trips.map((t) => ({ ...t, waitMin: waits[t.id] })),
     transfers,
     signs: [...signsById.values()],
     signCount: feed.signs.length,

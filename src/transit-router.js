@@ -57,7 +57,6 @@ function buildGraph(data, modes, onlyLine) {
       if (isClosedLoop && i === stops.length - 1) continue;
       const s = stops[i];
       if (!stationById[s]) continue;
-      const transferMin = line.mode === "ferry" ? 3 : 2;
       addEdge(`${s}|HUB`, posKey(i), {
         type: "board",
         line,
@@ -65,7 +64,7 @@ function buildGraph(data, modes, onlyLine) {
         from: s,
         to: s,
         sign: signs[i],
-        min: transferMin,
+        min: trip.waitMin,
         fare: line.fare,
       });
       addEdge(posKey(i), `${s}|HUB`, {
@@ -196,11 +195,16 @@ export function computeTransitRoute(data, fromId, toId, {
   const legs = [];
   let curLeg = null;
   let totalMin = 0;
+  let transferWaitMin = 0;
   let totalFare = 0;
   for (const e of raw) {
     if (e.type === "board") {
       totalFare += e.fare;
-      totalMin += legs.length > 0 ? e.min : 0;
+      // The wait for the first vehicle counts when choosing the route, but not as travel time
+      if (legs.some((l) => l.type === "ride")) {
+        totalMin += e.min;
+        transferWaitMin += e.min;
+      }
       curLeg = {
         type: "ride",
         line: e.line,
@@ -244,6 +248,7 @@ export function computeTransitRoute(data, fromId, toId, {
     toArea,
     legs,
     totalMin,
+    transferWaitMin,
     totalFare,
     transfers: Math.max(0, rideLegs.length - 1),
   };

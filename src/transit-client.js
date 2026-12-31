@@ -936,6 +936,81 @@ document.addEventListener("visibilitychange", () => {
   else startSimLoop();
 });
 
+// ================= KEYBOARD ACCESS TO MAP STOPS =================
+// The map is a single Tab stop: arrow keys move between stops, Enter or Space opens the stop card.
+const ARROW_DIRS = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] };
+let stationNodes = new Map();
+let mapFocusId = null;
+let restoringFocus = false;
+
+function stationTooltipAt(st, linesHere, pos) {
+  showTooltip(pos, st.name, `${st.area}${st.hub ? " · Interchange Hub" : ""}`, linesHere);
+}
+
+function setMapTabStop(id) {
+  stationNodes.get(mapFocusId)?.setAttribute("tabindex", "-1");
+  mapFocusId = id;
+  stationNodes.get(id)?.setAttribute("tabindex", "0");
+}
+
+function focusStation(id) {
+  stationNodes.get(id)?.focus({ preventScroll: true });
+}
+
+function nextStationInDirection(fromId, [dx, dy]) {
+  const [x0, y0] = coordOf(stationById[fromId]);
+  let best = null;
+  let bestCost = Infinity;
+  for (const id of stationNodes.keys()) {
+    if (id === fromId) continue;
+    const [x, y] = coordOf(stationById[id]);
+    const along = (x - x0) * dx + (y - y0) * dy;
+    const across = Math.abs((x - x0) * dy) + Math.abs((y - y0) * dx);
+    if (along <= 0 || across > along) continue;
+    const cost = along + across * 1.5;
+    if (cost < bestCost) {
+      best = id;
+      bestCost = cost;
+    }
+  }
+  return best;
+}
+
+function wireStationKeyboard(g, st, linesHere) {
+  const lineText = linesHere.length ? `, lines ${linesHere.map((l) => l.short).join(", ")}` : "";
+  g.setAttribute("role", "button");
+  g.setAttribute("tabindex", "-1");
+  g.setAttribute("aria-label", `${st.name}, ${st.area}${st.hub ? ", interchange" : ""}${lineText}`);
+  g.addEventListener("focus", () => {
+    setMapTabStop(st.id);
+    if (!g.matches(":focus-visible")) return;
+    const box = g.getBoundingClientRect();
+    const view = vp.getBoundingClientRect();
+    const cx = box.left + box.width / 2;
+    const cy = box.top + box.height / 2;
+    const inView = cx > view.left + 40 && cx < view.right - 40 && cy > view.top + 90 && cy < view.bottom - 60;
+    if (!inView && !restoringFocus) {
+      state.followVehicleId = null;
+      animateCameraTo(...coordOf(st), state.zoom); // re-renders, which shows the tooltip in place
+    } else {
+      stationTooltipAt(st, linesHere, { clientX: cx, clientY: cy });
+    }
+  });
+  g.addEventListener("blur", hideTooltip);
+  g.addEventListener("keydown", (ev) => {
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (ev.key === "Enter" || ev.key === " ") {
+      ev.preventDefault();
+      openStationCard(st);
+      popover.focus({ preventScroll: true });
+    } else if (ARROW_DIRS[ev.key]) {
+      ev.preventDefault();
+      const next = nextStationInDirection(st.id, ARROW_DIRS[ev.key]);
+      if (next) focusStation(next);
+    }
+  });
+}
+
 // ================= MAIN SVG MAP RENDERER =================
 let lastBackdropKey = "";
 
@@ -961,6 +1036,9 @@ function renderMap() {
     renderBackdrop(layerBackdrop, style, state.schematicNet, state.showRegionLabels, state.zoom);
   }
 
+  // Re-rendering replaces every stop, so remember which one had the keyboard focus
+  const hadMapFocus = layerStations.contains(document.activeElement);
+  stationNodes = new Map();
   layerTransfers.replaceChildren();
   layerLines.replaceChildren();
   layerRoute.replaceChildren();
@@ -1270,10 +1348,10 @@ function renderMap() {
       ev.stopPropagation();
       openStationCard(st);
     });
-    g.addEventListener("pointermove", (ev) => {
-      showTooltip(ev, st.name, `${st.area}${st.hub ? " · Interchange Hub" : ""}`, linesHere);
-    });
+    g.addEventListener("pointermove", (ev) => stationTooltipAt(st, linesHere, ev));
     g.addEventListener("pointerleave", hideTooltip);
+    wireStationKeyboard(g, st, linesHere);
+    stationNodes.set(st.id, g);
 
     if (endpoint) {
       g.appendChild(svgEl("circle", {
@@ -1289,6 +1367,15 @@ function renderMap() {
 
     const r = (endpoint ? 6.6 : isInterchange ? 5.2 : isDense && !schematic && state.zoom < 1.8 ? 2.2 : 3.4) * sizeMul;
     g.appendChild(svgEl("circle", { cx: x, cy: y, r: Math.max(r + 4, 9) * u, fill: "transparent" }));
+    g.appendChild(svgEl("circle", {
+      cx: x,
+      cy: y,
+      r: Math.max(r + 6, 11) * u,
+      fill: "#071420",
+      stroke: "var(--accent)",
+      "stroke-width": 3 * u,
+      class: "tr-focus-ring",
+    }));
 
     if (isInterchange && !endpoint && (schematic || st.hub || linesHere.length >= 3)) {
       const cw = (linesHere.length >= 3 ? 13 : 10.5) * u * sizeMul;
@@ -1645,6 +1732,15 @@ function renderMap() {
 
   rebuildVehicles(trips, u);
   applyTransform();
+
+  const tabStop = [mapFocusId, state.selectedStation, fromArea, "s_vcc"].find((id) => stationNodes.has(id))
+    ?? stationNodes.keys().next().value;
+  setMapTabStop(tabStop ?? null);
+  if (hadMapFocus) {
+    restoringFocus = true;
+    focusStation(tabStop);
+    restoringFocus = false;
+  }
 }
 
 // ================= STATION DETAIL CARD & SIMULATED DEPARTURE BOARD =================
@@ -1915,6 +2011,15 @@ function closeVehicleCard() {
   if (mapStage && popover.hidden) mapStage.classList.remove("card-open");
 }
 
+function syncRouteTime(min) {
+  const r = state.route;
+  const text = `~${Math.round(min)} min`;
+  const tile = document.getElementById("tr-route-time");
+  if (tile && tile.textContent !== text) tile.textContent = text;
+  const trip = `${text} · ${r.transfers} transfer${r.transfers === 1 ? "" : "s"} · $${r.totalFare}`;
+  if (mobileTripText.textContent !== trip) mobileTripText.textContent = trip;
+}
+
 function renderRouteDepBar() {
   if (!routeDepBar || state.ridePreviewActive) return;
   if (!state.route) {
@@ -1922,6 +2027,8 @@ function renderRouteDepBar() {
     return;
   }
   const nextDep = getNextRouteDeparture(SCHEDULE, state.route, state.simMin);
+  // Travel time of this very connection, so that it matches the departure and arrival shown below it
+  syncRouteTime(nextDep ? nextDep.travelMin : state.route.totalMin);
   if (!nextDep) {
     routeDepBar.hidden = true;
     return;
@@ -2308,19 +2415,13 @@ function renderRoutePanel() {
   shareBtn.disabled = !r;
   railRouteDot.hidden = !r;
   handleBadge.hidden = !(r || state.highlightLine);
-  renderRouteDepBar();
-
-  if (r) {
-    mobileTripText.textContent = `~${r.totalMin} min · ${r.transfers} transfer${r.transfers === 1 ? "" : "s"} · $${r.totalFare}`;
-    mobileTripBar.hidden = false;
-  } else {
-    mobileTripBar.hidden = true;
-  }
+  mobileTripBar.hidden = !r;
 
   summary.replaceChildren();
   steps.replaceChildren();
 
   if (!r) {
+    renderRouteDepBar();
     const msg = document.createElement("div");
     msg.style.cssText = "grid-column:1/-1;font-size:12.5px;color:var(--text-muted);padding:4px 2px;";
     if (!state.from || !state.to) {
@@ -2335,7 +2436,7 @@ function renderRoutePanel() {
   }
 
   for (const [val, lbl, accent] of [
-    [`~${r.totalMin} min`, "Est. time", true],
+    [`~${r.totalMin} min`, r.transferWaitMin ? "Incl. waits" : "Est. time", true],
     [`${r.transfers}×`, "Transfers", false],
     [`$${r.totalFare}`, "Est. fare", false],
   ]) {
@@ -2344,12 +2445,14 @@ function renderRoutePanel() {
     const v = document.createElement("div");
     v.className = `stat-val${accent ? " accent" : ""}`;
     v.textContent = val;
+    if (accent) v.id = "tr-route-time";
     const l = document.createElement("div");
     l.className = "stat-lbl";
     l.textContent = lbl;
     tile.append(v, l);
     summary.appendChild(tile);
   }
+  renderRouteDepBar();
 
   for (const leg of r.legs) {
     const card = document.createElement("div");
@@ -3224,14 +3327,19 @@ vp.addEventListener("wheel", (e) => {
 document.addEventListener("keydown", (ev) => {
   const inInput = Boolean(ev.target.closest("input, textarea"));
   if (ev.key === "Escape") {
-    if (!popover.hidden) closeStationCard();
+    if (!popover.hidden) {
+      const backToMap = popover.contains(document.activeElement) ? state.selectedStation : null;
+      closeStationCard();
+      if (backToMap) focusStation(backToMap);
+    }
     else if (!vehicleCard.hidden) { closeVehicleCard(); renderMap(); }
     else if (state.ridePreviewActive) stopRidePreview();
     else if (state.highlightLine) selectLine(null);
     else if (state.mobileDrawerOpen) setMobileDrawer(false);
     return;
   }
-  if (inInput) return;
+  // Leave browser shortcuts such as Ctrl+0 / Ctrl++ (page zoom) or Ctrl+1 (tab) alone
+  if (inInput || ev.ctrlKey || ev.metaKey || ev.altKey) return;
   if (ev.key === "/") {
     ev.preventDefault();
     if (state.drawerCollapsed && !mobileMQ.matches) setDrawerCollapsed(false);

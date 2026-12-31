@@ -3,6 +3,10 @@
 // per-stop dwell + smooth acceleration/braking profiles, live vehicle positions, and
 // synchronized Station Departure Boards.
 
+const DAY_MIN = 1440;
+// Minutes needed to change vehicles (platform change, or boarding after a walking transfer)
+const CHANGE_MIN = 1;
+
 function cleanStopName(name) {
   return String(name || "").split(" (")[0].trim();
 }
@@ -102,6 +106,23 @@ function defaultFleetSize(line, cycleMin) {
   if (cycleMin >= 40) return 3;
   if (cycleMin >= 22) return 2;
   return 1;
+}
+
+// Tells the vehicles of a line's opposite loops apart: every vehicle id must be unique
+function vehiclePrefix(cycle) {
+  if (cycle.tripIds.length !== 1) return "";
+  if (/_(?:ccw|counterclockwise)$/.test(cycle.id)) return "CCW-";
+  if (/_(?:cw|clockwise)$/.test(cycle.id)) return "CW-";
+  return /_(?:back|b)$/.test(cycle.id) ? "B-" : "";
+}
+
+// Average wait for the next vehicle of each trip, in minutes: change time + half a headway
+export function averageBoardingWaits(data) {
+  const waits = Object.create(null);
+  for (const cycle of buildSimulationSchedule(data).cycles) {
+    for (const tripId of cycle.tripIds) waits[tripId] = CHANGE_MIN + Math.round(cycle.headwayMin / 2);
+  }
+  return waits;
 }
 
 // Build deterministic physical vehicle cycles & vehicle roster from prepared GTFS data
@@ -204,7 +225,21 @@ export function buildSimulationSchedule(data) {
       seg.endMin = t + seg.durMin;
       t = seg.endMin;
     }
-    cycle.cycleMin = Math.max(1, t);
+    // Stretch the first stop's dwell (layover) so a whole number of cycles fits into 24 h. Otherwise
+    // vehicles would jump and departures would shift whenever the clock wraps at midnight.
+    const runMin = Math.max(1, t);
+    cycle.cycleMin = DAY_MIN / Math.max(1, Math.floor(DAY_MIN / runMin));
+    const layoverMin = cycle.cycleMin - runMin;
+    cycle.segments.forEach((seg, si) => {
+      if (si === 0) {
+        seg.dwellMin += layoverMin;
+        seg.durMin += layoverMin;
+      } else {
+        seg.startMin += layoverMin;
+      }
+      seg.departMin += layoverMin;
+      seg.endMin += layoverMin;
+    });
     cycle.fleetCount = defaultFleetSize(cycle.line, cycle.cycleMin);
     cycle.headwayMin = cycle.cycleMin / cycle.fleetCount;
     // Deterministic staggered phase per cycle so vehicles aren't all clumped at minute 0
@@ -213,15 +248,7 @@ export function buildSimulationSchedule(data) {
     cycle.vehicles = [];
     for (let k = 0; k < cycle.fleetCount; k++) {
       const offsetMin = (basePhase + k * cycle.headwayMin) % cycle.cycleMin;
-      const suffix = cycle.tripIds.length === 1 && cycle.id.endsWith("_ccw")
-        ? `CCW-${k + 1}`
-        : cycle.tripIds.length === 1 && cycle.id.endsWith("_cw")
-          ? `CW-${k + 1}`
-          : cycle.tripIds.length === 1 && cycle.id.endsWith("_back")
-            ? `B-${k + 1}`
-            : cycle.tripIds.length === 1 && cycle.id.endsWith("_b")
-              ? `B-${k + 1}`
-              : `${k + 1}`;
+      const suffix = `${vehiclePrefix(cycle)}${k + 1}`;
       const veh = {
         id: `${cycle.line.id}#${suffix}`,
         label: `${cycle.line.short} #${suffix}`,
@@ -409,40 +436,73 @@ export function getStationDepartures(schedule, stationId, simMin, {
   return unique;
 }
 
-// Find next departure matching the first ride leg of a planned route
-export function getNextRouteDeparture(schedule, route, simMin) {
-  if (!route || !route.legs?.length) return null;
-  const firstRide = route.legs.find((l) => l.type === "ride");
-  if (!firstRide || firstRide.stops.length < 2) return null;
-
-  const boardStop = firstRide.stops[0];
-  const nextStop = firstRide.stops[1];
-  const events = schedule.stationEvents.get(boardStop) || [];
-
+// Earliest arrival for one ride leg when standing at its first stop at `simMin`
+function nextRideForLeg(schedule, leg, simMin) {
   let best = null;
-  for (const { cycle, seg } of events) {
-    if (cycle.line.id !== firstRide.line.id) continue;
-    if (seg.to !== nextStop) continue;
-    const cycleMin = cycle.cycleMin;
+  for (const { cycle, seg } of schedule.stationEvents.get(leg.stops[0]) || []) {
+    if (cycle.line.id !== leg.line.id) continue;
+    const segs = cycle.segments;
+    const hops = leg.stops.length - 1;
+    let rideMin = -seg.dwellMin;
+    let matches = true;
+    for (let i = 0; i < hops; i++) {
+      const s = segs[(seg.index + i) % segs.length];
+      if (s.to !== leg.stops[i + 1]) {
+        matches = false;
+        break;
+      }
+      rideMin += s.durMin;
+    }
+    if (!matches) continue;
 
     for (const veh of cycle.vehicles) {
-      const localT = (((simMin + veh.offsetMin) % cycleMin) + cycleMin) % cycleMin;
-      const isBoarding = localT >= seg.startMin && localT < seg.departMin;
-      let etaMin = isBoarding ? 0 : seg.departMin - localT;
-      if (etaMin < 0) etaMin += cycleMin;
-
-      if (!best || etaMin < best.etaMin) {
-        best = {
-          vehicleId: veh.id,
-          line: cycle.line,
-          headsign: seg.headsign,
-          boarding: isBoarding,
-          etaMin,
-          depTimeStr: formatSimClock(simMin + etaMin),
-          arrTimeStr: formatSimClock(simMin + etaMin + route.totalMin),
-        };
+      const localT = (((simMin + veh.offsetMin) % cycle.cycleMin) + cycle.cycleMin) % cycle.cycleMin;
+      let waitMin = seg.departMin - localT;
+      if (waitMin < 0) waitMin += cycle.cycleMin;
+      const departMin = simMin + waitMin;
+      const arriveMin = departMin + rideMin;
+      if (!best || arriveMin < best.arriveMin) {
+        best = { vehicleId: veh.id, headsign: seg.headsign, boarding: waitMin <= seg.dwellMin, departMin, arriveMin };
       }
     }
   }
   return best;
+}
+
+// Next departure of a planned route. The arrival follows the timetable through every leg, so waiting
+// for connections is included.
+export function getNextRouteDeparture(schedule, route, simMin) {
+  let first = null;
+  let firstLine = null;
+  let walkBeforeMin = 0;
+  let t = simMin;
+  for (const leg of route?.legs ?? []) {
+    if (leg.type === "walk") {
+      if (!first) walkBeforeMin += leg.min;
+      t += leg.min;
+      continue;
+    }
+    const ride = nextRideForLeg(schedule, leg, first ? t + CHANGE_MIN : t);
+    if (!ride) return null;
+    if (!first) {
+      first = ride;
+      firstLine = leg.line;
+    }
+    t = ride.arriveMin;
+  }
+  if (!first) return null;
+
+  const boarding = first.boarding && walkBeforeMin === 0;
+  const departMin = boarding ? simMin : first.departMin;
+  return {
+    vehicleId: first.vehicleId,
+    line: firstLine,
+    headsign: first.headsign,
+    boarding,
+    etaMin: departMin - simMin,
+    arriveMin: t,
+    travelMin: walkBeforeMin + t - departMin,
+    depTimeStr: formatSimClock(departMin),
+    arrTimeStr: formatSimClock(t),
+  };
 }

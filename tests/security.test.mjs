@@ -565,6 +565,55 @@ test("TRANSIT: timetable simulation covers all 20 lines with continuous cycles, 
   assert.equal(formatSimClock(845), "14:05");
 });
 
+test("TRANSIT: vehicle ids are unique and the timetable continues seamlessly at midnight", () => {
+  const schedule = buildSimulationSchedule(transitData);
+  assert.equal(new Set(schedule.vehicles.map((v) => v.id)).size, schedule.vehicles.length);
+  for (const veh of schedule.vehicles) assert.equal(schedule.vehicleById[veh.id], veh);
+
+  for (const cycle of schedule.cycles) {
+    const perDay = 1440 / cycle.cycleMin;
+    assert.ok(Math.abs(perDay - Math.round(perDay)) < 1e-9, cycle.id);
+    assert.ok(Math.abs(cycle.segments.at(-1).endMin - cycle.cycleMin) < 1e-9, cycle.id);
+    cycle.segments.forEach((seg, i) => {
+      assert.ok(Math.abs(seg.endMin - seg.startMin - seg.durMin) < 1e-9, `${cycle.id}[${i}]`);
+      if (i) assert.ok(Math.abs(seg.startMin - cycle.segments[i - 1].endMin) < 1e-9, `${cycle.id}[${i}]`);
+    });
+    const localTime = (veh, min) => (min + veh.offsetMin) % cycle.cycleMin;
+    for (const veh of cycle.vehicles) {
+      const gap = Math.abs(localTime(veh, 1440) - localTime(veh, 0));
+      assert.ok(Math.min(gap, cycle.cycleMin - gap) < 1e-6, veh.id);
+    }
+  }
+});
+
+test("TRANSIT: arrival times include the wait for connections", () => {
+  const schedule = buildSimulationSchedule(transitData);
+  for (const trip of transitData.trips) assert.ok(Number.isInteger(trip.waitMin) && trip.waitMin >= 1, trip.id);
+
+  for (const from of ["s_pgell", "c_washisl", "c_ne17", "s_teq"]) {
+    for (const to of ["c_dalton", "s_ambrosia", "s_southwind"]) {
+      const route = computeTransitRoute(transitData, from, to);
+      for (const simMin of [0, 483.3, 600, 1112.7, 1438]) {
+        const dep = getNextRouteDeparture(schedule, route, simMin);
+        // Riding the legs one after the other must give the same arrival
+        let t = simMin;
+        let rides = 0;
+        for (const leg of route.legs) {
+          if (leg.type === "walk") {
+            t += leg.min;
+            continue;
+          }
+          const ride = getNextRouteDeparture(schedule, { legs: [leg] }, t + (rides++ ? 1 : 0));
+          t = ride.arriveMin;
+        }
+        assert.ok(Math.abs(dep.arriveMin - t) < 1e-6, `${from} -> ${to} @ ${simMin}`);
+        assert.equal(dep.arrTimeStr, formatSimClock(t));
+        assert.ok(dep.travelMin > 0 && dep.etaMin >= 0);
+      }
+    }
+  }
+});
+
 test("TRANSIT: /transit GTFS directed routing, sign lookup, area mapping and strict CSP compliance", () => {
   assert.equal(areaOf("/transit"), "transit");
   assert.equal(areaOf("/transit/"), "transit");
@@ -586,6 +635,7 @@ test("TRANSIT: /transit GTFS directed routing, sign lookup, area mapping and str
     }
     list.push({ ...e, targetKey: v });
   };
+  const refWaitByTrip = Object.fromEntries(transitData.trips.map((t) => [t.id, t.waitMin]));
   const refLineById = Object.fromEntries(transitData.lines.map((l) => [l.id, l]));
   for (const trip of transitData.trips) {
     const line = refLineById[trip.line];
@@ -598,7 +648,7 @@ test("TRANSIT: /transit GTFS directed routing, sign lookup, area mapping and str
     for (let i = 0; i < stops.length; i++) {
       if (isClosedLoop && i === stops.length - 1) continue;
       const s = stops[i];
-      refAdd(`${s}|HUB`, posKey(i), { type: "board", min: line.mode === "ferry" ? 3 : 2, fare: line.fare });
+      refAdd(`${s}|HUB`, posKey(i), { type: "board", min: trip.waitMin, fare: line.fare });
       refAdd(posKey(i), `${s}|HUB`, { type: "alight", min: 0, fare: 0 });
     }
   }
@@ -631,7 +681,7 @@ test("TRANSIT: /transit GTFS directed routing, sign lookup, area mapping and str
   };
   const routeObjectiveCost = (route, criteria) => route.legs.reduce((sum, l) => {
     if (l.type === "walk") return sum + (criteria === "fewest" ? 120 : 0) + l.min;
-    const bMin = l.line.mode === "ferry" ? 3 : 2;
+    const bMin = refWaitByTrip[l.tripId];
     if (criteria === "fewest") return sum + 1000 + bMin + l.min;
     if (criteria === "cheapest") return sum + l.fare * 100 + bMin + 5 + l.min;
     return sum + bMin + 2 + l.min;
