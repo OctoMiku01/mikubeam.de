@@ -273,10 +273,13 @@ const SCHEMATIC_PALETTES = {
 };
 
 export function renderBackdrop(layer, mapStyle, schematicNet, showRegionLabels, zoom) {
-  layer.replaceChildren();
   const schematic = isSchematicMode(mapStyle);
+  // Only the labels depend on the zoom level: keep the map image, re-adding it makes it flash
+  const keptMap = schematic ? null : layer.querySelector(`[data-map="${mapStyle}"]`);
+  layer.replaceChildren(...(keptMap ? [keptMap] : []));
 
-  if (!schematic) {
+  if (!schematic && !keptMap) {
+    const base = svgEl("g", { "data-map": mapStyle });
     // Seamless 4K gtadb.org CC BY 4.0 Leonida Full Map (#2f90af exact corner match -> 0% seam!)
     // In Topo Night, the SVG filter wraps BOTH the infinite ocean and the WebP together so there is zero edge!
     const mapGroup = svgEl("g", {
@@ -297,11 +300,11 @@ export function renderBackdrop(layer, mapStyle, schematicNet, showRegionLabels, 
       height: 1100,
       preserveAspectRatio: "none",
     }));
-    layer.appendChild(mapGroup);
+    base.appendChild(mapGroup);
 
     // Subtle nocturnal tint in Topo Night for extra transit-line pop while keeping terrain crisp
     if (mapStyle === "topo-night") {
-      layer.appendChild(svgEl("rect", {
+      base.appendChild(svgEl("rect", {
         x: -2400,
         y: -1800,
         width: 5650,
@@ -310,7 +313,10 @@ export function renderBackdrop(layer, mapStyle, schematicNet, showRegionLabels, 
         "pointer-events": "none",
       }));
     }
+    layer.appendChild(base);
+  }
 
+  if (!schematic) {
     // gta6map.io/de style crisp ALL-CAPS condensed county/region labels + italic water labels
     if (showRegionLabels) {
       const isNight = mapStyle === "topo-night";

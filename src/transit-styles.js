@@ -1652,6 +1652,8 @@ main.wide {
 .mobile-scrim[hidden] { display: none !important; }
 
 /* SVG interactive elements & animations */
+/* Line widths and dashes are screen pixels, so they stay constant while zooming */
+#tr-transfers path, #tr-lines path, #tr-route path { vector-effect: non-scaling-stroke; }
 .tr-line-group { cursor: pointer; transition: opacity 0.18s ease; }
 .tr-line-group:hover { filter: brightness(1.22); }
 .tr-station { cursor: pointer; }
@@ -1679,8 +1681,8 @@ main.wide {
 .tr-vehicle.selected .veh-ring { opacity: 0.9; }
 .tr-vehicle.boarding .veh-halo { animation: trPulse 1.5s ease-out infinite; transform-box: fill-box; transform-origin: center; }
 
-@keyframes trFlow { to { stroke-dashoffset: -36; } }
-.tr-route-flow { stroke-dasharray: 10 8; animation: trFlow 1.05s linear infinite; }
+@keyframes trFlow { to { stroke-dashoffset: -56; } }
+.tr-route-flow { stroke-dasharray: 16 12; animation: trFlow 1.05s linear infinite; }
 
 @keyframes trPulse {
   0% { transform: scale(1); opacity: 0.9; }

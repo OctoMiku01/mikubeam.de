@@ -368,7 +368,35 @@ function clientToSvg(clientX, clientY) {
   };
 }
 
+// Between two redraws, zooming only scales the world. Lines keep their width (non-scaling-stroke) and
+// markers, labels and vehicles are scaled back here, so nothing grows and then snaps back.
+let renderedZoom = 1;
+let appliedScale = 1;
+let screenSizedNodes = [];
+const zoomScale = () => renderedZoom / state.zoom;
+
+// Keeps `node` at its on-screen size while zooming, anchored at map position (x, y)
+function keepScreenSize(node, x, y) {
+  screenSizedNodes.push({ node, at: `translate(${x.toFixed(2)} ${y.toFixed(2)})`, back: ` translate(${(-x).toFixed(2)} ${(-y).toFixed(2)})` });
+}
+
+// Same for a node that is drawn around its own origin and placed by the transform `at`
+function keepScreenSizeAt(node, at) {
+  node.setAttribute("transform", at);
+  screenSizedNodes.push({ node, at, back: "" });
+}
+
+function syncScreenSizes() {
+  const k = zoomScale();
+  if (Math.abs(k - appliedScale) < 1e-4) return;
+  appliedScale = k;
+  const scale = ` scale(${k.toFixed(4)})`;
+  for (const { node, at, back } of screenSizedNodes) node.setAttribute("transform", at + scale + back);
+  for (const entry of vehicleEntries) placeVehicle(entry);
+}
+
 function applyTransform() {
+  syncScreenSizes();
   mapWorld.setAttribute(
     "transform",
     `translate(${state.panX.toFixed(2)}, ${state.panY.toFixed(2)}) scale(${state.zoom.toFixed(4)})`
@@ -490,6 +518,7 @@ let redrawTimer = 0;
 function scheduleRedraw(delay = 85) {
   clearTimeout(redrawTimer);
   redrawTimer = setTimeout(() => {
+    if (pinch) return; // a full redraw in the middle of a gesture stutters; touchend schedules it
     renderMap();
   }, delay);
 }
@@ -620,6 +649,10 @@ function syncClockReadouts(force = false) {
   headSimClock.textContent = txt;
 }
 
+function placeVehicle({ node, lastPos: pos }) {
+  node.setAttribute("transform", `translate(${pos.x.toFixed(2)} ${pos.y.toFixed(2)}) rotate(${pos.angle.toFixed(1)}) scale(${zoomScale().toFixed(4)})`);
+}
+
 function positionVehicleEntry(entry, simMin) {
   const ev = evaluateVehicle(entry.vehicle, simMin);
   const arc = entry.segArcs[ev.segIndex];
@@ -627,7 +660,7 @@ function positionVehicleEntry(entry, simMin) {
   const pos = pointAtArc(arc, dist);
   entry.lastEval = ev;
   entry.lastPos = pos;
-  entry.node.setAttribute("transform", `translate(${pos.x.toFixed(2)} ${pos.y.toFixed(2)}) rotate(${pos.angle.toFixed(1)})`);
+  placeVehicle(entry);
   entry.node.classList.toggle("boarding", ev.status === "boarding");
   entry.node.classList.toggle("selected", state.selectedVehicleId === entry.vehicle.id);
   return pos;
@@ -722,7 +755,7 @@ function updateRidePreview(dtSec) {
   if (ridePreview.elapsedSec >= ridePreview.totalSec) {
     const lastStep = ridePreview.steps[ridePreview.steps.length - 1];
     const endPos = pointAtArc(lastStep.arc, lastStep.arc.total);
-    ridePreview.node.setAttribute("transform", `translate(${endPos.x.toFixed(2)} ${endPos.y.toFixed(2)})`);
+    ridePreview.node.setAttribute("transform", `translate(${endPos.x.toFixed(2)} ${endPos.y.toFixed(2)}) scale(${zoomScale().toFixed(4)})`);
     if (ridePreview.elapsedSec >= ridePreview.totalSec + 1.4) {
       ridePreview.elapsedSec = 0; // loop preview smoothly until user stops
     }
@@ -744,7 +777,7 @@ function updateRidePreview(dtSec) {
   const moveT = localT < 0.18 ? 0 : (localT - 0.18) / 0.82;
   const eased = moveT < 0.5 ? 2 * moveT * moveT : 1 - ((-2 * moveT + 2) ** 2) / 2;
   const pos = pointAtArc(active.arc, eased * active.arc.total);
-  ridePreview.node.setAttribute("transform", `translate(${pos.x.toFixed(2)} ${pos.y.toFixed(2)})`);
+  ridePreview.node.setAttribute("transform", `translate(${pos.x.toFixed(2)} ${pos.y.toFixed(2)}) scale(${zoomScale().toFixed(4)})`);
 
   // Live leg progress inside route departure bar
   if (routeDepBar) {
@@ -881,7 +914,7 @@ function updateSimTick(now) {
     // Smoothly track followed vehicle
     if (state.followVehicleId) {
       const followed = vehicleByEntryId.get(state.followVehicleId);
-      if (followed?.lastPos && !dragging && !camAnimId) {
+      if (followed?.lastPos && !dragging && !pinch && !camAnimId) {
         const targetPanX = WORLD_CX - followed.lastPos.x * state.zoom;
         const targetPanY = WORLD_CY - followed.lastPos.y * state.zoom;
         state.panX += (targetPanX - state.panX) * Math.min(1, dtSec * 8);
@@ -1030,7 +1063,7 @@ function renderMap() {
   if (hudAttrGeo) hudAttrGeo.hidden = schematic;
 
   const zoomBucket = state.zoom >= 3.2 ? 3 : state.zoom >= 2.2 ? 2 : state.zoom >= 1.45 ? 1 : 0;
-  const backdropKey = `${style}|${state.schematicNet}|${state.showRegionLabels}|${zoomBucket}`;
+  const backdropKey = `${style}|${state.schematicNet}|${state.showRegionLabels}|${schematic ? "" : zoomBucket}`;
   if (backdropKey !== lastBackdropKey) {
     lastBackdropKey = backdropKey;
     renderBackdrop(layerBackdrop, style, state.schematicNet, state.showRegionLabels, state.zoom);
@@ -1039,6 +1072,9 @@ function renderMap() {
   // Re-rendering replaces every stop, so remember which one had the keyboard focus
   const hadMapFocus = layerStations.contains(document.activeElement);
   stationNodes = new Map();
+  screenSizedNodes = [];
+  renderedZoom = state.zoom;
+  appliedScale = 1;
   layerTransfers.replaceChildren();
   layerLines.replaceChildren();
   layerRoute.replaceChildren();
@@ -1074,8 +1110,8 @@ function renderMap() {
       layerTransfers.appendChild(svgEl("path", {
         d: `M ${a[0].toFixed(2)} ${a[1].toFixed(2)} L ${b[0].toFixed(2)} ${b[1].toFixed(2)}`,
         stroke: lightCanvas ? "#6c8194" : "rgba(220,242,255,0.68)",
-        "stroke-width": 1.8 * u,
-        "stroke-dasharray": `${3 * u} ${3 * u}`,
+        "stroke-width": 1.8,
+        "stroke-dasharray": "3 3",
         fill: "none",
       }));
     }
@@ -1222,15 +1258,15 @@ function renderMap() {
     const d = linePaths.get(lid);
     const common = { d, fill: "none", "stroke-linecap": "round", "stroke-linejoin": "round" };
 
-    g.appendChild(svgEl("path", { ...common, stroke: "transparent", "stroke-width": Math.max(12, baseW + 8) * u }));
-    g.appendChild(svgEl("path", { ...common, stroke: casingColor, "stroke-width": (baseW + 2.2) * u }));
+    g.appendChild(svgEl("path", { ...common, stroke: "transparent", "stroke-width": Math.max(12, baseW + 8) }));
+    g.appendChild(svgEl("path", { ...common, stroke: casingColor, "stroke-width": baseW + 2.2 }));
     const strokePath = svgEl("path", {
       ...common,
       stroke: col,
-      "stroke-width": baseW * u,
+      "stroke-width": baseW,
       filter: isHl ? "url(#trGlow)" : undefined,
     });
-    if (line.dashed) strokePath.setAttribute("stroke-dasharray", `${7 * u} ${5 * u}`);
+    if (line.dashed) strokePath.setAttribute("stroke-dasharray", "7 5");
     g.appendChild(strokePath);
 
     g.addEventListener("pointermove", (ev) => {
@@ -1248,16 +1284,17 @@ function renderMap() {
   for (const ch of chevrons) {
     const line = lineById[ch.lineId];
     if (!schematic && isCityLine(line) && !hl && state.zoom < 1.75) continue;
-    layerLines.appendChild(svgEl("path", {
-      d: "M -2.6 -2.4 L 1.4 0 L -2.6 2.4",
+    const chevron = svgEl("path", {
+      d: `M ${-2.6 * u} ${-2.4 * u} L ${1.4 * u} 0 L ${-2.6 * u} ${2.4 * u}`,
       fill: "none",
       stroke: "#ffffff",
       "stroke-width": 1.8,
       "stroke-linecap": "round",
       "stroke-linejoin": "round",
       "pointer-events": "none",
-      transform: `translate(${ch.x.toFixed(2)} ${ch.y.toFixed(2)}) rotate(${ch.angle.toFixed(1)}) scale(${u.toFixed(4)})`,
-    }));
+    });
+    keepScreenSizeAt(chevron, `translate(${ch.x.toFixed(2)} ${ch.y.toFixed(2)}) rotate(${ch.angle.toFixed(1)})`);
+    layerLines.appendChild(chevron);
   }
 
   // Terminal turnaround loop rings in Leonida Schematic (gta6transit.com signature detail at Shoreline Park & Southwind Town)
@@ -1271,7 +1308,7 @@ function renderMap() {
       const l = lineById[lp.lineId];
       if (!l || !visibleLines().includes(l)) continue;
       const [sx, sy] = coordOf(stationById[lp.id]);
-      layerLines.appendChild(svgEl("circle", {
+      const ring = svgEl("circle", {
         cx: sx + lp.dx * u,
         cy: sy + lp.dy * u,
         r: 5.5 * u,
@@ -1279,7 +1316,9 @@ function renderMap() {
         stroke: trackColor(l),
         "stroke-width": 2.4 * u,
         "pointer-events": "none",
-      }));
+      });
+      keepScreenSize(ring, sx, sy);
+      layerLines.appendChild(ring);
     }
   }
 
@@ -1291,28 +1330,28 @@ function renderMap() {
       const d = roundedPathD(pts, (schematic ? 12 : 4) * u, schematic);
       const base = { d, fill: "none", "stroke-linecap": "round", "stroke-linejoin": "round" };
       if (leg.type === "walk") {
-        layerRoute.appendChild(svgEl("path", { ...base, stroke: "#071320", "stroke-width": 7.5 * u }));
+        layerRoute.appendChild(svgEl("path", { ...base, stroke: "#071320", "stroke-width": 7.5 }));
         layerRoute.appendChild(svgEl("path", {
           ...base,
           stroke: "#ffffff",
-          "stroke-width": 3.4 * u,
-          "stroke-dasharray": `${3.5 * u} ${6 * u}`,
+          "stroke-width": 3.4,
+          "stroke-dasharray": "3.5 6",
         }));
       } else {
         const col = trackColor(leg.line);
         layerRoute.appendChild(svgEl("path", {
           ...base,
           stroke: col,
-          "stroke-width": 11 * u,
+          "stroke-width": 11,
           opacity: 0.34,
           filter: "url(#trGlow)",
         }));
-        layerRoute.appendChild(svgEl("path", { ...base, stroke: "#071320", "stroke-width": 8.8 * u }));
-        layerRoute.appendChild(svgEl("path", { ...base, stroke: col, "stroke-width": 5.8 * u }));
+        layerRoute.appendChild(svgEl("path", { ...base, stroke: "#071320", "stroke-width": 8.8 }));
+        layerRoute.appendChild(svgEl("path", { ...base, stroke: col, "stroke-width": 5.8 }));
         layerRoute.appendChild(svgEl("path", {
           ...base,
           stroke: "#ffffff",
-          "stroke-width": 2.0 * u,
+          "stroke-width": 2.0,
           opacity: 0.92,
           class: "tr-route-flow",
         }));
@@ -1425,6 +1464,7 @@ function renderMap() {
       }
     }
 
+    keepScreenSize(g, x, y);
     layerStations.appendChild(g);
     if (opacity < 0.5) continue;
 
@@ -1552,6 +1592,7 @@ function renderMap() {
         openStationCard(parent, sign);
       });
 
+      keepScreenSize(g, cx, cy);
       layerStations.appendChild(g);
       occupied.push([cx - pinR, cy - pinR, cx + pinR, cy + pinR]);
 
@@ -1653,6 +1694,7 @@ function renderMap() {
       showTooltip(ev, item.st.name, item.st.area, item.linesHere);
     });
     hitGroup.addEventListener("pointerleave", hideTooltip);
+    keepScreenSize(hitGroup, item.x, item.y);
     layerLabels.appendChild(hitGroup);
   }
 
@@ -1722,6 +1764,7 @@ function renderMap() {
           ev.stopPropagation();
           selectLine(lid);
         });
+        keepScreenSize(tag, sp.x, sp.y);
         layerLabels.appendChild(tag);
         occupied.push(box);
         tagged.add(lid);
