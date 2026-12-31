@@ -1654,15 +1654,15 @@ main.wide {
 /* SVG interactive elements & animations */
 /* Line widths and dashes are screen pixels, so they stay constant while zooming */
 #tr-transfers path, #tr-lines path, #tr-route path { vector-effect: non-scaling-stroke; }
-.tr-line-group { cursor: pointer; transition: opacity 0.18s ease; }
-.tr-line-group:hover { filter: brightness(1.22); }
+/* No animated or transitioned transform/opacity on elements inside the map: browsers give each of them
+   its own graphics layer and split the map around it. Phones run out of graphics memory while zooming
+   and leave whole layers blank. Hover effects are therefore limited to devices with a mouse. */
+.tr-line-group { cursor: pointer; }
 .tr-station { cursor: pointer; }
 .tr-station .tr-node-shape {
   transform-box: fill-box;
   transform-origin: center;
-  transition: transform 0.14s ease;
 }
-.tr-station:hover .tr-node-shape { transform: scale(1.28); }
 .tr-station:focus, .tr-popover:focus { outline: none; }
 .tr-focus-ring { display: none; pointer-events: none; }
 .tr-station:focus-visible { opacity: 1; }
@@ -1671,31 +1671,33 @@ main.wide {
 .tr-sign-pin .tr-pin-mark {
   transform-box: fill-box;
   transform-origin: center;
-  transition: transform 0.14s ease;
 }
-.tr-sign-pin:hover .tr-pin-mark { transform: scale(1.38); }
 .tr-label-hit { cursor: pointer; }
-.tr-label-hit:hover text { filter: brightness(1.18); }
+@media (hover: hover) {
+  .tr-line-group:hover { filter: brightness(1.22); }
+  .tr-station:hover .tr-node-shape { transform: scale(1.28); }
+  .tr-sign-pin:hover .tr-pin-mark { transform: scale(1.38); }
+  .tr-label-hit:hover text { filter: brightness(1.18); }
+}
 
 .tr-vehicle { cursor: pointer; }
 .tr-vehicle.selected .veh-ring { opacity: 0.9; }
-.tr-vehicle.boarding .veh-halo { animation: trPulse 1.5s ease-out infinite; transform-box: fill-box; transform-origin: center; }
+.tr-vehicle.boarding .veh-halo { opacity: 0.9; animation: trPulse 1.5s ease-out infinite; }
 
 @keyframes trFlow { to { stroke-dashoffset: -56; } }
 .tr-route-flow { stroke-dasharray: 16 12; animation: trFlow 1.05s linear infinite; }
 
+/* Animates the radius instead of transform/opacity, see above; --pulse-r is set by pulseTo() */
 @keyframes trPulse {
-  0% { transform: scale(1); opacity: 0.9; }
-  100% { transform: scale(2.35); opacity: 0; }
+  to { r: var(--pulse-r); fill-opacity: 0; stroke-opacity: 0; }
 }
 .tr-pulse {
-  transform-box: fill-box;
-  transform-origin: center;
+  opacity: 0.9;
   animation: trPulse 1.65s ease-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tr-route-flow, .tr-pulse { animation: none !important; }
+  .tr-route-flow, .tr-pulse, .tr-vehicle.boarding .veh-halo { animation: none !important; }
   * { transition-duration: 0.01ms !important; }
 }
 
@@ -1812,6 +1814,8 @@ main.wide {
   .hud-right-stack { top: 96px; right: 10px; }
   .scope-hide-md { display: inline-flex; }
   .hud-map-key { display: none; }
+  /* Blurring the map behind the panels is costly on phones and shows wrong colors while zooming */
+  .map-stage * { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
   .hud-bottom-right { left: 12px; right: 12px; bottom: 8px; align-items: center; }
   .map-stage:has(.mobile-trip-bar:not([hidden])) .hud-bottom-right { bottom: 64px; }
   .hud-attribution { font-size: 9px; line-height: 1.35; text-align: center; }

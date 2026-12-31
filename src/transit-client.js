@@ -537,6 +537,7 @@ function setZoom(newZoom, pivotX = WORLD_CX, pivotY = WORLD_CY, immediateRedraw 
 
 // ================= TOOLTIP HELPERS =================
 function showTooltip(ev, title, subtitle = "", badges = []) {
+  if (pinch) return;
   const stageRect = vp.getBoundingClientRect();
   tooltipEl.innerHTML = "";
   const t = document.createElement("div");
@@ -666,10 +667,16 @@ function positionVehicleEntry(entry, simMin) {
   return pos;
 }
 
+// End radius of the pulse animation (trPulse) of a circle
+function pulseTo(circle) {
+  circle.style.setProperty("--pulse-r", `${(Number(circle.getAttribute("r")) * 2.35).toFixed(3)}px`);
+  return circle;
+}
+
 function rebuildRidePreviewNode(u) {
   if (!ridePreview) return;
   const g = svgEl("g", { class: "tr-ride-preview" });
-  g.appendChild(svgEl("circle", { r: 10 * u, fill: "var(--accent)", opacity: 0.3, class: "tr-pulse" }));
+  g.appendChild(pulseTo(svgEl("circle", { r: 10 * u, fill: "var(--accent)", opacity: 0.3, class: "tr-pulse" })));
   g.appendChild(svgEl("circle", { r: 6.2 * u, fill: "#ffffff", stroke: "var(--accent)", "stroke-width": 2.4 * u }));
   g.appendChild(svgEl("circle", { r: 2.4 * u, fill: "#071420" }));
   layerVehicles.appendChild(g);
@@ -846,7 +853,7 @@ function rebuildVehicles(trips, u) {
 
     for (const veh of cycle.vehicles) {
       const g = svgEl("g", { class: "tr-vehicle", "data-veh": veh.id });
-      const halo = svgEl("circle", { class: "veh-halo", r: (w * 0.65) * u, fill: col, opacity: 0.32 });
+      const halo = pulseTo(svgEl("circle", { class: "veh-halo", r: (w * 0.65) * u, fill: col, opacity: 0.32 }));
       const ring = svgEl("circle", {
         class: "veh-ring",
         r: (w * 0.88) * u,
@@ -1393,7 +1400,7 @@ function renderMap() {
     stationNodes.set(st.id, g);
 
     if (endpoint) {
-      g.appendChild(svgEl("circle", {
+      g.appendChild(pulseTo(svgEl("circle", {
         cx: x,
         cy: y,
         r: 9.5 * u * sizeMul,
@@ -1401,7 +1408,7 @@ function renderMap() {
         stroke: isStart ? "#34d399" : "#fb7185",
         "stroke-width": 2.4 * u,
         class: "tr-pulse",
-      }));
+      })));
     }
 
     const r = (endpoint ? 6.6 : isInterchange ? 5.2 : isDense && !schematic && state.zoom < 1.8 ? 2.2 : 3.4) * sizeMul;
@@ -3293,6 +3300,7 @@ vp.addEventListener("touchstart", (e) => {
   dragging = false;
   vp.classList.remove("dragging");
   pinch = getTouchPair(e.touches);
+  hideTooltip();
 }, { passive: true });
 
 vp.addEventListener("touchmove", (e) => {

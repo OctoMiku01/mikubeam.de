@@ -272,6 +272,11 @@ const SCHEMATIC_PALETTES = {
   },
 };
 
+// The 4K image takes about 98 MB once decoded, more than phones keep ready while zooming; the smaller one 49 MB
+const mapImageUrl = () => (matchMedia("(max-width: 820px), (pointer: coarse)").matches
+  ? "/leonida-day-mobile.webp"
+  : "/leonida-day.webp");
+
 export function renderBackdrop(layer, mapStyle, schematicNet, showRegionLabels, zoom) {
   const schematic = isSchematicMode(mapStyle);
   // Only the labels depend on the zoom level: keep the map image, re-adding it makes it flash
@@ -293,7 +298,7 @@ export function renderBackdrop(layer, mapStyle, schematicNet, showRegionLabels, 
       fill: "#2f90af",
     }));
     mapGroup.appendChild(svgEl("image", {
-      href: "/leonida-day.webp",
+      href: mapImageUrl(),
       x: 0,
       y: 0,
       width: 850,
