@@ -3923,21 +3923,24 @@ function renderPage(c, origin, page, nonce = "") {
     .ready .loader { opacity: 0; visibility: hidden; }
     .ready .loader-ring { transform: scale(1.6); opacity: 0; }
 
-    /* Entrance: elements appear one after another once the page is ready */
-    .entrance [data-anim] { opacity: 0; }
+    /* Entrance: elements appear one after another once the page is ready.
+       Use backwards (not forwards) so finished animations release translate/scale/rotate,
+       which would otherwise keep a backdrop root on wrappers like .now, .tiles and .fn-runs
+       and disable backdrop-filter on the glass cards inside them. */
+    .entrance:not(.ready) [data-anim] { opacity: 0; }
     /* The background image fades in separately, only once it is fully loaded */
     .entrance::before { opacity: 0; }
     .entrance.ready.bg-ready::before { animation: bg-in 1.4s ease-out forwards; }
     .entrance.ready [data-anim="rise"] {
-      animation: rise .7s cubic-bezier(.2, .8, .2, 1) forwards;
+      animation: rise .7s cubic-bezier(.2, .8, .2, 1) backwards;
       animation-delay: calc(var(--i) * 70ms + 150ms);
     }
     .entrance.ready [data-anim="pop"] {
-      animation: pop .5s cubic-bezier(.3, 1.6, .5, 1) forwards;
+      animation: pop .5s cubic-bezier(.3, 1.6, .5, 1) backwards;
       animation-delay: calc(var(--i) * 70ms + 150ms);
     }
     .entrance.ready [data-anim="avatar"] {
-      animation: avatar-in .8s cubic-bezier(.3, 1.4, .5, 1) forwards;
+      animation: avatar-in .8s cubic-bezier(.3, 1.4, .5, 1) backwards;
       animation-delay: 100ms;
     }
 
