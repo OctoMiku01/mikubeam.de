@@ -614,7 +614,21 @@ test("TRANSIT: arrival times include the wait for connections", () => {
   }
 });
 
-test("TRANSIT: /transit GTFS directed routing, sign lookup, area mapping and strict CSP compliance", () => {
+test("TRANSIT: the old /transit address redirects to /gta6-transit and keeps the query", async () => {
+  for (const [from, to] of [
+    ["/transit", "/gta6-transit"],
+    ["/transit/", "/gta6-transit"],
+    ["/transit?from=s_draper&to=s_capri", "/gta6-transit?from=s_draper&to=s_capri"],
+  ]) {
+    const res = await worker.fetch(new Request(`https://mikubeam.de${from}`), { DB: mockDb() }, { waitUntil() {} });
+    assert.equal(res.status, 301);
+    assert.equal(res.headers.get("location"), `https://mikubeam.de${to}`);
+  }
+});
+
+test("TRANSIT: /gta6-transit GTFS directed routing, sign lookup, area mapping and strict CSP compliance", () => {
+  assert.equal(areaOf("/gta6-transit"), "transit");
+  assert.equal(areaOf("/gta6-transit/"), "transit");
   assert.equal(areaOf("/transit"), "transit");
   assert.equal(areaOf("/transit/"), "transit");
 
@@ -738,18 +752,18 @@ test("TRANSIT: /transit GTFS directed routing, sign lookup, area mapping and str
     jsonForScript: (v) => JSON.stringify(v).replace(/</g, "\\u003c"),
   };
   const routePage = transitPage({ name: "OctoMiku01" }, helpers, new URLSearchParams({ from: "s_draper", to: "s_capri" }));
-  assert.equal(routePage.path, "/transit?from=s_draper&to=s_capri");
+  assert.equal(routePage.path, "/gta6-transit?from=s_draper&to=s_capri");
   assert.match(routePage.title, /Draper Island → Capri/);
   assert.match(routePage.description, /direct/);
   assert.match(routePage.description, /Amloco/);
 
   const stopPage = transitPage({ name: "OctoMiku01" }, helpers, new URLSearchParams({ stop: "s_vcc" }));
-  assert.equal(stopPage.path, "/transit?stop=s_vcc");
+  assert.equal(stopPage.path, "/gta6-transit?stop=s_vcc");
   assert.match(stopPage.title, /Vice City Central/);
   assert.match(stopPage.description, /Lines:/);
 
   const badPage = transitPage({ name: "OctoMiku01" }, helpers, new URLSearchParams({ from: "<script>", to: "javascript:alert(1)" }));
-  assert.equal(badPage.path, "/transit");
+  assert.equal(badPage.path, "/gta6-transit");
   assert.equal(badPage.title.includes("<script>"), false);
 });
 

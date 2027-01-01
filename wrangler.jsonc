@@ -9,7 +9,7 @@
   // download fonts, brand icons and avatar into public/generated/, rebuild public/banner.jpg, the
   // template of the Fortnite link preview (scripts/fortnite-card.mjs), the recap images of the
   // Fortnite years (scripts/fortnite-years.mjs), copy the modules of /admin/music into
-  // public/generated/fix/ (scripts/admin-assets.mjs), and bundle /transit (scripts/transit-assets.mjs).
+  // public/generated/fix/ (scripts/admin-assets.mjs), and bundle /gta6-transit (scripts/transit-assets.mjs).
   "build": {
     "command": "node scripts/assets.mjs && node scripts/banner.mjs && node scripts/fortnite-card.mjs && node scripts/music-card.mjs && node scripts/fortnite-years.mjs && node scripts/admin-assets.mjs && node scripts/transit-assets.mjs"
   },

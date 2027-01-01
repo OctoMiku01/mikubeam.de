@@ -1,6 +1,6 @@
-// Builds the browser-ready bundle and prepared GTFS payload for /transit into public/generated/transit/
+// Builds the browser-ready bundle and prepared GTFS payload for /gta6-transit into public/generated/transit/
 // and writes the cache-busted asset manifest to src/generated/transit.json.
-// Runs in wrangler.jsonc's build.command so /transit serves minimal HTML (<0.1 ms Worker CPU) under strict nonce CSP.
+// Runs in wrangler.jsonc's build.command so /gta6-transit serves minimal HTML (<0.1 ms Worker CPU) under strict nonce CSP.
 
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";

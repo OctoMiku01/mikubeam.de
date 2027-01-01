@@ -167,6 +167,10 @@ const worker = {
     // /music/2026: the year in review, for any year from 2002 (Last.fm's start) up to now.
     const reviewYear = Number(/^\/music\/(\d{4})\/?$/.exec(pathname)?.[1]);
     const isReviewYear = reviewYear >= 2002 && reviewYear <= new Date(Date.now() + 3_600_000).getUTCFullYear();
+    // The transit map's old address: shared route and stop links keep working.
+    if (pathname === "/transit" || pathname === "/transit/") {
+      return Response.redirect(`${origin}/gta6-transit${new URL(request.url).search}`, 301);
+    }
     const page = pathname === "/" || pathname === "/index.html"
       ? homePage
       : pathname === "/mods" || pathname === "/mods/"
@@ -179,7 +183,7 @@ const worker = {
               ? musicPage
               : pathname === "/fortnite" || pathname === "/fortnite/"
                 ? fortnitePage
-                : pathname === "/transit" || pathname === "/transit/"
+                : pathname === "/gta6-transit" || pathname === "/gta6-transit/"
                   ? transitPage
                   : isReviewYear
                   ? yearPage
@@ -198,7 +202,7 @@ const worker = {
       const pageConfig = liveLinks.custom ? { ...config, socials: liveLinks.socials, links: liveLinks.links } : config;
       const [stats, visitors, now, topSongs, topGames, music, streak, fortnite, vpm] = await Promise.all([
         // Only /mods needs the release notes; leaving them out keeps the other pages light.
-        // /music, /fortnite, /transit and /vpm show no links, so they need no GitHub data at all.
+        // /music, /fortnite, /gta6-transit and /vpm show no links, so they need no GitHub data at all.
         isMusic || isFortnite || isTransit || isVpm ? {} : getAllStats(pageConfig.links ?? [], env, ctx, { notes: page === modsPage }),
         // The owner's own visits (logged in) aren't counted.
         isHome && config.counter ? countVisit(request, env, ctx, "home", { count: !access.session }) : null,

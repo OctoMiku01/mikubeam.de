@@ -53,7 +53,7 @@ export const AREAS = [
   { id: "music", label: "Musik-Statistik", hint: "/music, Jahresrückblicke und alle Song-, Künstler- und Stimmenseiten" },
   { id: "music-details", label: "Nur Song-, Künstler- und Stimmenseiten", hint: "/music/song/…, /music/artist/…, /music/voice/…" },
   { id: "fortnite", label: "Fortnite", hint: "/fortnite" },
-  { id: "transit", label: "GTA 6 Transit", hint: "/transit" },
+  { id: "transit", label: "GTA 6 Transit", hint: "/gta6-transit" },
 ];
 
 // Start page boxes that can be hidden from visitors (the owner still sees them).
@@ -326,7 +326,8 @@ export function areaOf(pathname) {
   if (pathname === "/mods" || pathname === "/mods/" || pathname === "/feed.xml") return "mods";
   if (pathname === "/vpm" || pathname === "/vpm/") return "vpm";
   if (pathname === "/fortnite" || pathname.startsWith("/fortnite/")) return "fortnite";
-  if (pathname === "/transit" || pathname === "/transit/") return "transit";
+  // /transit is the old address and only redirects (worker.js).
+  if (/^\/(gta6-)?transit\/?$/.test(pathname)) return "transit";
   return "site";
 }
 

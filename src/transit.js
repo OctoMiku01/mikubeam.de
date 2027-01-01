@@ -1,4 +1,4 @@
-// Server-side HTML shell & Worker exports for /transit on mikubeam.de.
+// Server-side HTML shell & Worker exports for /gta6-transit on mikubeam.de.
 // Uses static pre-bundled browser assets (scripts/transit-assets.mjs) for <0.1 ms Worker CPU
 // and full compliance with mikubeam.de's strict nonce-based CSP.
 
@@ -72,10 +72,10 @@ function cachedRoute(fromAreaId, toAreaId, fromId, toId, crit) {
   return route;
 }
 
-// Dynamic OG/meta tags for shared /transit?from=…&to=… and /transit?stop=… deep links (0 D1 reads).
+// Dynamic OG/meta tags for shared /gta6-transit?from=…&to=… and /gta6-transit?stop=… deep links (0 D1 reads).
 function transitMeta(searchParams, siteName, { lineCount, areaCount, signCount }) {
   const fallback = {
-    path: "/transit",
+    path: "/gta6-transit",
     title: `GTA 6 Leonida Transit Map · ${siteName}`,
     description: `Interactive GTA VI State of Leonida transit map, GTFS route planner & timetable simulation — ${lineCount} lines, ${areaCount} stop areas and ${signCount} street signs.`,
   };
@@ -97,7 +97,7 @@ function transitMeta(searchParams, siteName, { lineCount, areaCount, signCount }
       const via = rideLines.length ? ` via ${rideLines.join(" → ")}` : "";
       const fare = Number.isFinite(route.totalFare) && route.totalFare > 0 ? ` · $${route.totalFare}` : "";
       return {
-        path: `/transit?${pathParams.toString()}`,
+        path: `/gta6-transit?${pathParams.toString()}`,
         title: `${from.label} → ${to.label} · Leonida Transit · ${siteName}`,
         description: `~${route.totalMin} min · ${xfers}${fare}${via} — GTA VI Leonida Transit Map.`,
       };
@@ -112,7 +112,7 @@ function transitMeta(searchParams, siteName, { lineCount, areaCount, signCount }
     const lineText = shown.length ? `Lines: ${shown.join(", ")}${extra}. ` : "";
     const pathParams = new URLSearchParams({ stop: stop.id });
     return {
-      path: `/transit?${pathParams.toString()}`,
+      path: `/gta6-transit?${pathParams.toString()}`,
       title: `${stop.label} · Leonida Transit · ${siteName}`,
       description: `${lineText}Simulated departures & GTFS route planner on the GTA VI Leonida Transit Map.`,
     };

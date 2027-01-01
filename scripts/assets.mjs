@@ -30,7 +30,7 @@ await mkdir(new URL("src/generated/", root), { recursive: true });
 
 const manifest = { fonts: null, avatar: null, icons: {} };
 
-// Fonts: the theme font, Barlow Condensed for /transit display headers/map labels, plus the retro counter font.
+// Fonts: the theme font, Barlow Condensed for /gta6-transit display headers/map labels, plus the retro counter font.
 const theme = config.theme ?? {};
 const families = [
   theme.font && theme.font !== "system" && `family=${encodeURIComponent(theme.font)}:wght@400;500;600;700;800;900`,
