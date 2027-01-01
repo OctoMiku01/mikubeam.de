@@ -543,16 +543,19 @@ function setupPage(ui, bound) {
   const base = page(ui, {
     path: "/admin/lobbybot",
     title: "Lobby-Bot",
-    content: (anim) => `
-    ${back(ui, anim, "/admin", "Verwaltung")}
-    <h1${anim()}>Lobby-Bot <span style="font-size:.45em;font-weight:500;opacity:.6;vertical-align:middle">Experiment</span></h1>
-    <div class="auth"${anim()}>
-      <section class="auth-card">
+    content: (anim) => {
+      const top = `${back(ui, anim, "/admin", "Verwaltung")}\n    <h1${anim()}>Lobby-Bot <span style="font-size:.45em;font-weight:500;opacity:.6;vertical-align:middle">Experiment</span></h1>`;
+      const slot = anim();
+      return `
+    ${top}
+    <div class="auth">
+      <section class="auth-card"${slot}>
         <h2>Noch nicht eingerichtet</h2>
         <p>${bound ? "Das Secret <code>LOBBYBOT_TOKEN</code> fehlt." : "Der Durable Object <code>LOBBYBOT</code> fehlt in der wrangler.jsonc."} Anleitung im README des Bot-Programms (fortnite-lobbybot).</p>
       </section>
     </div>
-    ${ui.renderFooter(ui.config, anim)}`,
+    ${ui.renderFooter(ui.config, anim)}`;
+    },
     script: "",
   });
   return { ...base, style: base.style + STYLE };
@@ -564,11 +567,13 @@ function botPage(ui, hasToken) {
   const base = page(ui, {
     path: "/admin/lobbybot",
     title: "Lobby-Bot",
-    content: (anim) => `
-    ${back(ui, anim, "/admin", "Verwaltung")}
-    <h1${anim()}>Lobby-Bot <span style="font-size:.45em;font-weight:500;opacity:.6;vertical-align:middle">Experiment</span></h1>
-    <div class="auth"${anim()}>
-      <section class="auth-card">
+    content: (anim) => {
+      const top = `${back(ui, anim, "/admin", "Verwaltung")}\n    <h1${anim()}>Lobby-Bot <span style="font-size:.45em;font-weight:500;opacity:.6;vertical-align:middle">Experiment</span></h1>`;
+      const slot = anim();
+      return `
+    ${top}
+    <div class="auth">
+      <section class="auth-card"${slot}>
         <div class="lb-cardhead">
           <div class="lb-head"><span class="lb-dot" id="dot"></span><div><strong id="online">Lade …</strong> <span class="hint" id="since"></span><span class="hint" id="botname"></span></div></div>
         </div>
@@ -607,7 +612,7 @@ function botPage(ui, hasToken) {
         <p class="auth-msg" id="msg" role="status" aria-live="polite"></p>
       </section>
 
-      <section class="auth-card">
+      <section class="auth-card"${slot}>
         <div class="lb-cardhead"><h2>Cosmetics</h2></div>
         <form class="lb-form" id="search">
           <select class="auth-select" id="kind" aria-label="Art">
@@ -634,7 +639,7 @@ function botPage(ui, hasToken) {
         </div>
       </section>
 
-      <section class="auth-card">
+      <section class="auth-card"${slot}>
         <div class="lb-cardhead"><h2>Favoriten &amp; Verlauf</h2></div>
         <p class="lb-note">Klick zieht an (oder setzt als Standard, je nach Auswahl oben), ☆ merkt als Favorit – auch bei „Trägt gerade“. Stile werden mitgemerkt.</p>
         <details class="lb-fold" data-fold="lbFavoritesOpen" open>
@@ -647,7 +652,7 @@ function botPage(ui, hasToken) {
         </details>
       </section>
 
-      <section class="auth-card">
+      <section class="auth-card"${slot}>
         <div class="lb-cardhead"><h2>Freunde &amp; Admins</h2><span class="hint">Besitzer: <strong id="owner-name">–</strong></span></div>
         <form class="lb-form" id="addfriend">
           <input type="text" id="friendname" placeholder="Epic-Name" maxlength="40" autocomplete="off" aria-label="Epic-Name">
@@ -676,7 +681,7 @@ function botPage(ui, hasToken) {
         </div>
       </section>
 
-      <section class="auth-card">
+      <section class="auth-card"${slot}>
         <div class="lb-cardhead"><h2>Einstellungen</h2></div>
         <div>
           <label class="lb-setting"><span><strong>Aussetzen</strong><small>Mit dem Bot in der Gruppe findet Fortnite nur ein Match, solange er aussetzt. Weil das einen weißen Effekt über sein Outfit legt, standardmäßig nur, solange jemand bereit oder im Match ist, plus eine Minute.</small></span>
@@ -702,7 +707,7 @@ function botPage(ui, hasToken) {
         <p class="lb-note" style="margin:12px 0 0">Gilt sofort, auch wenn der Bot offline ist (dann beim nächsten Verbinden). Der Bot ist ein eigener Zweit-Account; Epic kann ihn jederzeit einschränken.</p>
       </section>
 
-      <section class="auth-card">
+      <section class="auth-card"${slot}>
         <div class="lb-cardhead"><h2>Protokoll</h2>
           <div class="lb-form">
             <a id="debug-link" href="/admin/lobbybot/debug" target="_blank" rel="noopener" hidden>Letzter Stand <span id="debug-at"></span></a>
@@ -712,7 +717,8 @@ function botPage(ui, hasToken) {
         <ul class="lb-list lb-log" id="log"><li class="hint">–</li></ul>
       </section>
     </div>
-    ${ui.renderFooter(ui.config, anim)}`,
+    ${ui.renderFooter(ui.config, anim)}`;
+    },
     script: PAGE_SCRIPT,
   });
   return { ...base, style: base.style + STYLE };

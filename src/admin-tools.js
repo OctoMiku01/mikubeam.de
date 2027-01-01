@@ -65,12 +65,14 @@ export function coversPage(ui, { q, results, missing, missingTotal, notice, erro
   const base = page(ui, {
     path: "/admin/covers",
     title: "Cover",
-    content: (anim) => `
-    ${back(ui, anim, "/admin", "Verwaltung")}
-    <h1${anim()}>Cover</h1>
-    <div class="auth"${anim()}>
-      ${Object.hasOwn(NOTICES, notice) ? `<p class="notice">${NOTICES[notice]}</p>` : Object.hasOwn(ERRORS, error) ? `<p class="notice bad">${ERRORS[error]}</p>` : ""}
-      <section class="auth-card">
+    content: (anim) => {
+      const top = `${back(ui, anim, "/admin", "Verwaltung")}\n    <h1${anim()}>Cover</h1>`;
+      const slot = anim();
+      return `
+    ${top}
+    <div class="auth">
+      ${Object.hasOwn(NOTICES, notice) ? `<p class="notice"${slot}>${NOTICES[notice]}</p>` : Object.hasOwn(ERRORS, error) ? `<p class="notice bad"${slot}>${ERRORS[error]}</p>` : ""}
+      <section class="auth-card"${slot}>
         <h2>Song suchen</h2>
         <form class="search-row" method="get" action="/admin/covers">
           <input type="text" name="q" value="${esc(q)}" placeholder="Künstler oder Titel" aria-label="Song suchen">
@@ -79,13 +81,14 @@ export function coversPage(ui, { q, results, missing, missingTotal, notice, erro
         <p class="hint">Ein YouTube-Link nimmt das Vorschaubild des Videos (wie bei Songs, die auf YouTube liefen). Bild-Links gehen von iTunes, Deezer und YouTube – die Server, über die die Seite Cover ausliefert. Von Hand gesetzte Cover ersetzt keine automatische Suche mehr.</p>
         ${q ? songList(ui, results, q) : ""}
       </section>
-      <section class="auth-card">
+      <section class="auth-card"${slot}>
         <h2>Ohne Cover (${missingTotal})</h2>
         <p class="hint">Songs, für die iTunes, Deezer und YouTube nichts gefunden haben, meistgehörte zuerst${missing.length < missingTotal ? ` (die ${missing.length} meistgehörten)` : ""}. Ohne Treffer wird nach 30 Tagen von selbst neu gesucht.</p>
         ${songList(ui, missing, q)}
       </section>
     </div>
-    ${ui.renderFooter(ui.config, anim)}`,
+    ${ui.renderFooter(ui.config, anim)}`;
+    },
     script: "",
   });
   return { ...base, style: base.style + STYLE };
@@ -176,8 +179,8 @@ for (const card of document.querySelectorAll("[data-recap]")) {
 `;
 
 export function recapsPage(ui, { webhook }) {
-  const card = (kind, title, options, hint) => `
-      <section class="auth-card" data-recap="${kind}">
+  const card = (kind, title, options, hint, slot = "") => `
+      <section class="auth-card" data-recap="${kind}"${slot}>
         <h2>${title}</h2>
         <div class="recap-tools">
           <select class="auth-select" aria-label="Zeitraum">${options.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>
@@ -192,18 +195,21 @@ export function recapsPage(ui, { webhook }) {
   const base = page(ui, {
     path: "/admin/recaps",
     title: "Rückblicke",
-    content: (anim) => `
-    ${back(ui, anim, "/admin", "Verwaltung")}
-    <h1${anim()}>Rückblicke</h1>
-    <div class="auth"${anim()}>
-      ${webhook ? "" : '<p class="notice bad">Kein Discord-Webhook gesetzt (DISCORD_WEBHOOK_URL) – nur Vorschau möglich.</p>'}
+    content: (anim) => {
+      const top = `${back(ui, anim, "/admin", "Verwaltung")}\n    <h1${anim()}>Rückblicke</h1>`;
+      const slot = anim();
+      return `
+    ${top}
+    <div class="auth">
+      ${webhook ? "" : `<p class="notice bad"${slot}>Kein Discord-Webhook gesetzt (DISCORD_WEBHOOK_URL) – nur Vorschau möglich.</p>`}
       ${card("weekly", "Wochenrückblick", [["current", "Diese Woche (bis jetzt)"], ["last", "Letzte Woche"]],
-        "Automatisch sonntags um 20 Uhr. Sendest du die letzte Woche von Hand, geht sie automatisch nicht noch einmal raus; eine laufende Woche ändert am Sonntag nichts. „To check“ ist die Zahl der Sonntags-Prüfung.")}
+        "Automatisch sonntags um 20 Uhr. Sendest du die letzte Woche von Hand, geht sie automatisch nicht noch einmal raus; eine laufende Woche ändert am Sonntag nichts. „To check“ ist die Zahl der Sonntags-Prüfung.", slot)}
       ${card("monthly", "Monatsrückblick", [["current", "Dieser Monat (bis jetzt)"], ["last", "Letzter Monat"]],
-        "Automatisch am 1. um 10 Uhr. Ein von Hand gesendeter abgeschlossener Monat geht automatisch nicht noch einmal raus.")}
+        "Automatisch am 1. um 10 Uhr. Ein von Hand gesendeter abgeschlossener Monat geht automatisch nicht noch einmal raus.", slot)}
       <p class="auth-msg" id="msg" role="status" aria-live="polite"></p>
     </div>
-    ${ui.renderFooter(ui.config, anim)}`,
+    ${ui.renderFooter(ui.config, anim)}`;
+    },
     script: RECAP_SCRIPT,
   });
   return { ...base, style: base.style + STYLE };
@@ -507,13 +513,15 @@ export function linksPage(ui, { socials, links, custom, icons = [] }) {
   const base = page(ui, {
     path: "/admin/links",
     title: "Links",
-    content: (anim) => `
-    ${back(ui, anim, "/admin", "Verwaltung")}
-    <h1${anim()}>Links</h1>
-    <div class="auth"${anim()}>
+    content: (anim) => {
+      const top = `${back(ui, anim, "/admin", "Verwaltung")}\n    <h1${anim()}>Links</h1>`;
+      const slot = anim();
+      return `
+    ${top}
+    <div class="auth">
       <input type="file" id="icon-file-input" accept="image/svg+xml,image/png,image/webp,image/jpeg,.svg,.png,.webp,.jpg,.jpeg" hidden>
       <datalist id="icon-hints"></datalist>
-      <section class="auth-card">
+      <section class="auth-card"${slot}>
         <div class="link-editor-bar">
           <span class="tag" id="source-tag"></span>
           <div class="row">
@@ -524,12 +532,12 @@ export function linksPage(ui, { socials, links, custom, icons = [] }) {
         <p class="auth-msg" id="msg" role="status" aria-live="polite" style="margin-top:10px"></p>
         <p class="hint">Änderungen werden in D1 gespeichert und ersetzen <code>config.json</code> ohne Git-Push (Cache: 1 Minute). Leere Einträge oder ungültige URLs werden beim Speichern übersprungen.</p>
       </section>
-      <section class="auth-card">
+      <section class="auth-card"${slot}>
         <h2>Social-Icons</h2>
         <ul class="link-editor-list" id="socials-list"></ul>
         <p style="margin-top:12px"><button class="auth-btn secondary small" type="button" id="add-social">+ Social-Icon hinzufügen</button></p>
       </section>
-      <section class="auth-card">
+      <section class="auth-card"${slot}>
         <h2>Links &amp; Überschriften</h2>
         <p class="hint">Einfache Links ohne Beschreibung und ohne GitHub-Repo werden auf der Startseite automatisch in einem 2-Spalten-Grid gruppiert.</p>
         <ul class="link-editor-list" id="links-list"></ul>
@@ -538,7 +546,7 @@ export function linksPage(ui, { socials, links, custom, icons = [] }) {
           <button class="auth-btn secondary small" type="button" id="add-header">+ Überschrift hinzufügen</button>
         </p>
       </section>
-      <section class="auth-card">
+      <section class="auth-card"${slot}>
         <div class="link-editor-bar">
           <h2 style="margin:0">Hochgeladene Icons</h2>
           <button class="auth-btn secondary small" type="button" id="upload-icon-btn">+ Icon hochladen</button>
@@ -547,7 +555,8 @@ export function linksPage(ui, { socials, links, custom, icons = [] }) {
         <div id="uploaded-icons-list"></div>
       </section>
     </div>
-    ${ui.renderFooter(ui.config, anim)}`,
+    ${ui.renderFooter(ui.config, anim)}`;
+    },
     script: `window.__LINKS_INIT__ = ${initJson};\n${LINKS_SCRIPT}`,
   });
   return { ...base, style: base.style + STYLE + LINKS_STYLE };

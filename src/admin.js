@@ -187,11 +187,13 @@ export function loginPage(ui, { next, hasPasskeys, discord }) {
   return page(ui, {
     path: "/login",
     title: "Anmelden",
-    content: (anim) => `
-    ${back(ui, anim)}
-    <h1${anim()}>Anmelden</h1>
-    <div class="auth"${anim()}>
-      <section class="auth-card">
+    content: (anim) => {
+      const top = `${back(ui, anim)}\n    <h1${anim()}>Anmelden</h1>`;
+      const slot = anim();
+      return `
+    ${top}
+    <div class="auth">
+      <section class="auth-card"${slot}>
         ${hasPasskeys
           ? `<p>Melde dich mit deinem Passkey an.</p>
         <button class="auth-btn" type="button" id="login">Mit Passkey anmelden</button>`
@@ -213,7 +215,8 @@ export function loginPage(ui, { next, hasPasskeys, discord }) {
       </section>
       ${registerBlock}
     </div>
-    ${ui.renderFooter(ui.config, anim)}`,
+    ${ui.renderFooter(ui.config, anim)}`;
+    },
     script: `
 const next = ${JSON.stringify(next).replace(/</g, "\\u003c")};
 document.getElementById("login")?.addEventListener("click", (e) => busy(e.currentTarget, async () => {
@@ -245,14 +248,17 @@ export function resetPage(ui) {
   return page(ui, {
     path: "/login/reset",
     title: "Passkey zurücksetzen",
-    content: (anim) => `
-    ${back(ui, anim, "/login", "Anmelden")}
-    <h1${anim()}>Passkey zurücksetzen</h1>
-    <div class="auth"${anim()}>
-      <section class="auth-card"><p class="auth-msg" id="msg" role="status" aria-live="polite">Link wird geprüft …</p></section>
+    content: (anim) => {
+      const top = `${back(ui, anim, "/login", "Anmelden")}\n    <h1${anim()}>Passkey zurücksetzen</h1>`;
+      const slot = anim();
+      return `
+    ${top}
+    <div class="auth">
+      <section class="auth-card"${slot}><p class="auth-msg" id="msg" role="status" aria-live="polite">Link wird geprüft …</p></section>
       ${registerBlock}
     </div>
-    ${ui.renderFooter(ui.config, anim)}`,
+    ${ui.renderFooter(ui.config, anim)}`;
+    },
     script: `
 (async () => {
   const token = location.hash.slice(1);
@@ -304,12 +310,14 @@ export function adminPage(ui, { settings, passkeys, sessions, current, notice, e
   return page(ui, {
     path: "/admin",
     title: "Verwaltung",
-    content: (anim) => `
-    ${back(ui, anim)}
-    <h1${anim()}>Verwaltung</h1>
-    <div class="auth"${anim()}>
-      ${flash}
-      <p class="row">
+    content: (anim) => {
+      const top = `${back(ui, anim)}\n    <h1${anim()}>Verwaltung</h1>`;
+      const slot = anim();
+      return `
+    ${top}
+    <div class="auth">
+      ${flash ? flash.replace(/^<p class="notice/, `<p${slot} class="notice`) : ""}
+      <p class="row"${slot}>
         <a class="auth-btn secondary" href="/admin/status">Status &amp; Backup →</a>
         <a class="auth-btn secondary" href="/admin/links">Links →</a>
         <a class="auth-btn secondary" href="/admin/music">Hörverlauf →</a>
@@ -317,7 +325,7 @@ export function adminPage(ui, { settings, passkeys, sessions, current, notice, e
         <a class="auth-btn secondary" href="/admin/recaps">Rückblicke →</a>
         <a class="auth-btn secondary" href="/admin/lobbybot">Lobby-Bot →</a>
       </p>
-      <form class="auth-card" method="post" action="/admin/settings">
+      <form class="auth-card" method="post" action="/admin/settings"${slot}>
         <h2>Zugriff</h2>
         <label class="check"><input type="checkbox" name="global" id="global"${settings.global ? " checked" : ""}><span>Ganze Seite nur mit Login<small>Datenschutz-Seite, Login und die Schnittstellen der Apps bleiben erreichbar, ebenso die Bilder aus public/.</small></span></label>
         <fieldset id="areas"${settings.global ? ' class="muted"' : ""}>
@@ -330,7 +338,7 @@ export function adminPage(ui, { settings, passkeys, sessions, current, notice, e
         <p><button class="auth-btn" type="submit">Speichern</button></p>
       </form>
 
-      <form class="auth-card" method="post" action="/admin/notice">
+      <form class="auth-card" method="post" action="/admin/notice"${slot}>
         <h2>Statustext auf der Startseite</h2>
         ${settings.noticeText
           ? `<p>Aktuell: <span class="state on">${esc(settings.noticeText)}</span>${settings.noticeUntil ? ` <span class="hint">(${settings.noticeUntil > Date.now() ? "bis" : "abgelaufen am"} ${when(settings.noticeUntil)})</span>` : ""}</p>`
@@ -351,13 +359,13 @@ export function adminPage(ui, { settings, passkeys, sessions, current, notice, e
         <p class="row"><button class="auth-btn" type="submit">Speichern</button>${settings.noticeText ? '<button class="auth-btn secondary" type="submit" name="clear" value="1">Entfernen</button>' : ""}</p>
       </form>
 
-      <section class="auth-card">
+      <section class="auth-card"${slot}>
         <h2>Hörverlauf</h2>
         <p>Verdächtige Songs, nicht auf VocaDB gefundene Songs, Suche mit Umbenennen und Löschen, Korrekturen und „Clean history“ – wie <code>fix-ui.mjs</code>, nur im Browser und mit deinem Login statt Token.</p>
         <p><a class="auth-btn" href="/admin/music">Hörverlauf korrigieren →</a></p>
       </section>
 
-      <section class="auth-card">
+      <section class="auth-card"${slot}>
         <h2>Jetzt-Box: Privatsphäre</h2>
         <p>Status: ${paused
           ? `<span class="state on">Musik und Spiele verborgen bis ${when(settings.pauseUntil)}</span>`
@@ -378,7 +386,7 @@ export function adminPage(ui, { settings, passkeys, sessions, current, notice, e
         </form>
       </section>
 
-      ${fortnite ? `<section class="auth-card">
+      ${fortnite ? `<section class="auth-card"${slot}>
         <h2>Fortnite: Infinite-Runs</h2>
         <p>Erfassung: ${fortnite.runsOn ? '<span class="state on">aktiv</span>' : '<span class="state">pausiert</span>'}
           ${fortnite.infinite?.best ? `<span class="hint">· Rekord ${fortnite.infinite.best} Siege (${when(fortnite.infinite.bestAt)}) · aktueller Run ${fortnite.infinite.current}</span>` : '<span class="hint">· noch kein Run</span>'}</p>
@@ -388,7 +396,7 @@ export function adminPage(ui, { settings, passkeys, sessions, current, notice, e
         <p class="hint">Ein Run sind Victory Royales hintereinander (alle Modi, auch LTM wie Infinite Royale First Person), jedes andere Ergebnis beendet ihn, Pausen nicht. Pausiert zählen neue Matches weder dafür noch dagegen – z. B. für Runden, die nicht zu Infinite gehören. Rekord und aktueller Run bleiben stehen; auf /fortnite steht dann „paused“.</p>
       </section>` : ""}
 
-      <section class="auth-card">
+      <section class="auth-card"${slot}>
         <h2>Sofort aktualisieren</h2>
         ${repos.length ? `<ul class="auth-list" id="repos">
           ${repos.map((r) => `<li>
@@ -404,7 +412,7 @@ export function adminPage(ui, { settings, passkeys, sessions, current, notice, e
         </p>` : ""}
       </section>
 
-      ${hasPresenceToken ? `<section class="auth-card">
+      ${hasPresenceToken ? `<section class="auth-card"${slot}>
         <h2>Phone Presence einrichten</h2>
         <p class="hint">Zeigt einen QR-Code für die Android-App (<code>phonepresence://setup</code>). Der Code wird erst beim Klick geladen und lokal hier auf dem Server als SVG erzeugt – das Token verlässt deine Verbindung nicht.</p>
         <p class="row">
@@ -420,7 +428,7 @@ export function adminPage(ui, { settings, passkeys, sessions, current, notice, e
         <p class="out" id="presence-qr-out"></p>
       </section>` : ""}
 
-      <section class="auth-card">
+      <section class="auth-card"${slot}>
         <h2>Passkeys</h2>
         <ul class="auth-list">
           ${passkeys.map((p) => `<li>
@@ -440,7 +448,7 @@ export function adminPage(ui, { settings, passkeys, sessions, current, notice, e
         <p class="auth-msg" id="msg" role="status" aria-live="polite"></p>
       </section>
 
-      <section class="auth-card">
+      <section class="auth-card"${slot}>
         <h2>Sitzungen</h2>
         <ul class="auth-list">
           ${sessions.map((s) => `<li>
@@ -455,9 +463,10 @@ export function adminPage(ui, { settings, passkeys, sessions, current, notice, e
         ${sessions.length > 1 ? `<form method="post" action="/admin/sessions/others"><button class="auth-btn secondary small" type="submit">Alle anderen abmelden</button></form>` : ""}
       </section>
 
-      <form method="post" action="/auth/logout"><button class="auth-btn secondary" type="submit">Abmelden</button></form>
+      <form method="post" action="/auth/logout"${slot}><button class="auth-btn secondary" type="submit">Abmelden</button></form>
     </div>
-    ${ui.renderFooter(ui.config, anim)}`,
+    ${ui.renderFooter(ui.config, anim)}`;
+    },
     script: `
 document.getElementById("global").addEventListener("change", (e) => { document.getElementById("areas").classList.toggle("muted", e.currentTarget.checked); });
 // "Refresh now": one request per repo, one after the other (each costs the worker CPU time).
@@ -689,12 +698,14 @@ export function statusPage(ui, s, { user }) {
   const base = page(ui, {
     path: "/admin/status",
     title: "Status",
-    content: (anim) => `
-    ${back(ui, anim, "/admin", "Verwaltung")}
-    <h1${anim()}>Status</h1>
-    <div class="auth"${anim()}>
-      ${s.errors.length ? `<p class="notice bad">Nicht alles lesbar: ${esc(s.errors.join(" · "))}</p>` : ""}
-      <section class="auth-card">
+    content: (anim) => {
+      const top = `${back(ui, anim, "/admin", "Verwaltung")}\n    <h1${anim()}>Status</h1>`;
+      const slot = anim();
+      return `
+    ${top}
+    <div class="auth">
+      ${s.errors.length ? `<p class="notice bad"${slot}>Nicht alles lesbar: ${esc(s.errors.join(" · "))}</p>` : ""}
+      <section class="auth-card"${slot}>
         <h2>Musik</h2>
         <dl class="kv">
           ${row(m?.playing ? "Läuft gerade" : "Letzter Scrobble", !lastScrobble ? "warn" : m.playing || now - lastScrobble < 48 * 3_600_000 ? "ok" : "warn",
@@ -709,7 +720,7 @@ export function statusPage(ui, s, { user }) {
         </dl>
       </section>
 
-      <section class="auth-card">
+      <section class="auth-card"${slot}>
         <h2>Dienste</h2>
         <dl class="kv">
           ${row("discord-presence", !s.presence.configured ? "" : s.presence.online ? "ok" : s.presence.lastPing && now - s.presence.lastPing < 86_400_000 ? "" : "warn",
@@ -724,7 +735,7 @@ export function statusPage(ui, s, { user }) {
         </dl>
       </section>
 
-      <section class="auth-card">
+      <section class="auth-card"${slot}>
         <h2>Backup</h2>
         <dl class="kv">
           ${row("Letztes Komplett-Backup", backupKind, s.backup ? `${ago(s.backup, now)} <span class="hint">(${when(s.backup)}, Sonntags-Aufgabe oder Export hier)</span>` : "noch keins seit diesem Update")}
@@ -738,7 +749,7 @@ export function statusPage(ui, s, { user }) {
         <p><button class="auth-btn" type="button" id="export-all">Alle drei herunterladen</button></p>
       </section>
 
-      <section class="auth-card">
+      <section class="auth-card"${slot}>
         <h2>Website</h2>
         <dl class="kv">
           ${row("Version", "", s.version ? `${esc(s.version.id.slice(0, 8))}${s.version.tag ? ` · ${esc(s.version.tag)}` : ""}${s.version.at ? ` · deployt ${when(s.version.at)}` : ""}` : "unbekannt")}
@@ -753,7 +764,8 @@ export function statusPage(ui, s, { user }) {
       </section>
       <p class="auth-msg" id="msg" role="status" aria-live="polite"></p>
     </div>
-    ${ui.renderFooter(ui.config, anim)}`,
+    ${ui.renderFooter(ui.config, anim)}`;
+    },
     script: `const USER = ${JSON.stringify(user)};\n${EXPORT_SCRIPT}`,
   });
   return { ...base, style: base.style + STATUS_STYLE };
