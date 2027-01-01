@@ -62,8 +62,9 @@ if (!supported) say("Dieser Browser unterstützt keine Passkeys.", true);
 const STYLE = `
   .auth { width: 100%; display: flex; flex-direction: column; gap: 16px; margin-top: 18px; text-align: left; }
   .auth-card {
+    position: relative;
     padding: 20px 24px; border-radius: var(--radius-lg);
-    background: var(--surface); border: 1px solid var(--border);
+    background: var(--glass-sheen), var(--surface); border: 0;
     box-shadow: var(--shadow-card);
     -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
   }

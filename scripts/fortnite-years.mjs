@@ -67,7 +67,7 @@ async function background() {
     if (!target.href.startsWith(publicDir)) throw new Error(`Path escapes public/: ${src}`);
     data = await readFile(target);
   }
-  const jpeg = await sharp(data).resize(S, S, { fit: "cover" }).modulate({ saturation: 1.12 }).blur(16).jpeg({ quality: 90 }).toBuffer();
+  const jpeg = await sharp(data).resize(S, S, { fit: "cover" }).modulate({ saturation: 1.18 }).blur(18).jpeg({ quality: 90 }).toBuffer();
   return `data:image/jpeg;base64,${jpeg.toString("base64")}`;
 }
 
@@ -97,10 +97,10 @@ function tree(year, bg) {
   const tile = (name, value, label) => h("div", {
     display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
     width: 220, height: 190, borderRadius: 26,
-    backgroundColor: "rgba(255,255,255,0.055)",
-    backgroundImage: "linear-gradient(180deg, rgba(255,255,255,0.06) 0%, transparent 50%)",
-    border: "1px solid rgba(255,255,255,0.12)",
-    boxShadow: "0 8px 24px rgba(0,0,0,0.22)",
+    backgroundColor: "rgba(255,255,255,0.06)",
+    backgroundImage: "linear-gradient(160deg, rgba(255,255,255,0.11) 0%, rgba(255,255,255,0.02) 48%, rgba(255,255,255,0.04) 100%)",
+    border: "1px solid rgba(255,255,255,0.17)",
+    boxShadow: "0 10px 26px rgba(0,0,0,0.24)",
   }, [
     h("div", { fontSize: 78, fontWeight: 900, lineHeight: 1 }, value),
     h("div", { display: "flex", alignItems: "center", marginTop: 14, fontSize: 28, fontWeight: 800, color: "rgba(255,255,255,0.62)", letterSpacing: 0.5 }, [img(icon(name), 30), h("div", { marginLeft: 9 }, label.toUpperCase())]),
@@ -115,10 +115,10 @@ function tree(year, bg) {
       h("div", {
         display: "flex", flexDirection: "column", justifyContent: "flex-end", alignItems: "center",
         width: 176, height: 236, boxSizing: "border-box", padding: "12px 8px 34px", borderRadius: 14, overflow: "hidden",
-        backgroundColor: "rgba(11,17,30,0.42)",
-        backgroundImage: `radial-gradient(circle at 50% 0%, ${accent}52 0%, transparent 70%)`,
-        border: "1px solid rgba(255,255,255,0.15)",
-        boxShadow: "0 10px 26px rgba(0,0,0,0.28)",
+        backgroundColor: "rgba(8,15,29,0.46)",
+        backgroundImage: `radial-gradient(circle at 50% 0%, ${accent}55 0%, transparent 70%), linear-gradient(160deg, rgba(255,255,255,0.10), transparent 48%)`,
+        border: "1px solid rgba(255,255,255,0.20)",
+        boxShadow: "0 12px 28px rgba(0,0,0,0.32)",
       }, [
         h("div", { position: "absolute", top: 26, left: 0, right: 0, display: "flex", justifyContent: "center", fontSize: 64, fontWeight: 900, fontStyle: "italic", letterSpacing: -2, color: `${accent}66` }, s.parts.mark),
         h("div", { display: "flex", textAlign: "center", justifyContent: "center", fontSize: Math.min(30, Math.floor(208 / longest)), fontWeight: 900, fontStyle: "italic", lineHeight: 1.04, textShadow: "0 2px 0 rgba(0,0,0,0.35)" }, big),
@@ -136,11 +136,17 @@ function tree(year, bg) {
     backgroundColor: config.background?.color ?? "#0f1724",
   }, [
     bg && { type: "img", props: { src: bg, width: S, height: S, style: { position: "absolute", left: 0, top: 0, width: S, height: S } } },
-    h("div", { position: "absolute", left: 0, top: 0, width: S, height: S, backgroundColor: "rgba(6,10,20,0.42)" }),
-    h("div", { position: "absolute", left: 0, top: 0, width: S, height: S, backgroundImage: "radial-gradient(circle at 50% 42%, rgba(7,12,24,0.10) 0%, rgba(5,9,18,0.68) 100%)" }),
-    h("div", { position: "absolute", left: 0, top: 0, width: S, height: S, backgroundImage: `radial-gradient(circle at 50% 0%, ${accent}38 0%, transparent 62%)` }),
-    h("div", { position: "absolute", left: 26, top: 26, width: S - 52, height: S - 52, borderRadius: 36, backgroundColor: "rgba(11,17,30,0.56)", border: "2px solid rgba(255,255,255,0.16)", boxShadow: "0 24px 64px rgba(0,0,0,0.45)" }),
-    h("div", { position: "absolute", left: 62, top: 27, width: S - 124, height: 1, backgroundImage: "linear-gradient(90deg, transparent, rgba(255,255,255,0.28), transparent)" }),
+    h("div", { position: "absolute", left: 0, top: 0, width: S, height: S, backgroundColor: "rgba(6,10,20,0.34)" }),
+    h("div", { position: "absolute", left: 0, top: 0, width: S, height: S, backgroundImage: "radial-gradient(circle at 50% 42%, rgba(6,11,22,0.08) 0%, rgba(4,8,16,0.68) 100%)" }),
+    h("div", {
+      position: "absolute", left: 26, top: 26, width: S - 52, height: S - 52, borderRadius: 36,
+      backgroundColor: "rgba(8,15,29,0.52)",
+      backgroundImage: "linear-gradient(158deg, rgba(255,255,255,0.14) 0%, rgba(255,255,255,0.035) 26%, rgba(255,255,255,0) 54%, rgba(255,255,255,0.045) 100%)",
+      border: "1.5px solid rgba(255,255,255,0.22)",
+      boxShadow: "0 24px 64px rgba(0,0,0,0.48)",
+    }),
+    h("div", { position: "absolute", left: 62, top: 27, width: S - 124, height: 1.5, backgroundImage: "linear-gradient(90deg, transparent, rgba(255,255,255,0.52), transparent)" }),
+    h("div", { position: "absolute", left: 62, top: S - 28, width: S - 124, height: 1, backgroundImage: "linear-gradient(90deg, transparent, rgba(255,255,255,0.18), transparent)" }),
     h("div", { display: "flex", position: "relative", justifyContent: "space-between", alignItems: "center", height: 250 }, [
       h("div", { display: "flex", flexDirection: "column", flexShrink: 0, whiteSpace: "nowrap", fontSize: 54, fontWeight: 900, lineHeight: 1.12, letterSpacing: -0.5, textShadow: "0 3px 14px rgba(0,0,0,0.38)" }, [
         h("div", { color: accent }, `${owner || "My"}'s`),
@@ -170,11 +176,12 @@ function tree(year, bg) {
       bottom: 42,
       padding: "7px 16px",
       borderRadius: 999,
-      backgroundColor: "rgba(11,17,30,0.54)",
-      border: "1px solid rgba(255,255,255,0.16)",
+      backgroundColor: "rgba(8,15,29,0.50)",
+      backgroundImage: "linear-gradient(160deg, rgba(255,255,255,0.14), rgba(255,255,255,0.02))",
+      border: "1px solid rgba(255,255,255,0.22)",
       fontSize: 19,
       fontWeight: 500,
-      color: "rgba(255,255,255,0.78)",
+      color: "rgba(255,255,255,0.88)",
     }, "mikubeam.de/fortnite"),
   ].filter(Boolean));
 }

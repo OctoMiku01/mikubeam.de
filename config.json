@@ -44,7 +44,7 @@
   "animation": {
     "loader": true,
     "entrance": true,
-    "minDuration": 700,
+    "minDuration": 350,
     "maxDuration": 4000
   },
   "background": {
