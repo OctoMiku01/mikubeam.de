@@ -24,9 +24,9 @@ export function fixPage({ prelude, nonce = null, module = false, back = null, ba
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0c121e; --panel: rgba(17, 25, 40, .86); --text: #e5eeec; --muted: #94a5a2; --line: rgba(255, 255, 255, .12);
+    --bg: #080f1d; --panel: rgba(8, 15, 29, .78); --text: #e5eeec; --muted: #94a5a2; --line: rgba(255, 255, 255, .14);
     --accent: #39c5bb; --accent-text: #06201d; --accent-soft: #173a36;
-    --warn: #ffb35c; --warn-soft: #3a2a12; --error: #ff7b86; --ok: #5fd68f; --input: rgba(6, 10, 18, .65);
+    --warn: #ffb35c; --warn-soft: #3a2a12; --error: #ff7b86; --ok: #5fd68f; --input: rgba(6, 11, 22, .62);
   }
 }
 * { box-sizing: border-box; }
@@ -34,7 +34,7 @@ body {
   margin: 0; background: var(--bg); color: var(--text);
   font: 15px/1.45 system-ui, "Segoe UI", "Yu Gothic UI", "Meiryo", "Hiragino Sans", "Noto Sans JP", sans-serif;
 }
-header { background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+header { background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; -webkit-backdrop-filter: blur(18px) saturate(180%); backdrop-filter: blur(18px) saturate(180%); }
 .bar { max-width: 1500px; margin: 0 auto; padding: 12px 20px 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; }
 h1 { font-size: 19px; margin: 0; }
 h1 span { color: var(--accent); }
@@ -67,7 +67,7 @@ input.unknown { border-color: var(--warn); background: var(--warn-soft); }
 input.unknown::placeholder { color: var(--warn); opacity: 1; }
 label.check { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); user-select: none; }
 .list { display: flex; flex-direction: column; gap: 10px; }
-.card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; box-shadow: 0 6px 20px rgba(0, 0, 0, .14); }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; box-shadow: 0 10px 28px rgba(0, 0, 0, .24), inset 0 1px 0 rgba(255, 255, 255, .12); }
 .card.saved { border-color: var(--ok); }
 .song { display: grid; grid-template-columns: minmax(260px, 1.2fr) minmax(380px, 1.5fr) auto; gap: 8px 18px; align-items: start; }
 .current .name { font-weight: 600; overflow-wrap: anywhere; }

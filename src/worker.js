@@ -2546,7 +2546,6 @@ function renderPage(c, origin, page, nonce = "") {
       --bg-blur: ${Number(bg.blur) || 0}px;
       --bg-dim: ${Number(bg.dim) || 0};
       --font: ${font ? `"${css(font)}", ` : ""}system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-      --font-display: "Barlow Condensed", var(--font);
     }
     @supports (background: linear-gradient(in oklab, white, black)) {
       :root { --in-oklab: in oklab; }
@@ -2606,14 +2605,16 @@ function renderPage(c, origin, page, nonce = "") {
     /* Reusable liquid glass bevel border (specular top-left catchlight, soft bottom bounce) */
     .handle, .status-note, .social, .style-glass .link, .mod, .legal, .now-row,
     .top-songs, .tile, .chart, .fn-box, .fn-wrap, .fn-run, .back, .tabs a,
-    .season-menu summary, .fn-live, .admin-chip, .themes, .auth-card {
+    .season-menu summary, .fn-live, .admin-chip, .themes, .auth-card,
+    .tags a, .tags span, .dl.secondary, .streak, .counter-digits {
       isolation: isolate;
     }
     .handle::before, .status-note::before, .social::before, .style-glass .link::before,
     .mod::before, .legal::before, .now-row::before, .top-songs::before, .tile::before,
     .chart::before, .fn-box::before, .fn-wrap::before, .fn-run::before, .back::before,
     .tabs a::before, .season-menu summary::before, .fn-live::before, .admin-chip::before,
-    .themes::before, .auth-card::before {
+    .themes::before, .auth-card::before, .tags a::before, .tags span::before,
+    .dl.secondary::before, .streak::before, .counter-digits::before {
       content: "";
       position: absolute;
       inset: 0;
@@ -2631,7 +2632,12 @@ function renderPage(c, origin, page, nonce = "") {
     .social:hover::before, .social:focus-visible::before,
     .now-row:hover::before, .now-row:focus-visible::before,
     .admin-chip:hover::before, .admin-chip:focus-visible::before,
-    .back:hover::before, .back:focus-visible::before {
+    .back:hover::before, .back:focus-visible::before,
+    .review-links a::before, .tags a::before, .dl.secondary::before,
+    .season-menu summary:hover::before, .season-menu summary:focus-visible::before,
+    .season-menu[open] summary::before, .fn-live:hover::before,
+    .fn-live:focus-visible::before, .fn-live[aria-pressed="true"]::before,
+    .fn-run-live::before {
       background: var(--glass-rim-accent);
     }
     .style-glass .link.highlight::before, .tabs a[aria-current="page"]::before,
@@ -2747,10 +2753,9 @@ function renderPage(c, origin, page, nonce = "") {
       align-items: center;
       gap: 12px;
       margin: 22px 0 3px;
-      font-family: var(--font-display);
-      font-size: .92rem;
+      font-size: .74rem;
       font-weight: 700;
-      letter-spacing: .16em;
+      letter-spacing: .12em;
       text-transform: uppercase;
       opacity: 1;
       color: color-mix(in oklab, var(--text) 86%, var(--accent));
@@ -2917,30 +2922,46 @@ function renderPage(c, origin, page, nonce = "") {
       gap: 10px;
       padding: 10px 10px 10px 14px;
       border-radius: 12px;
-      background: rgba(255, 255, 255, .05);
-      border: 1px solid rgba(255, 255, 255, .08);
+      background: linear-gradient(160deg var(--in-oklab), rgba(255, 255, 255, .08), rgba(255, 255, 255, .025));
+      border: 1px solid rgba(255, 255, 255, .11);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18);
     }
     .release .mc { font-weight: 700; min-width: 4.5em; }
     .release .ver { flex: 1; opacity: .8; font-size: .9rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
     .dl {
+      position: relative;
       display: inline-flex;
       align-items: center;
       gap: 6px;
       padding: 8px 14px;
       border-radius: 999px;
-      background: var(--accent);
+      background: linear-gradient(155deg var(--in-oklab), color-mix(in oklab, #ffffff 20%, var(--accent)), var(--accent));
       color: var(--accent-ink);
       font-weight: 600;
       font-size: .9rem;
       text-decoration: none;
       white-space: nowrap;
-      box-shadow: 0 4px 16px color-mix(in srgb, var(--accent) 28%, transparent);
-      transition: filter .15s ease, transform .2s var(--ease), box-shadow .2s var(--ease);
+      box-shadow: 0 6px 20px color-mix(in oklab, var(--accent) 32%, transparent), inset 0 1px 0 rgba(255, 255, 255, .42);
+      transition: filter .15s ease, transform .2s var(--ease), scale .14s var(--ease), box-shadow .2s var(--ease), background-color .18s ease;
     }
-    .dl:hover, .dl:focus-visible { filter: brightness(1.08); transform: translateY(-1px); box-shadow: 0 6px 20px color-mix(in srgb, var(--accent) 38%, transparent); }
+    .dl:hover, .dl:focus-visible { filter: brightness(1.08); transform: translateY(-1px); box-shadow: 0 8px 24px color-mix(in oklab, var(--accent) 42%, transparent), inset 0 1px 0 rgba(255, 255, 255, .48); }
+    .dl:active { scale: .96; }
     .dl .icon { width: 16px; height: 16px; }
     .dl small { font-weight: 500; opacity: .8; font-size: .75rem; }
-    .dl.secondary { background: transparent; color: var(--text); border: 1px solid var(--border-accent); box-shadow: none; }
+    .dl.secondary {
+      background: var(--glass-sheen), var(--surface);
+      color: var(--text);
+      border: 0;
+      box-shadow: var(--shadow-pill);
+      -webkit-backdrop-filter: var(--blur-soft);
+      backdrop-filter: var(--blur-soft);
+    }
+    .dl.secondary:hover, .dl.secondary:focus-visible {
+      filter: none;
+      color: var(--accent);
+      background: var(--glass-sheen), var(--surface-hover);
+      box-shadow: var(--shadow-card-hover);
+    }
     .mod .empty { margin: 14px 0 0; font-size: .9rem; opacity: .7; }
 
     /* Subpage /vpm */
@@ -2954,7 +2975,8 @@ function renderPage(c, origin, page, nonce = "") {
       padding: 9px 12px;
       border-radius: 10px;
       border: 1px solid rgba(255, 255, 255, .14);
-      background: rgba(0, 0, 0, .26);
+      background: rgba(6, 11, 22, .52);
+      box-shadow: inset 0 1px 4px rgba(0, 0, 0, .35);
       color: var(--text);
       font: .84rem/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
     }
@@ -2963,7 +2985,7 @@ function renderPage(c, origin, page, nonce = "") {
     .vpm-ver { font-size: .88rem; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; white-space: nowrap; }
     .mod header .facts code { padding: 1px 5px; border-radius: 4px; background: rgba(0, 0, 0, .26); font-size: .92em; overflow-wrap: anywhere; }
     .vpm-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-    .vpm-tags span { padding: 2px 8px; border-radius: 999px; font-size: .74rem; background: rgba(255, 255, 255, .07); border: 1px solid rgba(255, 255, 255, .1); opacity: .85; }
+    .vpm-tags span { padding: 2px 9px; border-radius: 999px; font-size: .74rem; background: linear-gradient(160deg var(--in-oklab), rgba(255, 255, 255, .10), rgba(255, 255, 255, .03)); border: 1px solid rgba(255, 255, 255, .12); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18); opacity: .9; }
     .vpm-deps { margin: 12px 0 0; font-size: .82rem; opacity: .78; overflow-wrap: anywhere; }
     .vpm-deps span { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .92em; }
     .vpm-versions { margin: 6px 0 0; padding-left: 18px; }
@@ -3144,7 +3166,7 @@ function renderPage(c, origin, page, nonce = "") {
     .now-label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
     .now-label { font-size: .7rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--accent); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     .now-label .vt { font-variant-numeric: tabular-nums; }
-    .now-device { display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 1px 7px; border-radius: 999px; font-size: .66rem; font-weight: 600; letter-spacing: .02em; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent); white-space: nowrap; }
+    .now-device { display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 1px 7px; border-radius: 999px; font-size: .66rem; font-weight: 600; letter-spacing: .02em; color: var(--accent); background: color-mix(in oklab, var(--accent) 16%, rgba(8, 15, 29, .3)); border: 1px solid color-mix(in oklab, var(--accent) 36%, rgba(255, 255, 255, .12)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18); white-space: nowrap; }
     .now-secondary { display: inline-flex; align-items: center; gap: 5px; margin-top: 2px; font-size: .72rem; opacity: .62; min-width: 0; }
     .now-secondary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .now-secondary svg { flex: none; }
@@ -3219,9 +3241,11 @@ function renderPage(c, origin, page, nonce = "") {
       flex: none;
       padding: 2px 8px;
       border-radius: 999px;
-      background: rgba(255, 255, 255, .07);
+      background: linear-gradient(160deg var(--in-oklab), rgba(255, 255, 255, .11), rgba(255, 255, 255, .04));
+      border: 1px solid rgba(255, 255, 255, .12);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18);
       font-size: .76rem;
-      opacity: .85;
+      opacity: .9;
       font-variant-numeric: tabular-nums;
     }
     /* Trend badges in the /music top lists */
@@ -3260,7 +3284,7 @@ function renderPage(c, origin, page, nonce = "") {
       backdrop-filter: var(--blur);
     }
     .tile { padding: 16px 18px; text-align: left; transition: transform .2s var(--ease); }
-    .tile strong { display: block; font-family: var(--font-display); font-size: clamp(1.45rem, 2.8vw, 1.85rem); font-weight: 800; letter-spacing: .01em; line-height: 1.05; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .tile strong { display: block; font-size: clamp(1.1rem, 2.2vw, 1.38rem); font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
     .tile span { font-size: .8rem; opacity: .7; }
     .chart { width: 100%; margin: 0; padding: 14px 16px 12px; }
     .y-title { text-align: left; font-size: .7rem; font-weight: 700; letter-spacing: .04em; opacity: .65; }
@@ -3291,8 +3315,8 @@ function renderPage(c, origin, page, nonce = "") {
     .credit a { color: inherit; }
     .credit a:hover, .credit a:focus-visible { color: var(--accent); }
     /* /music: links to the year in review, outlined in the accent colour */
-    .review-links a { border-color: var(--accent); font-weight: 600; }
-    .review-links a:hover, .review-links a:focus-visible { background: var(--accent); color: var(--accent-ink); }
+    .review-links a { font-weight: 600; }
+    .review-links a:hover, .review-links a:focus-visible { background: linear-gradient(155deg var(--in-oklab), color-mix(in oklab, #ffffff 20%, var(--accent)), var(--accent)); color: var(--accent-ink); box-shadow: 0 6px 20px color-mix(in oklab, var(--accent) 34%, transparent), inset 0 1px 0 rgba(255, 255, 255, .45); }
     .review-links + .tabs { margin-top: 10px; }
     /* /music/artist/<name>: "More on VocaDB ↗" under the artist's name */
     .vocadb-link { margin-top: 6px; color: var(--accent); font-size: .9rem; font-weight: 600; text-decoration: none; }
@@ -3307,19 +3331,22 @@ function renderPage(c, origin, page, nonce = "") {
     .song-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 18px; margin: 0; }
     .tags { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin: 14px 0 0; }
     .tags a, .tags span {
+      position: relative;
       padding: 4px 12px;
       border-radius: 999px;
       font-size: .8rem;
       color: var(--text);
       text-decoration: none;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      -webkit-backdrop-filter: blur(10px);
-      backdrop-filter: blur(10px);
-      transition: background-color .18s ease, border-color .18s ease, color .18s ease;
+      background: var(--glass-sheen), var(--surface);
+      border: 0;
+      box-shadow: var(--shadow-pill);
+      -webkit-backdrop-filter: var(--blur-soft);
+      backdrop-filter: var(--blur-soft);
+      transition: transform .18s var(--ease), scale .14s var(--ease), background-color .18s ease, box-shadow .18s ease, color .18s ease;
     }
-    .tags a { border-color: var(--accent); font-weight: 600; }
-    .tags a:hover, .tags a:focus-visible { background: var(--accent); color: var(--accent-ink); }
+    .tags a { font-weight: 600; }
+    .tags a:hover, .tags a:focus-visible { background: linear-gradient(155deg var(--in-oklab), color-mix(in oklab, #ffffff 20%, var(--accent)), var(--accent)); color: var(--accent-ink); transform: translateY(-1px); box-shadow: 0 6px 20px color-mix(in oklab, var(--accent) 34%, transparent), inset 0 1px 0 rgba(255, 255, 255, .45); }
+    .tags a:active { scale: .96; }
     /* five tiles of very different widths (numbers, duration, dates): size each tile to its content so text never overflows */
     .artist-tiles { display: flex; flex-wrap: wrap; }
     .artist-tiles > .tile { flex: 1 0 auto; padding: 16px 14px; }
@@ -3401,7 +3428,24 @@ function renderPage(c, origin, page, nonce = "") {
     .year-ago-note { margin: 2px 0 6px; font-size: .8rem; opacity: .7; }
     .top-songs.year-ago { width: 100%; }
     /* "🔥 13 days in a row" under "Top songs this week" */
-    .streak { margin-top: 4px; font-size: .85rem; font-weight: 600; opacity: .85; }
+    .streak {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      align-self: center;
+      margin: 2px 0 0;
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-size: .8rem;
+      font-weight: 600;
+      opacity: .94;
+      background: var(--glass-sheen), var(--surface);
+      border: 0;
+      box-shadow: var(--shadow-pill);
+      -webkit-backdrop-filter: var(--blur-soft);
+      backdrop-filter: var(--blur-soft);
+    }
     /* "All music stats" as the last row of the top songs box, set off by a line */
     .top-songs li.more { margin-top: 4px; padding-top: 4px; border-top: 1px solid rgba(255, 255, 255, .14); }
     .top-songs li.more a { justify-content: center; padding: 8px 10px; font-size: .85rem; font-weight: 600; opacity: .85; border-radius: 10px; }
@@ -3420,7 +3464,7 @@ function renderPage(c, origin, page, nonce = "") {
     }
     .fn-mini { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
     .fn-mini > div { padding: 10px 6px; border-radius: 12px; background: linear-gradient(160deg var(--in-oklab), rgba(255, 255, 255, .09), rgba(255, 255, 255, .03)); border: 1px solid rgba(255, 255, 255, .11); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18); }
-    .fn-mini strong { display: block; font-family: var(--font-display); font-size: 1.48rem; font-weight: 800; line-height: 1.05; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .fn-mini strong { display: block; font-size: 1.2rem; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
     .fn-mini span { font-size: .75rem; opacity: .72; }
     .fn-season { margin: 4px 0 2px; font-size: .85rem; opacity: .8; }
     /* "Lifetime" / "This season" above each row of numbers; the second one set off by a line */
@@ -3442,7 +3486,7 @@ function renderPage(c, origin, page, nonce = "") {
     .fn-more:hover, .fn-more:focus-visible { opacity: 1; color: var(--accent); background: rgba(255, 255, 255, .07); }
     /* /fortnite: 4 × 2 tiles on wide screens, the modes as a table */
     @media (min-width: 640px) { .fn-tiles { grid-template-columns: repeat(4, 1fr); } }
-    .fn-tiles strong { font-size: 1.68rem; }
+    .fn-tiles strong { font-size: 1.3rem; }
     .fn-modes { overflow-x: auto; }
     .fn-modes table { width: 100%; border-collapse: collapse; font-size: .9rem; font-variant-numeric: tabular-nums; }
     .fn-modes th, .fn-modes td { padding: 6px 8px; text-align: right; white-space: nowrap; }
@@ -3482,10 +3526,10 @@ function renderPage(c, origin, page, nonce = "") {
     }
     .fn-wrap-name { color: var(--accent); text-transform: none; }
     .fn-wrap-big { margin: 0 auto; text-align: center; }
-    .fn-wrap-big strong { display: block; font-family: var(--font-display); font-size: clamp(3.4rem, 11vw, 5.6rem); font-weight: 800; line-height: .96; letter-spacing: -.01em; color: var(--accent); text-shadow: 0 4px 18px rgba(0, 0, 0, .3); font-variant-numeric: tabular-nums; }
+    .fn-wrap-big strong { display: block; font-size: clamp(3rem, 10vw, 5rem); font-weight: 900; line-height: 1; letter-spacing: -.02em; color: var(--accent); text-shadow: 0 4px 18px rgba(0, 0, 0, .3); font-variant-numeric: tabular-nums; }
     .fn-wrap-big span { display: block; margin-top: 4px; font-size: clamp(1.05rem, 3vw, 1.6rem); font-weight: 900; text-transform: uppercase; opacity: .55; }
     .fn-wrap-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 28px; }
-    .fn-wrap-tile { padding: 20px 8px 18px; text-align: center; border-radius: 16px; background: rgba(255, 255, 255, .07); border: 1px solid rgba(255, 255, 255, .1); }
+    .fn-wrap-tile { padding: 20px 8px 18px; text-align: center; border-radius: 16px; background: linear-gradient(160deg var(--in-oklab), rgba(255, 255, 255, .09), rgba(255, 255, 255, .03)); border: 1px solid rgba(255, 255, 255, .11); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18); }
     .fn-wrap-tile strong { display: block; font-size: clamp(1.7rem, 5vw, 2.7rem); font-weight: 900; line-height: 1.05; font-variant-numeric: tabular-nums; }
     .fn-wrap-tile span { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: clamp(.72rem, 2vw, .95rem); font-weight: 800; letter-spacing: .02em; text-transform: uppercase; opacity: .6; }
     .fn-wrap-tile .icon { width: 1.15em; height: 1.15em; stroke-width: 2.4; color: var(--accent); }
@@ -3586,8 +3630,8 @@ function renderPage(c, origin, page, nonce = "") {
       transition: background-color .18s ease, box-shadow .18s ease, transform .18s var(--ease);
     }
     .season-menu summary::-webkit-details-marker { display: none; }
-    .season-menu summary:hover, .season-menu summary:focus-visible, .season-menu[open] summary { background: var(--surface-hover); border-color: var(--border-strong); }
-    .season-menu summary[aria-current="page"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; box-shadow: 0 4px 16px var(--glow-accent); }
+    .season-menu summary:hover, .season-menu summary:focus-visible, .season-menu[open] summary { background: var(--glass-sheen), var(--surface-hover); transform: translateY(-1px); box-shadow: var(--shadow-card-hover); }
+    .season-menu summary[aria-current="page"] { background: linear-gradient(155deg var(--in-oklab), color-mix(in oklab, #ffffff 20%, var(--accent)), var(--accent)); color: var(--accent-ink); font-weight: 600; box-shadow: 0 6px 20px color-mix(in oklab, var(--accent) 34%, transparent), inset 0 1px 0 rgba(255, 255, 255, .45); }
     .season-list {
       position: absolute;
       top: calc(100% + 6px);
@@ -3600,11 +3644,11 @@ function renderPage(c, origin, page, nonce = "") {
       list-style: none;
       text-align: left;
       border-radius: var(--radius);
-      background: rgba(11, 17, 30, .94);
-      border: 1px solid var(--border-strong);
-      box-shadow: 0 16px 44px rgba(0, 0, 0, .55);
-      -webkit-backdrop-filter: blur(16px);
-      backdrop-filter: blur(16px);
+      background: var(--glass-sheen), rgba(8, 15, 29, .88);
+      border: 1px solid rgba(255, 255, 255, .24);
+      box-shadow: var(--shadow-card-hover);
+      -webkit-backdrop-filter: var(--blur);
+      backdrop-filter: var(--blur);
     }
     .season-list a {
       display: flex;
@@ -3653,13 +3697,14 @@ function renderPage(c, origin, page, nonce = "") {
       -webkit-backdrop-filter: var(--blur-soft);
       backdrop-filter: var(--blur-soft);
       cursor: pointer;
-      transition: background-color .18s ease, box-shadow .18s ease, transform .18s var(--ease);
+      transition: background-color .18s ease, box-shadow .18s ease, transform .18s var(--ease), scale .14s var(--ease);
     }
     .fn-live[hidden] { display: none; }
-    .fn-live:hover, .fn-live:focus-visible { background: var(--surface-hover); border-color: var(--border-strong); }
+    .fn-live:hover, .fn-live:focus-visible { background: var(--glass-sheen), var(--surface-hover); transform: translateY(-1px); box-shadow: var(--shadow-card-hover); }
+    .fn-live:active { scale: .96; }
     .fn-live:disabled { opacity: .6; cursor: progress; }
     .fn-live-dot { width: 8px; height: 8px; border-radius: 50%; background: rgba(255, 255, 255, .45); }
-    .fn-live[aria-pressed="true"] { border-color: var(--accent); }
+    .fn-live[aria-pressed="true"] { background: linear-gradient(155deg var(--in-oklab), color-mix(in oklab, var(--accent) 18%, rgba(255, 255, 255, .08)), transparent), var(--surface); box-shadow: var(--shadow-pill), 0 0 18px color-mix(in oklab, var(--accent) 18%, transparent); }
     .fn-live[aria-pressed="true"] .fn-live-dot { background: var(--accent); animation: fn-pulse 2s ease-in-out infinite; }
     .fn-live.fn-fast-auto { cursor: default; } /* on by itself while Fortnite is in the Discord status */
     .fn-recent-list { width: 100%; }
@@ -3680,7 +3725,7 @@ function renderPage(c, origin, page, nonce = "") {
     }
     .fn-run strong { font-size: 1.15rem; }
     .fn-run span { font-size: .8rem; opacity: .75; }
-    .fn-run-live { border-color: var(--border-accent); box-shadow: var(--shadow-card), 0 0 20px color-mix(in srgb, var(--accent) 16%, transparent); }
+    .fn-run-live { box-shadow: var(--shadow-card), 0 0 22px color-mix(in oklab, var(--accent) 18%, transparent); }
     .fn-run-live strong { color: var(--accent); }
     .fn-recent li.fn-new .top-row { animation: fn-new 2.4s ease-out; }
     @keyframes fn-pulse { 50% { opacity: .35; } }
@@ -3694,12 +3739,13 @@ function renderPage(c, origin, page, nonce = "") {
     .counter + footer { margin-top: 18px; }
     .counter-label { font-family: "VT323", ui-monospace, monospace; font-size: 1.05rem; letter-spacing: .06em; opacity: .75; }
     .counter-digits {
+      position: relative;
       display: inline-flex;
       gap: 3px;
       padding: 7px;
       border-radius: 12px;
       background: var(--glass-sheen), rgba(6, 11, 22, .56);
-      border: 1px solid rgba(255, 255, 255, .18);
+      border: 0;
       box-shadow: var(--shadow-pill), inset 0 2px 8px rgba(0, 0, 0, .45);
       -webkit-backdrop-filter: var(--blur-soft);
       backdrop-filter: var(--blur-soft);
