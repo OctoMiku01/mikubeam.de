@@ -691,9 +691,10 @@ const CONFIG_VERSION = configVersion(config);
 function renderCounter(visitors, anim) {
   if (typeof visitors !== "number") return "";
   const digits = String(visitors).padStart(6, "0");
-  return `<div class="counter"${anim()} title="${esc(visitors.toLocaleString("en-US"))} visits">
-      <span class="counter-label">you are visitor no.</span>
-      <span class="counter-digits" aria-label="${visitors}">${[...digits].map((d) => `<span>${d}</span>`).join("")}</span>
+  const slot = anim();
+  return `<div class="counter" title="${esc(visitors.toLocaleString("en-US"))} visits">
+      <span class="counter-label"${slot}>you are visitor no.</span>
+      <span class="counter-digits"${slot} aria-label="${visitors}">${[...digits].map((d) => `<span>${d}</span>`).join("")}</span>
     </div>`;
 }
 
@@ -747,13 +748,14 @@ function forVisitors(now, filter) {
 }
 
 // Inner HTML of the "right now" box; empty when there is nothing to show.
-function renderNow(now) {
+function renderNow(now, anim = () => "") {
   if (!now) return "";
+  const slot = anim();
   const rows = [];
   const { twitch, music, games, watching } = now;
   if (twitch?.live) {
     const details = [twitch.game, `${compactNumber(twitch.viewers ?? 0)} watching`].filter(Boolean).join(" · ");
-    rows.push(`<a class="now-row now-live" href="${esc(safeUrl(twitch.url))}" target="_blank" rel="noopener noreferrer">
+    rows.push(`<a class="now-row now-live" href="${esc(safeUrl(twitch.url))}" target="_blank" rel="noopener noreferrer"${slot}>
         <span class="live-badge"><span class="live-dot"></span>LIVE</span>
         <span class="now-text"><span class="now-title">${esc(twitch.title)}</span><span class="now-sub">${esc(details)}</span></span>
       </a>`);
@@ -762,7 +764,7 @@ function renderNow(now) {
   // the last game takes their place – like the last song, however long ago that was.
   const streamed = twitch?.live ? String(twitch.game ?? "").toLowerCase() : null;
   const playing = (games?.games ?? []).filter((g) => g.name.toLowerCase() !== streamed);
-  const gameRow = (game, label, sub) => `<div class="now-row now-game">
+  const gameRow = (game, label, sub) => `<div class="now-row now-game"${slot}>
         ${game.icon
           ? `<img class="cover" src="${esc(game.icon)}" alt="" width="44" height="44" loading="lazy">`
           : `<span class="cover cover-empty">🎮</span>`}
@@ -800,7 +802,7 @@ function renderNow(now) {
     const secondary = watching.item && watching.secondary?.title
       ? `<span class="now-secondary">${devIcon(watching.secondary.device)}<span>${esc(`${watching.secondary.paused ? "Paused on" : "Also on"} ${watching.secondary.device === "phone" ? "Phone" : "PC"}: ${watching.secondary.title}`)}</span></span>`
       : "";
-    rows.push(`<div class="now-row now-video">
+    rows.push(`<div class="now-row now-video"${slot}>
         ${video.thumb
           ? `<img class="cover" src="${esc(video.thumb)}" alt="" width="44" height="44" loading="lazy">`
           : `<span class="cover cover-empty">📺</span>`}
@@ -810,7 +812,7 @@ function renderNow(now) {
   // The current song, or otherwise the last one played – however long ago that was.
   if (music?.name) {
     const label = music.playing ? "Listening to" : music.playedAt ? `Last listened · ${timeAgo(music.playedAt)}` : "Last listened";
-    rows.push(`<a class="now-row now-music${music.playing ? " playing" : ""}" href="${esc(safeUrl(music.url))}" target="_blank" rel="noopener noreferrer">
+    rows.push(`<a class="now-row now-music${music.playing ? " playing" : ""}" href="${esc(safeUrl(music.url))}" target="_blank" rel="noopener noreferrer"${slot}>
         ${music.cover
           // Square cover; 16:9 YouTube thumbnails are cropped to their center, where the album art sits.
           ? `<img class="cover" src="${esc(music.cover)}" alt="" width="44" height="44" loading="lazy">`
@@ -913,7 +915,7 @@ function homePage(c, stats, { visitors, now, topSongs, topGames, streak, fortnit
     ${c.socials?.length ? `<nav class="socials" aria-label="Social Media">
       ${c.socials.map((s) => renderSocial(s, anim)).join("\n      ")}
     </nav>` : ""}
-    ${c.now && !hidden.includes("now") ? `<div class="now" aria-live="polite"${anim()}>${renderNow(now)}</div>` : ""}
+    ${c.now && !hidden.includes("now") ? `<div class="now" aria-live="polite">${renderNow(now, anim)}</div>` : ""}
     ${topSongs?.length || topGames?.length || fortnite?.lifetime ? `<div class="top-wrap">${renderTopSongs(topSongs, anim, streak)}${renderFortniteBox(fortnite, anim)}${renderTopGames(topGames, anim)}</div>` : ""}
     <div class="links">
       ${renderLinks(c.links ?? [], anim, stats)}
@@ -1268,10 +1270,12 @@ function renderMusic(m, anim) {
   const { stats, range } = m;
   const t = stats.totals;
   const period = RANGES[range].label;
-  const tabs = `<nav class="tabs" aria-label="Time range"${anim()}>
-      ${RANGE_ORDER.map((r) => `<a href="/music${r === "week" ? "" : `?range=${r}`}"${r === range ? ' aria-current="page"' : ""}>${esc(RANGES[r].label)}</a>`).join("")}
+  const tabSlot = anim();
+  const tabs = `<nav class="tabs" aria-label="Time range">
+      ${RANGE_ORDER.map((r) => `<a href="/music${r === "week" ? "" : `?range=${r}`}"${r === range ? ' aria-current="page"' : ""}${tabSlot}>${esc(RANGES[r].label)}</a>`).join("")}
     </nav>`;
-  const tile = (value, label, title = "") => `<div class="tile"${title ? ` title="${esc(title)}"` : ""}><strong>${esc(value)}</strong><span>${esc(label)}</span></div>`;
+  const tileSlot = anim();
+  const tile = (value, label, title = "") => `<div class="tile"${title ? ` title="${esc(title)}"` : ""}${tileSlot}><strong>${esc(value)}</strong><span>${esc(label)}</span></div>`;
   const recent = [
     ...(m.nowPlaying ? [{ url: m.nowPlaying.url, cover: m.nowPlaying.cover, title: m.nowPlaying.name, sub: m.nowPlaying.artist, meta: "now", eq: true }] : []),
     ...m.recent.map((s) => ({
@@ -1289,7 +1293,7 @@ function renderMusic(m, anim) {
   }
   const playsWord = (n) => `${n}×`;
   return `${tabs}
-    <div class="tiles"${anim()}>
+    <div class="tiles">
       ${tile(compactNumber(t.plays), "Plays")}
       ${tile(`${t.estimated ? "≈ " : ""}${listenTime(t.ms)}`, "Listening time", t.estimated ? "Estimated for songs without a known length" : "")}
       ${tile(compactNumber(t.songs), "Songs")}
@@ -1438,12 +1442,13 @@ const FN_MODE_ONE = { solo: "Solo", duo: "Duos", squad: "Squads", ltm: "Other mo
 // the list from /fortnite/recent every minute while it is on). The owner also gets a switch for
 // the 5-minute checks without the Discord status (fortnite.js); liveUntil: when they run out.
 function renderRecentMatches(recent, anim, { owner = false, liveUntil = null, run = null, paused = false } = {}) {
+  const switchSlot = anim();
   const fast = owner
-    ? `<button type="button" class="fn-live fn-fast" aria-pressed="${liveUntil ? "true" : "false"}" data-until="${liveUntil ?? ""}" hidden><span class="fn-live-dot" aria-hidden="true"></span>5-min checks</button>`
+    ? `<button type="button" class="fn-live fn-fast" aria-pressed="${liveUntil ? "true" : "false"}" data-until="${liveUntil ?? ""}" hidden${switchSlot}><span class="fn-live-dot" aria-hidden="true"></span>5-min checks</button>`
     : "";
   return `<h2 class="section"${anim()}>Recent matches</h2>
-    <div class="fn-switches"${anim()}>
-      <button type="button" class="fn-live fn-auto" aria-pressed="false" hidden><span class="fn-live-dot" aria-hidden="true"></span>Auto-refresh</button>
+    <div class="fn-switches">
+      <button type="button" class="fn-live fn-auto" aria-pressed="false" hidden${switchSlot}><span class="fn-live-dot" aria-hidden="true"></span>Auto-refresh</button>
       ${fast}
     </div>
     <div class="fn-recent-list">${renderRecentList(recent, anim, run, paused)}</div>`;
@@ -1452,11 +1457,12 @@ function renderRecentMatches(recent, anim, { owner = false, liveUntil = null, ru
 // Best and current Infinite run (fortnite.js, trackRuns), above the recent matches.
 function renderRuns(run, anim, paused = false) {
   if (!run?.best) return "";
+  const slot = anim();
   const wins = (n) => `${n} ${n === 1 ? "win" : "wins"}`;
   const title = `Victory Royales in a row (Infinite): any other result ends a run, pauses don't. Counted from the matches tracked here since ${dateLabel(run.since ?? run.bestAt)}.`;
-  return `<div class="fn-runs"${anim()} title="${esc(title)}">
-      <div class="fn-run"><strong>👑 ${esc(wins(run.best))}</strong><span>Best Infinite run · ${esc(dateLabel(run.bestAt))}</span></div>
-      ${run.current > 0 ? `<div class="fn-run${paused ? "" : " fn-run-live"}"><strong>${esc(wins(run.current))}</strong><span>Current run${run.current === run.best ? " · record" : ""}${paused ? " · paused" : ""}</span></div>` : ""}
+  return `<div class="fn-runs" title="${esc(title)}">
+      <div class="fn-run"${slot}><strong>👑 ${esc(wins(run.best))}</strong><span>Best Infinite run · ${esc(dateLabel(run.bestAt))}</span></div>
+      ${run.current > 0 ? `<div class="fn-run${paused ? "" : " fn-run-live"}"${slot}><strong>${esc(wins(run.current))}</strong><span>Current run${run.current === run.best ? " · record" : ""}${paused ? " · paused" : ""}</span></div>` : ""}
     </div>`;
 }
 
@@ -1513,11 +1519,11 @@ const isoLabel = (iso) => `${Number(iso.slice(8, 10))} ${MONTH_NAMES[Number(iso.
 
 // A <details> list of links for the tabs, so it works without JavaScript. Its button names the
 // entry shown, otherwise the label.
-function fortniteMenu(label, items, range) {
+function fortniteMenu(label, items, range, slot = "") {
   if (!items.length) return "";
   const chosen = items.find((p) => p.id === range);
   return `<details class="season-menu">
-        <summary${chosen ? ' aria-current="page"' : ""}>${esc(chosen ? chosen.name : label)} <span aria-hidden="true">▾</span></summary>
+        <summary${chosen ? ' aria-current="page"' : ""}${slot}>${esc(chosen ? chosen.name : label)} <span aria-hidden="true">▾</span></summary>
         <ul class="season-list">
           ${items.map((p) => `<li><a href="/fortnite?window=${encodeURIComponent(p.id)}"${p.id === range ? ' aria-current="page"' : ""}>${esc(p.name)}<small>${compactNumber(p.overall.matches)} ${p.overall.matches === 1 ? "match" : "matches"}</small></a></li>`).join("\n          ")}
         </ul>
@@ -1527,11 +1533,12 @@ function fortniteMenu(label, items, range) {
 // Tabs "Lifetime" and "This season", then a menu with every past season that has stats and one
 // with the years.
 function renderFortniteTabs(range, past, years, current, anim) {
-  return `<nav class="tabs fn-tabs" aria-label="Time range"${anim()}>
-      <a href="/fortnite"${range === "lifetime" ? ' aria-current="page"' : ""}>Lifetime</a>
-      <a href="/fortnite?window=season"${range === "season" ? ' aria-current="page"' : ""}${current ? ` title="${esc(current)}"` : ""}>This season</a>
-      ${fortniteMenu("Past seasons", past, range)}
-      ${fortniteMenu("Years", years, range)}
+  const slot = anim();
+  return `<nav class="tabs fn-tabs" aria-label="Time range">
+      <a href="/fortnite"${range === "lifetime" ? ' aria-current="page"' : ""}${slot}>Lifetime</a>
+      <a href="/fortnite?window=season"${range === "season" ? ' aria-current="page"' : ""}${current ? ` title="${esc(current)}"` : ""}${slot}>This season</a>
+      ${fortniteMenu("Past seasons", past, range, slot)}
+      ${fortniteMenu("Years", years, range, slot)}
     </nav>`;
 }
 
@@ -1609,24 +1616,25 @@ function renderFortnite(fn, range, anim, owner = false) {
   // matches in the top 10 % (in-game career, which shows no time either: top 25 % instead).
   const pct = (n) => (o.matches ? ` (${((n / o.matches) * 100).toFixed(1)} % of the matches)` : "");
   // A year: the number of seasons in it instead.
+  const tileSlot = anim();
   const last = year
-    ? musicTile(String(year.seasons.length), year.seasons.length === 1 ? "Season" : "Seasons", year.seasons.map((s) => s.name).join(", "))
+    ? musicTile(String(year.seasons.length), year.seasons.length === 1 ? "Season" : "Seasons", year.seasons.map((s) => s.name).join(", "), tileSlot)
     : o.outlived != null
-      ? musicTile(compactNumber(o.outlived), "Players outlived", o.outlived.toLocaleString("en-US"))
+      ? musicTile(compactNumber(o.outlived), "Players outlived", o.outlived.toLocaleString("en-US"), tileSlot)
       : o.top10pct != null
-        ? musicTile(compactNumber(o.top10pct), "Top 10 %", `Matches finished in the top 10 %${pct(o.top10pct)}`)
-        : musicTile(compactNumber(o.topSmall ?? 0), "Top 3 / 5 / 10", "Placements in the top 3 (squads), top 5 (duos) or top 10 (solo)");
+        ? musicTile(compactNumber(o.top10pct), "Top 10 %", `Matches finished in the top 10 %${pct(o.top10pct)}`, tileSlot)
+        : musicTile(compactNumber(o.topSmall ?? 0), "Top 3 / 5 / 10", "Placements in the top 3 (squads), top 5 (duos) or top 10 (solo)", tileSlot);
   const time = o.minutes != null
-    ? musicTile(listenTime(o.minutes * 60_000), "Time in matches", year?.untimed ? `Without the ${year.untimed === 1 ? "season" : `${year.untimed} seasons`} from the career screen, which has no time on record` : "")
-    : musicTile(compactNumber(o.top25pct ?? 0), "Top 25 %", `Matches finished in the top 25 %${pct(o.top25pct ?? 0)}`);
-  const tiles = `<div class="tiles fn-tiles"${anim()}>
-      ${musicTile(compactNumber(o.wins), "Wins", `${o.wins.toLocaleString("en-US")} Victory Royales`)}
-      ${musicTile(winRate(o), "Win rate")}
-      ${musicTile(compactNumber(o.kills), "Kills", o.kills.toLocaleString("en-US"))}
-      ${musicTile(kd(o), "K/D", "Kills per death")}
-      ${musicTile(compactNumber(o.matches), "Matches", o.matches.toLocaleString("en-US"))}
+    ? musicTile(listenTime(o.minutes * 60_000), "Time in matches", year?.untimed ? `Without the ${year.untimed === 1 ? "season" : `${year.untimed} seasons`} from the career screen, which has no time on record` : "", tileSlot)
+    : musicTile(compactNumber(o.top25pct ?? 0), "Top 25 %", `Matches finished in the top 25 %${pct(o.top25pct ?? 0)}`, tileSlot);
+  const tiles = `<div class="tiles fn-tiles">
+      ${musicTile(compactNumber(o.wins), "Wins", `${o.wins.toLocaleString("en-US")} Victory Royales`, tileSlot)}
+      ${musicTile(winRate(o), "Win rate", "", tileSlot)}
+      ${musicTile(compactNumber(o.kills), "Kills", o.kills.toLocaleString("en-US"), tileSlot)}
+      ${musicTile(kd(o), "K/D", "Kills per death", tileSlot)}
+      ${musicTile(compactNumber(o.matches), "Matches", o.matches.toLocaleString("en-US"), tileSlot)}
       ${time}
-      ${musicTile(o.matches ? (o.kills / o.matches).toFixed(2) : "0.00", "Kills per match")}
+      ${musicTile(o.matches ? (o.kills / o.matches).toFixed(2) : "0.00", "Kills per match", "", tileSlot)}
       ${last}
     </div>`;
   const note = year ? renderYearNote(year, anim) : chosen
@@ -1879,8 +1887,8 @@ function dateLabel(ms) {
 
 const localYear = (ms) => new Date(ms + localOffset(ms)).getUTCFullYear();
 
-function musicTile(value, label, title = "") {
-  return `<div class="tile"${title ? ` title="${esc(title)}"` : ""}><strong>${esc(value)}</strong><span>${esc(label)}</span></div>`;
+function musicTile(value, label, title = "", attr = "") {
+  return `<div class="tile"${title ? ` title="${esc(title)}"` : ""}${attr}><strong>${esc(value)}</strong><span>${esc(label)}</span></div>`;
 }
 
 // Links to the year in review, one per year since the first scrobble, newest first.
@@ -1892,8 +1900,9 @@ function renderYearLinks(firstEver, anim, active = null) {
   const years = [];
   for (let y = last; y >= first; y--) years.push(y);
   if (active && years.length < 2) return "";
-  return `<nav class="tabs${active ? "" : " review-links"}" aria-label="Year in review"${anim()}>
-      ${years.map((y) => `<a href="/music/${y}"${y === active ? ' aria-current="page"' : ""}>${active ? y : `✦ ${y} in review`}</a>`).join("")}
+  const slot = anim();
+  return `<nav class="tabs${active ? "" : " review-links"}" aria-label="Year in review">
+      ${years.map((y) => `<a href="/music/${y}"${y === active ? ' aria-current="page"' : ""}${slot}>${active ? y : `✦ ${y} in review`}</a>`).join("")}
     </nav>`;
 }
 
@@ -1913,28 +1922,30 @@ function renderYear(r, anim) {
   const weekday = peak(r.weekdays);
   const { streak, busiest, active, span } = r.days;
   const plays = (n) => `${compactNumber(n)} ${n === 1 ? "play" : "plays"}`;
+  const tileSlot = anim();
+  const hlSlot = anim();
   const highlights = [
-    musicTile(MONTH_NAMES[month], `Busiest month · ${plays(r.months[month])}`, `${LONG_MONTH_NAMES[month]} ${year}`),
-    busiest ? musicTile(dayLabel(busiest.day), `Busiest day · ${plays(busiest.plays)}`) : "",
+    musicTile(MONTH_NAMES[month], `Busiest month · ${plays(r.months[month])}`, `${LONG_MONTH_NAMES[month]} ${year}`, hlSlot),
+    busiest ? musicTile(dayLabel(busiest.day), `Busiest day · ${plays(busiest.plays)}`, "", hlSlot) : "",
     musicTile(`${streak.length} ${streak.length === 1 ? "day" : "days"}`, "Longest streak",
-      streak.length ? `Music every day from ${dayLabel(streak.from)} to ${dayLabel(streak.to)}` : ""),
-    musicTile(`${active} / ${span}`, "Days with music", lateStart ? `Days since ${dateLabel(r.since)}` : `Days of ${year}${r.current ? " so far" : ""}`),
-    musicTile(`${String(hour).padStart(2, "0")}:00`, "Favourite hour", `Most plays between ${hour}:00 and ${hour + 1}:00`),
-    musicTile(LONG_WEEKDAYS_MON_FIRST[weekday], "Favourite day"),
+      streak.length ? `Music every day from ${dayLabel(streak.from)} to ${dayLabel(streak.to)}` : "", hlSlot),
+    musicTile(`${active} / ${span}`, "Days with music", lateStart ? `Days since ${dateLabel(r.since)}` : `Days of ${year}${r.current ? " so far" : ""}`, hlSlot),
+    musicTile(`${String(hour).padStart(2, "0")}:00`, "Favourite hour", `Most plays between ${hour}:00 and ${hour + 1}:00`, hlSlot),
+    musicTile(LONG_WEEKDAYS_MON_FIRST[weekday], "Favourite day", "", hlSlot),
   ].join("");
   const single = (song, meta, metaTitle) => song
     ? renderRankList([{ url: songPath(song.artist, song.name), cover: song.cover, title: song.name, sub: song.artist, meta, metaTitle }], anim, { ranked: false })
     : "";
   const playsWord = (n) => `${n}×`;
   return `${note}
-    <div class="tiles"${anim()}>
-      ${musicTile(compactNumber(t.plays), "Plays")}
-      ${musicTile(`${t.estimated ? "≈ " : ""}${listenTime(t.ms)}`, "Listening time", t.estimated ? "Estimated for songs without a known length" : "")}
-      ${musicTile(compactNumber(t.songs), "Songs")}
-      ${musicTile(compactNumber(t.artists), "Artists")}
+    <div class="tiles">
+      ${musicTile(compactNumber(t.plays), "Plays", "", tileSlot)}
+      ${musicTile(`${t.estimated ? "≈ " : ""}${listenTime(t.ms)}`, "Listening time", t.estimated ? "Estimated for songs without a known length" : "", tileSlot)}
+      ${musicTile(compactNumber(t.songs), "Songs", "", tileSlot)}
+      ${musicTile(compactNumber(t.artists), "Artists", "", tileSlot)}
     </div>
     <h2 class="section"${anim()}>Highlights</h2>
-    <div class="tiles highlights"${anim()}>${highlights}</div>
+    <div class="tiles highlights">${highlights}</div>
     <div class="top-grid">
       <section><h2 class="section"${anim()}>On repeat</h2>
       ${single(r.onRepeat, r.onRepeat && `${playsWord(r.onRepeat.plays)} · ${dayLabel(r.onRepeat.day)}`, "Most plays of one song on a single day")}</section>
@@ -2064,12 +2075,13 @@ async function voiceResponse(c, origin, env, ctx, encoded) {
 function renderArtist(a, anim) {
   const t = a.totals;
   const playsWord = (n) => `${n}×`;
-  return `<div class="tiles artist-tiles"${anim()}>
-      ${musicTile(compactNumber(t.plays), "Plays")}
-      ${musicTile(`${t.estimated ? "≈ " : ""}${listenTime(t.ms)}`, "Listening time", t.estimated ? "Estimated for songs without a known length" : "")}
-      ${musicTile(compactNumber(t.songs), "Songs")}
-      ${musicTile(dateLabel(t.first), "First listened", localDateTime(t.first))}
-      ${musicTile(dateLabel(t.last), "Last listened", localDateTime(t.last))}
+  const tileSlot = anim();
+  return `<div class="tiles artist-tiles">
+      ${musicTile(compactNumber(t.plays), "Plays", "", tileSlot)}
+      ${musicTile(`${t.estimated ? "≈ " : ""}${listenTime(t.ms)}`, "Listening time", t.estimated ? "Estimated for songs without a known length" : "", tileSlot)}
+      ${musicTile(compactNumber(t.songs), "Songs", "", tileSlot)}
+      ${musicTile(dateLabel(t.first), "First listened", localDateTime(t.first), tileSlot)}
+      ${musicTile(dateLabel(t.last), "Last listened", localDateTime(t.last), tileSlot)}
     </div>
     <h2 class="section"${anim()}>Plays per month</h2>
     ${renderBars(chartBars(a.chart, "all"), "Plays per month", anim)}
@@ -2112,22 +2124,24 @@ function artistPage(c, artist, requested) {
 
 // Voices (linked to their pages), genres and the release year as small labels under the title.
 function renderSongTags(song, anim) {
+  const slot = anim();
   const tags = [
-    ...song.voices.map((v) => `<a href="${esc(voicePath(v))}" title="Voice">${esc(v)}</a>`),
-    ...song.genres.map((g) => `<span title="Genre">${esc(g)}</span>`),
-    ...(song.year ? [`<span title="Released">${song.year}</span>`] : []),
+    ...song.voices.map((v) => `<a href="${esc(voicePath(v))}" title="Voice"${slot}>${esc(v)}</a>`),
+    ...song.genres.map((g) => `<span title="Genre"${slot}>${esc(g)}</span>`),
+    ...(song.year ? [`<span title="Released"${slot}>${song.year}</span>`] : []),
   ];
-  return tags.length ? `<p class="tags"${anim()}>${tags.join("")}</p>` : "";
+  return tags.length ? `<p class="tags">${tags.join("")}</p>` : "";
 }
 
 function renderSong(song, anim) {
   const t = song.totals;
-  return `<div class="tiles artist-tiles"${anim()}>
-      ${musicTile(compactNumber(t.plays), "Plays")}
-      ${musicTile(`${t.estimated ? "≈ " : ""}${listenTime(t.ms)}`, "Listening time", t.estimated ? "Estimated for plays without a known length" : "")}
-      ${musicTile(song.rank ? `#${compactNumber(song.rank)}` : "–", "All-time rank", "Place among all songs by plays")}
-      ${musicTile(dateLabel(t.first), "First listened", localDateTime(t.first))}
-      ${musicTile(dateLabel(t.last), "Last listened", localDateTime(t.last))}
+  const tileSlot = anim();
+  return `<div class="tiles artist-tiles">
+      ${musicTile(compactNumber(t.plays), "Plays", "", tileSlot)}
+      ${musicTile(`${t.estimated ? "≈ " : ""}${listenTime(t.ms)}`, "Listening time", t.estimated ? "Estimated for plays without a known length" : "", tileSlot)}
+      ${musicTile(song.rank ? `#${compactNumber(song.rank)}` : "–", "All-time rank", "Place among all songs by plays", tileSlot)}
+      ${musicTile(dateLabel(t.first), "First listened", localDateTime(t.first), tileSlot)}
+      ${musicTile(dateLabel(t.last), "Last listened", localDateTime(t.last), tileSlot)}
     </div>
     <h2 class="section"${anim()}>Plays per month</h2>
     ${renderBars(chartBars(song.chart, "all"), "Plays per month", anim)}
@@ -2182,11 +2196,12 @@ function renderVoice(v, anim) {
   const t = v.totals;
   const playsWord = (n) => `${n}×`;
   const partners = renderShares("Sung together with", "voice", v.partners, t.plays, anim, { link: voicePath, caption: "Plays of songs with both voices" });
-  return `<div class="tiles"${anim()}>
-      ${musicTile(compactNumber(t.plays), "Plays")}
-      ${musicTile(`${t.estimated ? "≈ " : ""}${listenTime(t.ms)}`, "Listening time", t.estimated ? "Estimated for plays without a known length" : "")}
-      ${musicTile(compactNumber(t.songs), "Songs")}
-      ${musicTile(compactNumber(t.artists), "Artists")}
+  const tileSlot = anim();
+  return `<div class="tiles">
+      ${musicTile(compactNumber(t.plays), "Plays", "", tileSlot)}
+      ${musicTile(`${t.estimated ? "≈ " : ""}${listenTime(t.ms)}`, "Listening time", t.estimated ? "Estimated for plays without a known length" : "", tileSlot)}
+      ${musicTile(compactNumber(t.songs), "Songs", "", tileSlot)}
+      ${musicTile(compactNumber(t.artists), "Artists", "", tileSlot)}
     </div>
     <h2 class="section"${anim()}>Plays per month</h2>
     ${renderBars(chartBars(v.chart, "all"), "Plays per month", anim)}
