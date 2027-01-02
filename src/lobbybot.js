@@ -472,7 +472,7 @@ const STYLE = `
   .lb-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 8px; }
   .lb-tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 6px; border-radius: 12px;
     font: inherit; font-size: .74rem; line-height: 1.25; text-align: center; color: var(--text);
-    background: linear-gradient(160deg var(--in-oklab), rgba(255, 255, 255, .08), rgba(255, 255, 255, .025)); border: 1px solid rgba(255, 255, 255, .11); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16); overflow-wrap: anywhere;
+    background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .10); overflow-wrap: anywhere;
     transition: transform .18s var(--ease), border-color .18s ease, background-color .18s ease, box-shadow .18s ease; }
   .lb-tile img, .lb-ph { width: 60px; height: 60px; border-radius: 8px; object-fit: contain; background: rgba(255, 255, 255, .06); flex: none; }
   .lb-tile.empty { opacity: .55; }
@@ -512,7 +512,7 @@ const STYLE = `
   /* Admin chips */
   .lb-chips { list-style: none; margin: 0 0 10px; padding: 0; display: flex; gap: 6px; flex-wrap: wrap; }
   .lb-chips li { display: flex; gap: 6px; align-items: center; padding: 4px 6px 4px 12px; border-radius: 99px; font-size: .85rem;
-    background: linear-gradient(160deg var(--in-oklab), rgba(255, 255, 255, .10), rgba(255, 255, 255, .03)); border: 1px solid rgba(255, 255, 255, .14); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18); }
+    background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .12); }
   .lb-chips li.missing { border-color: #ff8a8a80; }
   .lb-chips .lb-x { position: static; }
   /* Forms: inputs grow, buttons stay */
@@ -529,7 +529,7 @@ const STYLE = `
   /* Feedback as a toast at the bottom, visible from every section */
   #msg:empty { display: none; }
   #msg:not(:empty) { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 20; max-width: calc(100vw - 32px);
-    padding: 9px 18px; border-radius: 99px; background: var(--glass-sheen), rgba(8, 15, 29, .86); border: 1px solid color-mix(in oklab, var(--accent) 45%, rgba(255, 255, 255, .24));
+    padding: 9px 18px; border-radius: 99px; background: rgba(11, 17, 30, .88); border: 1px solid var(--border-accent);
     box-shadow: var(--shadow-card-hover); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); }
   .lb-cardhead a { color: inherit; font-size: .82rem; opacity: .7; text-underline-offset: 3px; }
   .lb-cardhead a:hover { color: var(--accent); opacity: 1; }

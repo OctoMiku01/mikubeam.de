@@ -24,7 +24,7 @@ export function fixPage({ prelude, nonce = null, module = false, back = null, ba
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #080f1d; --panel: rgba(8, 15, 29, .78); --text: #e5eeec; --muted: #94a5a2; --line: rgba(255, 255, 255, .14);
+    --bg: #0b111e; --panel: rgba(11, 17, 30, .76); --text: #e5eeec; --muted: #94a5a2; --line: rgba(255, 255, 255, .13);
     --accent: #39c5bb; --accent-text: #06201d; --accent-soft: #173a36;
     --warn: #ffb35c; --warn-soft: #3a2a12; --error: #ff7b86; --ok: #5fd68f; --input: rgba(6, 11, 22, .62);
   }
@@ -34,7 +34,7 @@ body {
   margin: 0; background: var(--bg); color: var(--text);
   font: 15px/1.45 system-ui, "Segoe UI", "Yu Gothic UI", "Meiryo", "Hiragino Sans", "Noto Sans JP", sans-serif;
 }
-header { background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; -webkit-backdrop-filter: blur(18px) saturate(180%); backdrop-filter: blur(18px) saturate(180%); }
+header { background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; -webkit-backdrop-filter: blur(18px) saturate(160%); backdrop-filter: blur(18px) saturate(160%); }
 .bar { max-width: 1500px; margin: 0 auto; padding: 12px 20px 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; }
 h1 { font-size: 19px; margin: 0; }
 h1 span { color: var(--accent); }

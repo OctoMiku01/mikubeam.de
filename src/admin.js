@@ -62,9 +62,8 @@ if (!supported) say("Dieser Browser unterstützt keine Passkeys.", true);
 const STYLE = `
   .auth { width: 100%; display: flex; flex-direction: column; gap: 16px; margin-top: 18px; text-align: left; }
   .auth-card {
-    position: relative;
     padding: 20px 24px; border-radius: var(--radius-lg);
-    background: var(--glass-sheen), var(--surface); border: 0;
+    background: var(--surface); border: 1px solid var(--border);
     box-shadow: var(--shadow-card);
     -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
   }
@@ -75,18 +74,18 @@ const STYLE = `
   .auth .hint { font-size: .85rem; opacity: .68; }
   .auth-btn {
     font: inherit; font-weight: 600; cursor: pointer; padding: 10px 18px; border-radius: 12px;
-    background: linear-gradient(155deg var(--in-oklab), color-mix(in oklab, #ffffff 18%, var(--accent)), var(--accent)); color: var(--accent-ink); border: 0;
-    box-shadow: 0 6px 18px color-mix(in oklab, var(--accent) 30%, transparent), inset 0 1px 0 rgba(255, 255, 255, .40);
-    transition: transform .2s var(--ease), scale .14s var(--ease), filter .15s ease, background-color .18s ease, box-shadow .2s var(--ease);
+    background: var(--accent); color: var(--accent-ink); border: 1px solid transparent;
+    box-shadow: 0 4px 14px color-mix(in oklab, var(--accent) 24%, transparent);
+    transition: transform .2s var(--ease), scale .14s var(--ease), filter .15s ease, background-color .18s ease, border-color .18s ease, box-shadow .2s var(--ease);
   }
-  .auth-btn.secondary { background: var(--glass-sheen), rgba(8, 15, 29, .42); color: var(--text); border: 1px solid rgba(255, 255, 255, .20); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22), 0 4px 12px rgba(0, 0, 0, .18); }
-  .auth-btn.danger { background: linear-gradient(160deg var(--in-oklab), rgba(255, 90, 90, .16), rgba(255, 70, 70, .08)); color: #ff9a9a; border: 1px solid rgba(255, 138, 138, .42); box-shadow: inset 0 1px 0 rgba(255, 200, 200, .18); }
+  .auth-btn.secondary { background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); box-shadow: var(--shadow-pill); }
+  .auth-btn.danger { background: rgba(255, 80, 80, .10); color: #ff9a9a; border: 1px solid rgba(255, 138, 138, .40); box-shadow: none; }
   .auth-btn.small { padding: 6px 12px; font-size: .84rem; border-radius: 10px; font-weight: 500; }
   .auth-btn:disabled { opacity: .5; cursor: wait; }
   .auth-btn:hover:not(:disabled) { filter: brightness(1.08); transform: translateY(-1px); }
   .auth-btn:active:not(:disabled) { scale: .97; }
-  .auth-btn.secondary:hover:not(:disabled) { background: var(--glass-sheen), var(--surface-hover); border-color: var(--border-accent); filter: none; box-shadow: var(--shadow-pill); }
-  .auth-btn.danger:hover:not(:disabled) { background: linear-gradient(160deg var(--in-oklab), rgba(255, 90, 90, .24), rgba(255, 70, 70, .12)); border-color: #ff8a8a; filter: none; }
+  .auth-btn.secondary:hover:not(:disabled) { background: var(--surface-hover); border-color: var(--border-accent); filter: none; }
+  .auth-btn.danger:hover:not(:disabled) { background: rgba(255, 80, 80, .18); border-color: #ff8a8a; filter: none; }
   .auth input[type=text], .auth input[type=password] {
     font: inherit; color: var(--text); padding: 8px 12px; border-radius: 10px;
     background: rgba(6, 10, 18, .48); border: 1px solid var(--border-strong); min-width: 0;
@@ -114,22 +113,14 @@ const STYLE = `
   .auth-list form { display: flex; gap: 8px; align-items: center; margin: 0; }
   .auth-list .grow { flex: 1 1 200px; }
   .auth-list .grow input { width: 100%; }
-  .auth .tag { font-size: .74rem; font-weight: 600; padding: 2px 9px; border-radius: 999px; background: linear-gradient(160deg var(--in-oklab), color-mix(in oklab, var(--accent) 22%, rgba(255, 255, 255, .10)), color-mix(in oklab, var(--accent) 10%, rgba(0, 0, 0, .28))); border: 1px solid color-mix(in oklab, var(--accent) 46%, rgba(255, 255, 255, .14)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .20); color: color-mix(in oklab, var(--accent) 42%, var(--text)); }
+  .auth .tag { font-size: .74rem; font-weight: 600; padding: 2px 9px; border-radius: 999px; background: color-mix(in oklab, var(--accent) 18%, rgba(0, 0, 0, .24)); border: 1px solid color-mix(in oklab, var(--accent) 44%, rgba(255, 255, 255, .12)); color: color-mix(in oklab, var(--accent) 42%, var(--text)); }
   .notice {
-    position: relative; isolation: isolate; padding: 12px 16px; border-radius: var(--radius);
-    background: var(--glass-sheen), color-mix(in oklab, var(--accent) 16%, var(--surface));
-    border: 0; box-shadow: var(--shadow-pill);
+    padding: 12px 16px; border-radius: var(--radius);
+    background: color-mix(in oklab, var(--accent) 14%, var(--surface));
+    border: 1px solid var(--border-accent); box-shadow: var(--shadow-pill);
     -webkit-backdrop-filter: var(--blur-soft); backdrop-filter: var(--blur-soft);
   }
-  .notice::before {
-    content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px;
-    background: var(--glass-rim-accent);
-    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-    -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-    mask-composite: exclude; pointer-events: none;
-  }
-  .notice.bad { background: var(--glass-sheen), rgba(255, 70, 85, .16); }
-  .notice.bad::before { background: linear-gradient(142deg var(--in-oklab), rgba(255, 255, 255, .52) 0%, rgba(255, 110, 110, .72) 32%, rgba(255, 90, 90, .20) 62%, rgba(255, 110, 110, .52) 100%); }
+  .notice.bad { background: rgba(255, 70, 85, .15); border-color: rgba(255, 110, 110, .55); }
   .auth textarea {
     font: inherit; font-size: .9rem; color: var(--text); width: 100%; min-height: 96px; resize: vertical; padding: 8px 12px;
     border-radius: 10px; background: rgba(6, 10, 18, .48); border: 1px solid var(--border-strong);
@@ -667,7 +658,7 @@ const STATUS_STYLE = `
   .dot.warn { background: #ffb35c; box-shadow: 0 0 8px rgba(255, 179, 92, .55); }
   .dot.bad { background: #ff7b86; box-shadow: 0 0 8px rgba(255, 123, 134, .55); }
   .secrets { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
-  .secrets li { padding: 7px 11px; border-radius: 10px; background: linear-gradient(160deg var(--in-oklab), rgba(255, 255, 255, .07), rgba(255, 255, 255, .02)); border: 1px solid rgba(255, 255, 255, .10); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14); }
+  .secrets li { padding: 7px 11px; border-radius: 10px; background: rgba(255, 255, 255, .045); border: 1px solid rgba(255, 255, 255, .09); }
   .secrets code { font-size: .85rem; }
   .secrets .off { opacity: .55; }
   @media (max-width: 520px) { .kv { grid-template-columns: 1fr; gap: 2px 0; } .kv dd { margin-bottom: 8px; } }
